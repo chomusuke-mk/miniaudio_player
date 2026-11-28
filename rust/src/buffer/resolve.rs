@@ -5,9 +5,9 @@
 //! `ws://`/`wss://`, or Web debug asset probing).
 
 use std::collections::HashMap;
+use std::fmt;
 #[cfg(unix)]
 use std::fs::File;
-#[cfg(unix)]
 use std::io::Read;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -41,13 +41,107 @@ pub struct DartResolveRequest {
 }
 
 /// Result of opening a detached OS file descriptor: either an $O(1)$-RAM seekable
-/// [`FileByteSource`] slice or fallback memory bytes when the underlying FD is a
-/// non-seekable pipe/stream.
+/// [`FileByteSource`] slice or a lazy pull-based sequential reader when the
+/// underlying FD is a non-seekable pipe or stream.
 pub enum FdOpenOutcome {
     /// Random-access slice backed directly by the underlying OS file descriptor.
     Seekable(FileByteSource),
-    /// Buffered bytes read sequentially from a non-seekable pipe or stream FD.
-    MemoryBytes(Vec<u8>),
+    /// Lazy pull-based sequential reader over a non-seekable pipe or stream FD.
+    Sequential {
+        /// Sequential byte reader positioned at the logical start of the slice.
+        reader: Box<dyn Read + Send>,
+        /// Logical byte length of the slice when known, or `None` for open-ended pipes.
+        total_bytes: Option<u64>,
+    },
+}
+
+impl fmt::Debug for FdOpenOutcome {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Seekable(_) => f.debug_struct("Seekable").finish_non_exhaustive(),
+            Self::Sequential { total_bytes, .. } => f
+                .debug_struct("Sequential")
+                .field("total_bytes", total_bytes)
+                .finish_non_exhaustive(),
+        }
+    }
+}
+
+/// Sequential [`Read`] adapter that skips an initial byte offset lazily on first
+/// read and bounds payload length without buffering the entire stream into RAM.
+#[cfg(unix)]
+struct BoundedSequentialReader<R: Read> {
+    inner: R,
+    skip_remaining: u64,
+    limit_remaining: Option<u64>,
+}
+
+#[cfg(unix)]
+impl<R: Read> BoundedSequentialReader<R> {
+    fn new(inner: R, offset: u64, length: Option<u64>) -> Self {
+        Self {
+            inner,
+            skip_remaining: offset,
+            limit_remaining: length,
+        }
+    }
+}
+
+#[cfg(unix)]
+impl<R: Read> Read for BoundedSequentialReader<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        while self.skip_remaining > 0 {
+            let mut scratch = [0u8; 4096];
+            let want = scratch.len().min(self.skip_remaining as usize);
+            let n = self.inner.read(&mut scratch[..want])?;
+            if n == 0 {
+                self.skip_remaining = 0;
+                return Ok(0);
+            }
+            self.skip_remaining -= n as u64;
+        }
+        match self.limit_remaining {
+            Some(0) => Ok(0),
+            Some(rem) => {
+                let cap = buf.len().min(rem.min(usize::MAX as u64) as usize);
+                let n = self.inner.read(&mut buf[..cap])?;
+                if let Some(ref mut r) = self.limit_remaining {
+                    *r -= n as u64;
+                }
+                Ok(n)
+            }
+            None => self.inner.read(buf),
+        }
+    }
+}
+
+/// Reads all remaining bytes from a finite sequential `reader` into memory up to
+/// `max_bytes`, failing cleanly instead of exhausting RAM on unbounded streams.
+pub fn read_sequential_bounded(reader: &mut dyn Read, max_bytes: usize) -> std::io::Result<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut chunk = [0u8; 16384];
+    loop {
+        match reader.read(&mut chunk) {
+            Ok(0) => return Ok(out),
+            Ok(n) => {
+                if out.len().saturating_add(n) > max_bytes {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        format!(
+                            "Sequential audio stream exceeded {} byte in-memory limit",
+                            max_bytes
+                        ),
+                    ));
+                }
+                out.extend_from_slice(&chunk[..n]);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        }
+    }
 }
 
 /// Descriptive error returned when Dart source resolution or waiting fails.
@@ -74,7 +168,6 @@ impl ResolveFailure {
 /// Any Unix `RawFd` inside [`RustResolvedSource::Fd`] is wrapped into an owned
 /// [`std::fs::File`] immediately upon conversion so dropping or aborting this
 /// payload never leaks an open file descriptor.
-#[derive(Debug)]
 pub enum ResolvedCoreSource {
     /// Local filesystem path resolved by Dart.
     Path(String),
@@ -111,6 +204,16 @@ pub enum ResolvedCoreSource {
         /// Optional file extension hint for container/codec probing.
         hint_ext: Option<String>,
     },
+    /// Pull-based sequential byte reader owned natively by Rust (e.g. Android
+    /// JNI `InputStream`, compressed NDK `AAsset`, or non-seekable virtual stream).
+    Sequential {
+        /// Sequential byte reader positioned at byte 0 of the audio payload.
+        reader: Box<dyn Read + Send>,
+        /// Optional total byte length if known ahead of time.
+        total_bytes: Option<u64>,
+        /// Optional file extension hint for container/codec probing.
+        hint_ext: Option<String>,
+    },
     /// Error payload returned by Dart when source resolution failed.
     Error {
         /// Platform/FFI error code reported by Dart.
@@ -118,6 +221,70 @@ pub enum ResolvedCoreSource {
         /// Human-readable failure reason reported by Dart.
         message: String,
     },
+}
+
+impl fmt::Debug for ResolvedCoreSource {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Path(path) => f.debug_tuple("Path").field(path).finish(),
+            Self::Url(url) => f.debug_tuple("Url").field(url).finish(),
+            #[cfg(unix)]
+            Self::Fd {
+                file,
+                offset,
+                length,
+                hint_ext,
+            } => f
+                .debug_struct("Fd")
+                .field("file", file)
+                .field("offset", offset)
+                .field("length", length)
+                .field("hint_ext", hint_ext)
+                .finish(),
+            #[cfg(not(unix))]
+            Self::Fd {
+                _fd,
+                offset,
+                length,
+                hint_ext,
+            } => f
+                .debug_struct("Fd")
+                .field("_fd", _fd)
+                .field("offset", offset)
+                .field("length", length)
+                .field("hint_ext", hint_ext)
+                .finish(),
+            Self::Bytes { data, hint_ext } => f
+                .debug_struct("Bytes")
+                .field("len", &data.len())
+                .field("hint_ext", hint_ext)
+                .finish(),
+            Self::CustomStream {
+                stream_id,
+                total_bytes,
+                hint_ext,
+            } => f
+                .debug_struct("CustomStream")
+                .field("stream_id", stream_id)
+                .field("total_bytes", total_bytes)
+                .field("hint_ext", hint_ext)
+                .finish(),
+            Self::Sequential {
+                total_bytes,
+                hint_ext,
+                ..
+            } => f
+                .debug_struct("Sequential")
+                .field("total_bytes", total_bytes)
+                .field("hint_ext", hint_ext)
+                .finish_non_exhaustive(),
+            Self::Error { code, message } => f
+                .debug_struct("Error")
+                .field("code", code)
+                .field("message", message)
+                .finish(),
+        }
+    }
 }
 
 impl ResolvedCoreSource {
@@ -222,43 +389,14 @@ impl ResolvedCoreSource {
         // Fallback for non-seekable pipe FDs returned by virtual ContentProviders.
         crate::map_log!(
             3,
-            "[RESOLVE] Non-seekable FD; buffering pipe/stream into memory (offset={}, limit={:?})",
+            "[RESOLVE] Non-seekable FD; returning progressive sequential reader (offset={}, limit={:?})",
             offset,
             length
         );
-        if offset > 0 {
-            let mut skip_left = offset;
-            let mut scratch = [0u8; 4096];
-            while skip_left > 0 {
-                let want = scratch.len().min(skip_left as usize);
-                let n = file.read(&mut scratch[..want]).map_err(|e| {
-                    crate::map_log!(
-                        1,
-                        "[RESOLVE] Failed skipping offset={} from stream FD: {}",
-                        offset,
-                        e
-                    );
-                    format!("Failed reading offset from stream FD: {}", e)
-                })?;
-                if n == 0 {
-                    break;
-                }
-                skip_left -= n as u64;
-            }
-        }
-        let mut bytes = Vec::new();
-        if let Some(limit) = length {
-            file.take(limit).read_to_end(&mut bytes).map_err(|e| {
-                crate::map_log!(1, "[RESOLVE] Failed reading bounded pipe FD: {}", e);
-                format!("Failed reading bounded pipe FD: {}", e)
-            })?;
-        } else {
-            file.read_to_end(&mut bytes).map_err(|e| {
-                crate::map_log!(1, "[RESOLVE] Failed reading stream FD: {}", e);
-                format!("Failed reading stream FD: {}", e)
-            })?;
-        }
-        Ok(FdOpenOutcome::MemoryBytes(bytes))
+        Ok(FdOpenOutcome::Sequential {
+            reader: Box::new(BoundedSequentialReader::new(file, offset, length)),
+            total_bytes: length,
+        })
     }
 
     /// Returns a [`ResolveFailure`] indicating that POSIX file descriptors are unsupported on non-Unix targets.

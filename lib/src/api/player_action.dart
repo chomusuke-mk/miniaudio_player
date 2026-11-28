@@ -1176,34 +1176,8 @@ class PlayerAction<T> {
         );
       }
 
-      if (trimmedPath.toLowerCase().startsWith('content://')) {
-        MapLogger.info(
-          'Starting Android content:// recording (uri="$trimmedPath", '
-          'format=${effectiveEncoding.name}, source=${source.name})',
-        );
-        final fd = await openWritableAndroidContentFd(trimmedPath);
-        try {
-          await _rust.startRecordingFd(
-            displayPath: trimmedPath,
-            fd: fd,
-            format: effectiveEncoding.wireCode,
-            source: source.value,
-          );
-          _player._activeRecordingFormat = effectiveEncoding;
-          _player._activeRecordingIsOpfs = false;
-        } catch (e) {
-          MapLogger.error('Failed to start content:// recording: $e');
-          throw MiniaudioPlayerException.fromRustError(
-            e,
-            prefix: 'Failed to start content:// recording',
-            defaultErrorCode: MapResult.errorGeneric,
-          );
-        }
-        return;
-      }
-
       MapLogger.info(
-        'Starting native file recording (path="$resolvedPath", '
+        'Starting native recording (path="$resolvedPath", '
         'format=${effectiveEncoding.name}, source=${source.name})',
       );
       try {
@@ -1215,7 +1189,7 @@ class PlayerAction<T> {
         _player._activeRecordingFormat = effectiveEncoding;
         _player._activeRecordingIsOpfs = false;
       } catch (e) {
-        MapLogger.error('Failed to start native file recording: $e');
+        MapLogger.error('Failed to start native recording: $e');
         throw MiniaudioPlayerException.fromRustError(
           e,
           prefix: 'Failed to start recording',

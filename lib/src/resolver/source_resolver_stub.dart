@@ -7,6 +7,9 @@ import '../api/logger.dart';
 import '../api/player_exception.dart';
 import 'source_resolver_common.dart';
 
+/// Whether native Android `AAssetManager` fast-path is active (always `false` on stub target).
+bool get isAndroidNativeAssetFastPathSupported => false;
+
 /// Synchronously normalizes [rawUri] for the active compilation target.
 ///
 /// Always throws an [UnsupportedError] because this stub is only selected on
@@ -61,18 +64,5 @@ Future<DartResolvedSourceResult> resolveSourceAsync(
   return const DartResolvedError(
     MapResult.errorUnsupported,
     'Platform source resolver stub is unavailable.',
-  );
-}
-
-/// Opens a writable detached POSIX file descriptor for an Android `content://`
-/// [uri].
-///
-/// Always throws an [UnsupportedError] on the unsupported stub target.
-Future<int> openWritableAndroidContentFd(String uri) {
-  MapLogger.warn(
-    'openWritableAndroidContentFd called on unsupported stub target for "$uri".',
-  );
-  throw UnsupportedError(
-    'Writable content:// descriptors are only supported on Android.',
   );
 }

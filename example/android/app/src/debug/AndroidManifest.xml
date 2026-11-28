@@ -4,4 +4,11 @@
          to allow setting breakpoints, to provide hot reload, etc.
     -->
     <uses-permission android:name="android.permission.INTERNET"/>
+
+    <application>
+        <provider
+            android:name="com.example.miniaudio_player.TestStreamContentProvider"
+            android:authorities="com.example.miniaudio_player.teststream"
+            android:exported="false" />
+    </application>
 </manifest>

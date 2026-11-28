@@ -579,3 +579,268 @@ fn test_p0_byte_time_map_and_isolated_probe_cache() {
     assert_eq!(probe_sess.range_end(), 128 * 1024);
 }
 
+fn build_pcm16_wav_header(sample_rate: u32, channels: u16, total_frames: u32) -> [u8; 44] {
+    let data_bytes = total_frames * (channels as u32) * 2;
+    let riff_size = 36 + data_bytes;
+    let byte_rate = sample_rate * (channels as u32) * 2;
+    let block_align = channels * 2;
+    let mut h = [0u8; 44];
+    h[0..4].copy_from_slice(b"RIFF");
+    h[4..8].copy_from_slice(&riff_size.to_le_bytes());
+    h[8..12].copy_from_slice(b"WAVE");
+    h[12..16].copy_from_slice(b"fmt ");
+    h[16..20].copy_from_slice(&16u32.to_le_bytes());
+    h[20..22].copy_from_slice(&1u16.to_le_bytes());
+    h[22..24].copy_from_slice(&channels.to_le_bytes());
+    h[24..28].copy_from_slice(&sample_rate.to_le_bytes());
+    h[28..32].copy_from_slice(&byte_rate.to_le_bytes());
+    h[32..34].copy_from_slice(&block_align.to_le_bytes());
+    h[34..36].copy_from_slice(&16u16.to_le_bytes());
+    h[36..40].copy_from_slice(b"data");
+    h[40..44].copy_from_slice(&data_bytes.to_le_bytes());
+    h
+}
+
+struct SyntheticPcm16WavReader {
+    header: [u8; 44],
+    total_len: usize,
+    pos: usize,
+}
+
+impl SyntheticPcm16WavReader {
+    fn new(sample_rate: u32, channels: u16, total_frames: u32) -> Self {
+        let header = build_pcm16_wav_header(sample_rate, channels, total_frames);
+        let total_len = 44 + (total_frames as usize) * (channels as usize) * 2;
+        Self {
+            header,
+            total_len,
+            pos: 0,
+        }
+    }
+}
+
+impl Read for SyntheticPcm16WavReader {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if self.pos >= self.total_len || buf.is_empty() {
+            return Ok(0);
+        }
+        let avail = self.total_len - self.pos;
+        let to_write = buf.len().min(avail);
+        for (i, byte) in buf[..to_write].iter_mut().enumerate() {
+            let abs = self.pos + i;
+            *byte = if abs < 44 {
+                self.header[abs]
+            } else {
+                // Repeating 400 Hz-like square/triangle byte pattern per 4-byte stereo frame
+                let sample_byte = ((abs - 44) / 256) % 2;
+                let phase = (abs - 44) & 1;
+                if phase == 1 {
+                    if sample_byte == 0 {
+                        0x30
+                    } else {
+                        0xD0
+                    }
+                } else {
+                    0x00
+                }
+            };
+        }
+        self.pos += to_write;
+        Ok(to_write)
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn test_non_seekable_fd_opens_lazily_as_sequential_stream() {
+    use miniaudio_player::buffer::{FdOpenOutcome, ResolvedCoreSource};
+    use std::os::fd::OwnedFd;
+    use std::os::unix::net::UnixStream;
+
+    let (reader_sock, mut writer_sock) = UnixStream::pair().expect("UnixStream::pair");
+    // Write initial 64 bytes WITHOUT closing writer_sock: open_fd_slice must NOT block!
+    let payload_first: Vec<u8> = (0..64u8).collect();
+    writer_sock.write_all(&payload_first).unwrap();
+
+    let reader_file = std::fs::File::from(OwnedFd::from(reader_sock));
+    let outcome = ResolvedCoreSource::open_fd_slice(reader_file, 16, Some(32))
+        .expect("non-seekable FD should open lazily without EOF");
+
+    let (mut seq_reader, total_bytes) = match outcome {
+        FdOpenOutcome::Sequential {
+            reader,
+            total_bytes,
+        } => (reader, total_bytes),
+        FdOpenOutcome::Seekable(_) => panic!("UnixStream must be detected as non-seekable"),
+    };
+    assert_eq!(total_bytes, Some(32));
+
+    let mut first_half = [0u8; 16];
+    seq_reader.read_exact(&mut first_half).unwrap();
+    assert_eq!(first_half, payload_first[16..32]);
+
+    // Write remaining bytes lazily and verify slice limit terminates cleanly at 32 bytes.
+    let payload_more: Vec<u8> = (64..96u8).collect();
+    writer_sock.write_all(&payload_more).unwrap();
+    let mut rest = [0u8; 64];
+    let n = seq_reader.read(&mut rest).unwrap();
+    assert_eq!(n, 16);
+    assert_eq!(&rest[..n], &payload_first[32..48]);
+    assert_eq!(seq_reader.read(&mut rest).unwrap(), 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn test_open_sequential_stream_progressive_unknown_length_pipe() {
+    use miniaudio_player::buffer::{FdOpenOutcome, ResolvedCoreSource};
+    use miniaudio_player::core::dual_source::{StreamingDeck, STATE_PLAYING};
+    use std::os::fd::OwnedFd;
+    use std::os::unix::net::UnixStream;
+    use std::time::Instant;
+
+    let sr = 48_000u32;
+    let ch = 2u16;
+    let total_frames = sr * 2; // 2.0 seconds PCM16 (~384 KB)
+    let header = build_pcm16_wav_header(sr, ch, total_frames);
+    let mut wav_bytes = Vec::with_capacity(44 + (total_frames as usize) * 4);
+    wav_bytes.extend_from_slice(&header);
+    for f in 0..total_frames {
+        let s = ((2.0 * std::f64::consts::PI * 440.0 * (f as f64) / (sr as f64)).sin() * 14000.0)
+            as i16;
+        wav_bytes.extend_from_slice(&s.to_le_bytes());
+        wav_bytes.extend_from_slice(&s.to_le_bytes());
+    }
+
+    let (reader_sock, mut writer_sock) = UnixStream::pair().expect("UnixStream::pair");
+    let writer_handle = thread::spawn(move || {
+        for chunk in wav_bytes.chunks(4096) {
+            if writer_sock.write_all(chunk).is_err() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+    });
+
+    let reader_file = std::fs::File::from(OwnedFd::from(reader_sock));
+    let (seq_reader, total_bytes) = match ResolvedCoreSource::open_fd_slice(reader_file, 0, None)
+        .expect("pipe FD open_fd_slice")
+    {
+        FdOpenOutcome::Sequential {
+            reader,
+            total_bytes,
+        } => (reader, total_bytes),
+        FdOpenOutcome::Seekable(_) => panic!("pipe must not be seekable"),
+    };
+    assert_eq!(total_bytes, None);
+
+    let mut deck = StreamingDeck::new_deck(sr, ch as u32, 1024).unwrap();
+    assert_eq!(
+        deck.open_sequential_stream(seq_reader, None, Some("wav"), None, None),
+        0
+    );
+    assert!(
+        deck.is_live_stream(),
+        "unknown-length pipe should run in progressive live mode"
+    );
+    deck.play();
+    assert_eq!(deck.state.load(Ordering::Relaxed), STATE_PLAYING);
+
+    let mut renderer = deck.renderer.take().unwrap();
+    let mut out = vec![0.0f32; 1024 * 2];
+    let mut peak = 0.0f32;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut advanced = false;
+    while Instant::now() < deadline {
+        renderer.render_pcm(out.as_mut_ptr(), 1024);
+        peak = peak.max(out.iter().map(|s| s.abs()).fold(0.0f32, f32::max));
+        if deck.position_ms.load(Ordering::Relaxed) >= 200 && peak > 0.05 {
+            advanced = true;
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        advanced,
+        "progressive pipe stream did not decode audio cleanly (peak={}, pos_ms={})",
+        peak,
+        deck.position_ms.load(Ordering::Relaxed)
+    );
+    let _ = deck.stop();
+    let _ = writer_handle.join();
+}
+
+#[test]
+fn test_open_sequential_stream_honors_cancel_and_finite_reopen() {
+    use miniaudio_player::core::dual_source::{StreamingDeck, MAP_ERROR_ABORTED};
+    use miniaudio_player::sync::CancelToken;
+
+    let sr = 48_000u32;
+    let ch = 2u16;
+    // 55 seconds => ~10.56 MiB (> DEFAULT_BODY_CAPACITY 8 MiB) so backward seeks force reopen_fn!
+    let total_frames = sr * 55;
+    let total_len = 44u64 + (total_frames as u64) * 4;
+
+    // 1. Cooperative cancel aborts cleanly before reading.
+    let cancel = CancelToken::new();
+    cancel.cancel();
+    let mut cancel_deck = StreamingDeck::new_deck(sr, ch as u32, 1024).unwrap();
+    let cancel_reader = Box::new(SyntheticPcm16WavReader::new(sr, ch, sr));
+    assert_eq!(
+        cancel_deck.open_sequential_stream(cancel_reader, Some(44 + (sr as u64) * 4), Some("wav"), None, Some(&cancel)),
+        MAP_ERROR_ABORTED
+    );
+
+    // 2. Finite >8 MiB sequential stream reopens cleanly when seeking backward outside ring cache.
+    let reopen_count = Arc::new(AtomicUsize::new(0));
+    let reopen_counter = Arc::clone(&reopen_count);
+    let reopen_fn = Box::new(move || -> Result<Box<dyn Read + Send>, i32> {
+        reopen_counter.fetch_add(1, Ordering::Relaxed);
+        Ok(Box::new(SyntheticPcm16WavReader::new(sr, ch, total_frames)))
+    });
+
+    let mut deck = StreamingDeck::new_deck(sr, ch as u32, 1024).unwrap();
+    let initial_reader = Box::new(SyntheticPcm16WavReader::new(sr, ch, total_frames));
+    assert_eq!(
+        deck.open_sequential_stream(
+            initial_reader,
+            Some(total_len),
+            Some("wav"),
+            Some(reopen_fn),
+            None
+        ),
+        0
+    );
+    deck.play();
+
+    // Seek forward past 8 MiB window (~48s = ~9.2 MB) then backward to 200ms!
+    assert_eq!(deck.seek(48_000), 0);
+    let settle_fwd = std::time::Instant::now() + Duration::from_secs(5);
+    while std::time::Instant::now() < settle_fwd && deck.seek_request_ms.load(Ordering::Acquire) >= 0 {
+        thread::sleep(Duration::from_millis(10));
+    }
+
+    assert_eq!(deck.seek(200), 0);
+    let settle_back = std::time::Instant::now() + Duration::from_secs(5);
+    while std::time::Instant::now() < settle_back && deck.seek_request_ms.load(Ordering::Acquire) >= 0 {
+        thread::sleep(Duration::from_millis(10));
+    }
+
+    let mut renderer = deck.renderer.take().unwrap();
+    let mut out = vec![0.0f32; 1024 * 2];
+    let mut peak = 0.0f32;
+    for _ in 0..30 {
+        renderer.render_pcm(out.as_mut_ptr(), 1024);
+        peak = peak.max(out.iter().map(|s| s.abs()).fold(0.0f32, f32::max));
+        if peak > 0.05 {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(peak > 0.05, "expected decoded PCM after sequential seek (peak={peak})");
+    assert!(
+        reopen_count.load(Ordering::Relaxed) >= 1,
+        "expected backward seek past 8 MiB window to trigger sequential reopen_fn"
+    );
+    let _ = deck.stop();
+}
+

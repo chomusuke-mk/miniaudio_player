@@ -386,6 +386,38 @@ pub fn decode_effect_source(
     }
 
     if source.resolve_in_dart {
+        #[cfg(target_os = "android")]
+        if let Some(asset_key) =
+            crate::bridge::android_uri::extract_flutter_asset_key(&source.source)
+        {
+            let ext_hint = crate::decoder::StreamClassifier::extract_extension_hint(&source.source);
+            match crate::bridge::android_uri::open_android_flutter_asset_as_resolved(
+                &asset_key,
+                ext_hint,
+            ) {
+                Ok(resolved) => {
+                    return decode_effect_resolved(id, resolved, source.headers.as_deref());
+                }
+                Err((code, msg)) => {
+                    if code != crate::bridge::ffi::MAP_ERROR_FILE_NOT_FOUND
+                        || dart_resolver.is_none()
+                    {
+                        let err = format!(
+                            "Resolving effect '{}' failed: {} (code: {})",
+                            id, msg, code
+                        );
+                        crate::map_log!(1, "[VOICE_POOL] {}", err);
+                        return Err(err);
+                    }
+                    crate::map_log!(
+                        3,
+                        "[VOICE_POOL] APK asset '{}' not found via NDK; falling back to Dart bundle",
+                        source.source
+                    );
+                }
+            }
+        }
+
         let resolver = dart_resolver.ok_or_else(|| {
             let msg = format!(
                 "Effect '{}' requires Dart resolution for '{}' which is unavailable",
@@ -407,63 +439,99 @@ pub fn decode_effect_source(
                 crate::map_log!(1, "[VOICE_POOL] {}", msg);
                 msg
             })?;
-        return match resolved {
-            ResolvedCoreSource::Path(path) => decode_effect_uri_direct(id, &path, source.headers.as_deref()),
-            ResolvedCoreSource::Url(url) => decode_effect_uri_direct(id, &url, source.headers.as_deref()),
-            ResolvedCoreSource::Bytes { data, hint_ext } => {
-                SoundBuffer::decode_from_owned_bytes(data, hint_ext.as_deref())
-                    .map_err(|e| {
-                        let msg = format!("Decoding effect '{}' failed: {}", id, e);
-                        crate::map_log!(1, "[VOICE_POOL] {}", msg);
-                        msg
-                    })
-            }
-            #[cfg(unix)]
-            ResolvedCoreSource::Fd {
-                file,
-                offset,
-                length,
-                hint_ext,
-            } => match ResolvedCoreSource::open_fd_slice(file, offset, length) {
-                Ok(FdOpenOutcome::Seekable(byte_src)) => {
-                    SoundBuffer::decode_from_media_source(byte_src, hint_ext.as_deref())
-                        .map_err(|e| {
-                            let msg = format!("Decoding FD effect '{}' failed: {}", id, e);
-                            crate::map_log!(1, "[VOICE_POOL] {}", msg);
-                            msg
-                        })
-                }
-                Ok(FdOpenOutcome::MemoryBytes(bytes)) => {
-                    SoundBuffer::decode_from_owned_bytes(bytes, hint_ext.as_deref())
-                        .map_err(|e| {
-                            let msg = format!("Decoding pipe FD effect '{}' failed: {}", id, e);
-                            crate::map_log!(1, "[VOICE_POOL] {}", msg);
-                            msg
-                        })
-                }
-                Err(e) => {
-                    let msg = format!("Opening FD effect '{}' failed: {}", id, e);
-                    crate::map_log!(1, "[VOICE_POOL] {}", msg);
-                    Err(msg)
-                }
-            },
-            #[cfg(not(unix))]
-            ResolvedCoreSource::Fd { .. } => {
-                Err("POSIX file descriptors are only supported on Unix targets (code: -10)".to_string())
-            }
-            ResolvedCoreSource::CustomStream { .. } => Err(format!(
-                "CustomStream/WebSocket sources are not supported as buffered RAM SFX for '{}' (code: -10)",
-                id
-            )),
-            ResolvedCoreSource::Error { code, message } => {
-                let msg = format!("{} (code: {})", message, code);
-                crate::map_log!(1, "[VOICE_POOL] Dart resolver error for '{}': {}", id, msg);
-                Err(msg)
-            }
-        };
+        return decode_effect_resolved(id, resolved, source.headers.as_deref());
     }
 
     decode_effect_uri_direct(id, source.source.trim(), source.headers.as_deref())
+}
+
+/// Decodes an already-resolved [`ResolvedCoreSource`] into an owned PCM [`SoundBuffer`].
+fn decode_effect_resolved(
+    id: &str,
+    resolved: ResolvedCoreSource,
+    headers: Option<&[crate::api::types::RustHttpHeader]>,
+) -> Result<SoundBuffer, String> {
+    const MAX_EFFECT_SEQUENTIAL_BYTES: usize = 64 * 1024 * 1024;
+    match resolved {
+        ResolvedCoreSource::Path(path) => decode_effect_uri_direct(id, &path, headers),
+        ResolvedCoreSource::Url(url) => decode_effect_uri_direct(id, &url, headers),
+        ResolvedCoreSource::Bytes { data, hint_ext } => {
+            SoundBuffer::decode_from_owned_bytes(data, hint_ext.as_deref()).map_err(|e| {
+                let msg = format!("Decoding effect '{}' failed: {}", id, e);
+                crate::map_log!(1, "[VOICE_POOL] {}", msg);
+                msg
+            })
+        }
+        #[cfg(unix)]
+        ResolvedCoreSource::Fd {
+            file,
+            offset,
+            length,
+            hint_ext,
+        } => match ResolvedCoreSource::open_fd_slice(file, offset, length) {
+            Ok(FdOpenOutcome::Seekable(byte_src)) => {
+                SoundBuffer::decode_from_media_source(byte_src, hint_ext.as_deref()).map_err(|e| {
+                    let msg = format!("Decoding FD effect '{}' failed: {}", id, e);
+                    crate::map_log!(1, "[VOICE_POOL] {}", msg);
+                    msg
+                })
+            }
+            Ok(FdOpenOutcome::Sequential { mut reader, .. }) => {
+                let bytes = crate::buffer::read_sequential_bounded(
+                    &mut *reader,
+                    MAX_EFFECT_SEQUENTIAL_BYTES,
+                )
+                .map_err(|e| {
+                    let msg = format!("Reading sequential FD effect '{}' failed: {}", id, e);
+                    crate::map_log!(1, "[VOICE_POOL] {}", msg);
+                    msg
+                })?;
+                SoundBuffer::decode_from_owned_bytes(bytes, hint_ext.as_deref()).map_err(|e| {
+                    let msg = format!("Decoding sequential FD effect '{}' failed: {}", id, e);
+                    crate::map_log!(1, "[VOICE_POOL] {}", msg);
+                    msg
+                })
+            }
+            Err(e) => {
+                let msg = format!("Opening FD effect '{}' failed: {}", id, e);
+                crate::map_log!(1, "[VOICE_POOL] {}", msg);
+                Err(msg)
+            }
+        },
+        #[cfg(not(unix))]
+        ResolvedCoreSource::Fd { .. } => {
+            Err("POSIX file descriptors are only supported on Unix targets (code: -10)".to_string())
+        }
+        ResolvedCoreSource::Sequential {
+            mut reader,
+            hint_ext,
+            ..
+        } => {
+            let bytes = crate::buffer::read_sequential_bounded(
+                &mut *reader,
+                MAX_EFFECT_SEQUENTIAL_BYTES,
+            )
+            .map_err(|e| {
+                let msg = format!("Reading sequential effect '{}' failed: {}", id, e);
+                crate::map_log!(1, "[VOICE_POOL] {}", msg);
+                msg
+            })?;
+            SoundBuffer::decode_from_owned_bytes(bytes, hint_ext.as_deref()).map_err(|e| {
+                let msg = format!("Decoding sequential effect '{}' failed: {}", id, e);
+                crate::map_log!(1, "[VOICE_POOL] {}", msg);
+                msg
+            })
+        }
+        ResolvedCoreSource::CustomStream { .. } => Err(format!(
+            "CustomStream/WebSocket sources are not supported as buffered RAM SFX for '{}' (code: -10)",
+            id
+        )),
+        ResolvedCoreSource::Error { code, message } => {
+            let msg = format!("{} (code: {})", message, code);
+            crate::map_log!(1, "[VOICE_POOL] Dart resolver error for '{}': {}", id, msg);
+            Err(msg)
+        }
+    }
 }
 
 /// Decodes effect `id` directly from a normalized URI or filesystem path `trimmed` with optional HTTP `headers`.
@@ -543,6 +611,36 @@ fn decode_effect_uri_direct(
                 crate::map_log!(1, "[VOICE_POOL] {}", msg);
                 msg
             });
+        }
+        if crate::bridge::android_uri::is_android_native_uri(trimmed) {
+            let ext_hint = crate::decoder::StreamClassifier::extract_extension_hint(trimmed);
+            let resolved = crate::bridge::android_uri::open_android_uri_as_resolved(
+                trimmed,
+                ext_hint,
+            )
+            .map_err(|(code, msg)| {
+                let err = format!("Opening Android effect '{}' failed: {} (code: {})", id, msg, code);
+                crate::map_log!(1, "[VOICE_POOL] {}", err);
+                err
+            })?;
+            return decode_effect_resolved(id, resolved, headers);
+        }
+        #[cfg(target_os = "android")]
+        if let Some(asset_key) = crate::bridge::android_uri::extract_flutter_asset_key(trimmed) {
+            let ext_hint = crate::decoder::StreamClassifier::extract_extension_hint(trimmed);
+            let resolved = crate::bridge::android_uri::open_android_flutter_asset_as_resolved(
+                &asset_key,
+                ext_hint,
+            )
+            .map_err(|(code, msg)| {
+                let err = format!(
+                    "Opening Android asset effect '{}' failed: {} (code: {})",
+                    id, msg, code
+                );
+                crate::map_log!(1, "[VOICE_POOL] {}", err);
+                err
+            })?;
+            return decode_effect_resolved(id, resolved, headers);
         }
 
         crate::map_log!(4, "[VOICE_POOL] Reading local effect '{}' from '{}'", id, trimmed);

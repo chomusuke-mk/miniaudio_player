@@ -43,11 +43,6 @@ dev_dependencies:
   freezed: ^4.0.3
 
 flutter:
-  plugin:
-    platforms:
-      android:
-        package: dev.chomusuke.miniaudio_player
-        pluginClass: MiniaudioPlayerPlugin
   assets:
     - path: assets/web/miniaudio_player.js
       platforms:

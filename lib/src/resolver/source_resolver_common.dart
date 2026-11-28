@@ -895,7 +895,7 @@ NormalizedAudioSource normalizeAudioSourceUri(
     if (!isWeb && isAndroid) {
       return NormalizedAudioSource(
         normalizedSource: trimmed,
-        resolveInDart: true,
+        resolveInDart: false,
       );
     }
     return NormalizedAudioSource(

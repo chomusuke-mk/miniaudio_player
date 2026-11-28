@@ -10,6 +10,9 @@ import 'isolate_token.dart';
 import 'source_resolver_common.dart';
 import 'ws_stream_provider.dart';
 
+/// Whether native Android `AAssetManager` fast-path is active (always `false` on standalone Dart).
+bool get isAndroidNativeAssetFastPathSupported => false;
+
 /// Returns whether assertions (debug mode) are enabled on this isolate.
 bool _detectDebugMode() {
   var debug = false;
@@ -108,16 +111,4 @@ Future<DartResolvedSourceResult> resolveSourceAsync(
         'Unsupported deferred source URI "$normalizedSource".',
       );
   }
-}
-
-/// Rejects Android writable `content://` descriptors on standalone Dart targets
-/// with a [MiniaudioPlayerException] ([MapResult.errorUnsupported]).
-Future<int> openWritableAndroidContentFd(String uri) async {
-  MapLogger.warn(
-    'Rejected writable content:// URI "$uri" in standalone Dart.',
-  );
-  throw MiniaudioPlayerException(
-    'Writable content:// URI "$uri" requires the Flutter Android runtime.',
-    errorCode: MapResult.errorUnsupported,
-  );
 }

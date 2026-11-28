@@ -1124,7 +1124,10 @@ impl HlsFetchBackend {
             #[cfg(unix)]
             ResolvedCoreSource::Fd { file, offset, length, .. } => {
                 match ResolvedCoreSource::open_fd_slice(file, offset, length) {
-                    Ok(FdOpenOutcome::MemoryBytes(b)) => Ok(b),
+                    Ok(FdOpenOutcome::Sequential { mut reader, .. }) => {
+                        crate::buffer::read_sequential_bounded(&mut *reader, 16 * 1024 * 1024)
+                            .map_err(|_| MAP_ERROR_FILE_NOT_FOUND)
+                    }
                     Ok(FdOpenOutcome::Seekable(mut src)) => {
                         let mut b = Vec::new();
                         src.read_to_end(&mut b).map_err(|_| MAP_ERROR_FILE_NOT_FOUND)?;
@@ -1135,6 +1138,10 @@ impl HlsFetchBackend {
             }
             #[cfg(not(unix))]
             ResolvedCoreSource::Fd { .. } => Err(MAP_ERROR_UNSUPPORTED),
+            ResolvedCoreSource::Sequential { mut reader, .. } => {
+                crate::buffer::read_sequential_bounded(&mut *reader, 16 * 1024 * 1024)
+                    .map_err(|_| MAP_ERROR_FILE_NOT_FOUND)
+            }
             ResolvedCoreSource::CustomStream { .. } => Err(MAP_ERROR_UNSUPPORTED),
             ResolvedCoreSource::Error { code, .. } => Err(code),
         }
@@ -1757,6 +1764,329 @@ fn fetch_range_bytes(
     fetch_range_bytes_status(agent, url, headers, start, end_inclusive)
         .ok()
         .filter(|buf| buf.len() == expected)
+}
+
+/// Callback reopening a finite sequential stream at byte 0 during backward seeks.
+type ReopenSequentialFn = Box<dyn Fn() -> Result<Box<dyn Read + Send>, i32> + Send>;
+
+/// Prefetches initial container header and audio probe bytes from a progressive sequential
+/// `reader`, avoiding blocking indefinitely on live pipes or buffering unbounded data.
+///
+/// Returns `(bytes, was_aborted, reached_eof, had_io_error)`.
+fn prefetch_sequential_initial_bytes(
+    reader: &mut dyn Read,
+    total_bytes: Option<u64>,
+    cancel: Option<&CancelToken>,
+) -> (Vec<u8>, bool, bool, bool) {
+    const FINITE_BASE_PROBE_BYTES: usize = 64 * 1024;
+    const MAX_ID3_PROBE_BYTES: usize = 512 * 1024;
+    const LIVE_MIN_CLASSIFIED_BYTES: usize = 8 * 1024;
+    const LIVE_FALLBACK_PROBE_BYTES: usize = 32 * 1024;
+
+    let is_live = total_bytes.is_none();
+    let mut target_bytes = if is_live {
+        LIVE_FALLBACK_PROBE_BYTES
+    } else {
+        FINITE_BASE_PROBE_BYTES
+    };
+    let mut initial_data = Vec::with_capacity(target_bytes.min(65536));
+    let mut scratch = [0u8; 8192];
+    let mut reached_eof = false;
+    let mut had_io_error = false;
+
+    while initial_data.len() < target_bytes {
+        if cancel.is_some_and(|c| c.is_cancelled()) {
+            return (Vec::new(), true, false, false);
+        }
+        let want = (target_bytes - initial_data.len()).min(scratch.len());
+        match reader.read(&mut scratch[..want]) {
+            Ok(0) => {
+                reached_eof = true;
+                break;
+            }
+            Ok(n) => {
+                initial_data.extend_from_slice(&scratch[..n]);
+                if initial_data.len() >= 10 && &initial_data[..3] == b"ID3" {
+                    let tag_size = (((initial_data[6] & 0x7f) as usize) << 21)
+                        | (((initial_data[7] & 0x7f) as usize) << 14)
+                        | (((initial_data[8] & 0x7f) as usize) << 7)
+                        | ((initial_data[9] & 0x7f) as usize);
+                    let desired = (10 + tag_size + 32 * 1024).min(MAX_ID3_PROBE_BYTES);
+                    target_bytes = target_bytes.max(desired);
+                }
+                if is_live && initial_data.len() >= LIVE_MIN_CLASSIFIED_BYTES {
+                    let (_, b) = StreamClassifier::detect_head_boundary(&initial_data, -1);
+                    if b.container != crate::decoder::ContainerFormat::Unknown {
+                        break;
+                    }
+                }
+            }
+            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+            Err(e) => {
+                crate::map_log!(
+                    1,
+                    "[SEQ_STREAM] initial read error after {} bytes: {}",
+                    initial_data.len(),
+                    e
+                );
+                had_io_error = initial_data.is_empty();
+                break;
+            }
+        }
+    }
+
+    (initial_data, false, reached_eof, had_io_error)
+}
+
+/// Spawns the background feeder thread for progressive sequential readers (Android JNI
+/// `InputStream`, non-seekable pipe FDs, or compressed NDK assets) using fixed $O(1)$
+/// ring-buffer memory and optional finite-stream rewind support.
+fn spawn_sequential_streamer_thread(
+    mut reader: Box<dyn Read + Send>,
+    session: StreamSession,
+    abort_stream: Arc<AtomicBool>,
+    decoder_running: Arc<AtomicBool>,
+    total_bytes: Option<u64>,
+    is_live: bool,
+    reopen_fn: Option<ReopenSequentialFn>,
+) {
+    crate::map_log!(
+        3,
+        "[SEQ_STREAM] thread started (is_live={}, total_bytes={:?}, can_reopen={})",
+        is_live,
+        total_bytes,
+        reopen_fn.is_some()
+    );
+    let session_fallback = session.clone();
+    if let Err(e) = thread::Builder::new()
+        .name("miniaudio-seq-streamer".to_string())
+        .spawn(move || {
+            session.body.set_push_streaming(true);
+            let mut chunk = vec![0u8; 32768];
+            let mut reopen_failures = 0u32;
+            let mut stream_pos = session.range_end();
+
+            while !abort_stream.load(Ordering::Relaxed) && decoder_running.load(Ordering::Relaxed) {
+                if session.is_eof() {
+                    session.body.set_push_streaming(false);
+                    if is_live {
+                        break;
+                    }
+                    if session.is_eof()
+                        && !abort_stream.load(Ordering::Relaxed)
+                        && decoder_running.load(Ordering::Relaxed)
+                    {
+                        session.wait_signal(Duration::from_millis(500));
+                    }
+                    continue;
+                }
+                session.body.set_push_streaming(true);
+
+                let Some(order) = session
+                    .next_block_request()
+                    .or_else(|| session.wait_for_next_block(Duration::from_millis(250)))
+                else {
+                    continue;
+                };
+
+                if !is_live && order.offset != stream_pos {
+                    let start_flush_seq = session.flush_seq();
+                    let reposition_preempted = || {
+                        abort_stream.load(Ordering::Relaxed)
+                            || !decoder_running.load(Ordering::Relaxed)
+                            || session.flush_seq() != start_flush_seq
+                    };
+
+                    let mut need_reopen = stream_pos == u64::MAX || order.offset < stream_pos;
+                    if !need_reopen {
+                        match drain_http_reader_to_offset(
+                            &mut *reader,
+                            &mut chunk,
+                            &mut stream_pos,
+                            order.offset,
+                            &session,
+                            &reposition_preempted,
+                        ) {
+                            DrainToOffsetResult::Reached => {
+                                reopen_failures = 0;
+                            }
+                            DrainToOffsetResult::Preempted => continue,
+                            DrainToOffsetResult::Eof => {
+                                stream_pos = u64::MAX;
+                                if total_bytes.is_some_and(|t| order.offset >= t) {
+                                    session.mark_eof();
+                                    session.body.set_push_streaming(false);
+                                    continue;
+                                }
+                                need_reopen = true;
+                            }
+                            DrainToOffsetResult::Error => {
+                                stream_pos = u64::MAX;
+                                need_reopen = true;
+                            }
+                        }
+                    }
+
+                    if need_reopen {
+                        let Some(ref reopen) = reopen_fn else {
+                            crate::map_log!(
+                                2,
+                                "[SEQ_STREAM] non-seekable single-pass stream cannot rewind to offset={}",
+                                order.offset
+                            );
+                            session.mark_eof();
+                            session.body.set_push_streaming(false);
+                            stream_pos = u64::MAX;
+                            continue;
+                        };
+                        crate::map_log!(4, "[SEQ_STREAM] reopening from 0 -> target={}", order.offset);
+                        match reopen() {
+                            Ok(new_reader) => {
+                                reader = new_reader;
+                                stream_pos = 0;
+                                reopen_failures = 0;
+                                match drain_http_reader_to_offset(
+                                    &mut *reader,
+                                    &mut chunk,
+                                    &mut stream_pos,
+                                    order.offset,
+                                    &session,
+                                    &reposition_preempted,
+                                ) {
+                                    DrainToOffsetResult::Reached => {}
+                                    DrainToOffsetResult::Preempted => continue,
+                                    DrainToOffsetResult::Eof => {
+                                        stream_pos = u64::MAX;
+                                        if total_bytes.is_some_and(|t| order.offset >= t) {
+                                            session.mark_eof();
+                                            session.body.set_push_streaming(false);
+                                        } else {
+                                            reopen_failures += 1;
+                                        }
+                                        continue;
+                                    }
+                                    DrainToOffsetResult::Error => {
+                                        stream_pos = u64::MAX;
+                                        reopen_failures += 1;
+                                        if reopen_failures >= 3 {
+                                            session.mark_eof();
+                                            session.body.set_push_streaming(false);
+                                        } else {
+                                            thread::sleep(Duration::from_millis(50));
+                                        }
+                                        continue;
+                                    }
+                                }
+                            }
+                            Err(code) => {
+                                if !reposition_preempted() {
+                                    reopen_failures += 1;
+                                    crate::map_log!(
+                                        2,
+                                        "[SEQ_STREAM] reopen failed (code={}, attempt {}/3)",
+                                        code,
+                                        reopen_failures
+                                    );
+                                    if reopen_failures >= 3 {
+                                        session.mark_eof();
+                                        session.body.set_push_streaming(false);
+                                        stream_pos = u64::MAX;
+                                        continue;
+                                    }
+                                    thread::sleep(Duration::from_millis(50));
+                                }
+                                continue;
+                            }
+                        }
+                    }
+                }
+
+                let mut remaining_in_block = order.length;
+                while remaining_in_block > 0
+                    && !abort_stream.load(Ordering::Relaxed)
+                    && decoder_running.load(Ordering::Relaxed)
+                {
+                    if !is_live && session.range_end() != stream_pos {
+                        break;
+                    }
+
+                    let to_read = remaining_in_block.min(chunk.len());
+                    match reader.read(&mut chunk[..to_read]) {
+                        Ok(0) => {
+                            crate::map_log!(3, "[SEQ_STREAM] reached EOF at {}", session.range_end());
+                            session.mark_eof();
+                            session.body.set_push_streaming(false);
+                            if is_live {
+                                return;
+                            }
+                            stream_pos = u64::MAX;
+                            break;
+                        }
+                        Ok(n) => {
+                            reopen_failures = 0;
+                            let mut offset = 0;
+                            while offset < n
+                                && !abort_stream.load(Ordering::Relaxed)
+                                && decoder_running.load(Ordering::Relaxed)
+                            {
+                                if !is_live && session.range_end() != stream_pos + offset as u64 {
+                                    break;
+                                }
+                                match session.feed_chunk(&chunk[offset..n]) {
+                                    Ok(0) => {
+                                        session.wait_for_free_space(
+                                            n - offset,
+                                            Duration::from_millis(250),
+                                        );
+                                    }
+                                    Ok(written) => {
+                                        offset += written;
+                                    }
+                                    Err(crate::buffer::BufferError::Busy) => {
+                                        session.wait_for_free_space(
+                                            n - offset,
+                                            Duration::from_millis(250),
+                                        );
+                                    }
+                                    Err(_) => {
+                                        session.body.set_push_streaming(false);
+                                        return;
+                                    }
+                                }
+                            }
+                            stream_pos = stream_pos.saturating_add(n as u64);
+                            remaining_in_block = remaining_in_block.saturating_sub(offset);
+                            if session.is_eof() {
+                                session.body.set_push_streaming(false);
+                                if is_live {
+                                    return;
+                                }
+                                break;
+                            }
+                        }
+                        Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+                        Err(e) => {
+                            crate::map_log!(1, "[SEQ_STREAM] read error at {}: {}", stream_pos, e);
+                            session.mark_eof();
+                            session.body.set_push_streaming(false);
+                            stream_pos = u64::MAX;
+                            if is_live {
+                                return;
+                            }
+                            break;
+                        }
+                    }
+                }
+            }
+
+            session.body.set_push_streaming(false);
+            crate::map_log!(3, "[SEQ_STREAM] thread exiting");
+        })
+    {
+        crate::map_log!(1, "[SEQ_STREAM] Failed spawning streamer thread: {}", e);
+        session_fallback.mark_eof();
+        session_fallback.body.set_push_streaming(false);
+    }
 }
 
 /// Prefetches the initial container header and audio bytes from `reader` (bounded by `content_length`,
@@ -5925,6 +6255,51 @@ impl StreamingDeck {
                 trimmed.to_string()
             };
             self.open_network_with_options(&url, headers, cancel, explicit_icy)
+        } else if crate::bridge::android_uri::is_android_native_uri(trimmed) {
+            let ext_hint = StreamClassifier::extract_extension_hint(trimmed);
+            match crate::bridge::android_uri::open_android_uri_as_resolved(trimmed, ext_hint) {
+                Ok(resolved) => {
+                    if cancel.is_some_and(|c| c.is_cancelled()) {
+                        return self.mark_open_error(MAP_ERROR_ABORTED);
+                    }
+                    DualSource::open_resolved_core_source(
+                        self,
+                        trimmed,
+                        headers,
+                        resolved,
+                        None,
+                        None,
+                        cancel,
+                    )
+                }
+                Err((code, msg)) => self.mark_open_error_with_message(code, &msg),
+            }
+        } else if cfg!(target_os = "android")
+            && crate::bridge::android_uri::extract_flutter_asset_key(trimmed).is_some()
+        {
+            let asset_key = crate::bridge::android_uri::extract_flutter_asset_key(trimmed)
+                .unwrap_or_default();
+            let ext_hint = StreamClassifier::extract_extension_hint(trimmed);
+            match crate::bridge::android_uri::open_android_flutter_asset_as_resolved(
+                &asset_key,
+                ext_hint,
+            ) {
+                Ok(resolved) => {
+                    if cancel.is_some_and(|c| c.is_cancelled()) {
+                        return self.mark_open_error(MAP_ERROR_ABORTED);
+                    }
+                    DualSource::open_resolved_core_source(
+                        self,
+                        trimmed,
+                        headers,
+                        resolved,
+                        None,
+                        None,
+                        cancel,
+                    )
+                }
+                Err((code, msg)) => self.mark_open_error_with_message(code, &msg),
+            }
         } else {
             let res = self.open_file(trimmed);
             if cancel.is_some_and(|c| c.is_cancelled()) {
@@ -7368,6 +7743,94 @@ impl StreamingDeck {
         self.init_engine(eng, !is_seekable, total_size.unwrap_or(0), &[]);
         crate::map_log!(3, "[DECK] open_custom_source opened");
         MAP_SUCCESS
+    }
+
+    /// Opens a progressive sequential `reader` (e.g. Android JNI `InputStream`,
+    /// non-seekable pipe FD, or compressed NDK `AAsset`) with bounded $O(1)$ RAM.
+    pub fn open_sequential_stream(
+        &mut self,
+        mut reader: Box<dyn Read + Send>,
+        total_bytes: Option<u64>,
+        hint_ext: Option<&str>,
+        reopen_fn: Option<ReopenSequentialFn>,
+        cancel: Option<&CancelToken>,
+    ) -> i32 {
+        if cancel.is_some_and(|c| c.is_cancelled()) {
+            return self.mark_open_error(MAP_ERROR_ABORTED);
+        }
+
+        let (initial_data, aborted, reached_eof, had_io_error) =
+            prefetch_sequential_initial_bytes(&mut *reader, total_bytes, cancel);
+        if aborted || cancel.is_some_and(|c| c.is_cancelled()) {
+            return self.mark_open_error(MAP_ERROR_ABORTED);
+        }
+        if initial_data.is_empty() {
+            return self.mark_open_error(if had_io_error {
+                MAP_ERROR_FILE_NOT_FOUND
+            } else {
+                MAP_ERROR_DECODE_FAILED
+            });
+        }
+
+        let effective_total = if reached_eof {
+            Some(initial_data.len() as u64)
+        } else {
+            total_bytes
+        };
+        let is_live = effective_total.is_none();
+        let norm_hint = crate::bridge::android_uri::normalize_hint_ext(hint_ext);
+        let encoding_format = norm_hint
+            .as_deref()
+            .map(extension_hint_to_encoding_format)
+            .unwrap_or(0);
+        let total_size_i64 = effective_total
+            .and_then(|v| i64::try_from(v).ok())
+            .unwrap_or(-1);
+        let ring_cap = if self.is_analysis {
+            (1024 * 1024).max(initial_data.len())
+        } else {
+            StreamSession::DEFAULT_RING_CAPACITY
+        };
+        let is_analysis_deck = self.is_analysis;
+        let mut reader_opt = Some(reader);
+        let mut reopen_opt = reopen_fn;
+
+        self.open_stream_ex_with_setup(
+            &initial_data,
+            None,
+            total_size_i64,
+            is_live,
+            ring_cap,
+            encoding_format,
+            |abort_slot, dec_running, session, _boundary, _icy_slot| {
+                session.set_supports_range(false);
+                if !is_live && !is_analysis_deck {
+                    session.enable_full_file_prefetch_if_fits();
+                }
+                if reached_eof {
+                    session.mark_eof();
+                    return;
+                }
+                if is_live && is_analysis_deck {
+                    session.mark_eof();
+                    return;
+                }
+                abort_slot.store(true, Ordering::Release);
+                let new_abort = Arc::new(AtomicBool::new(false));
+                *abort_slot = new_abort.clone();
+                if let Some(r) = reader_opt.take() {
+                    spawn_sequential_streamer_thread(
+                        r,
+                        session.clone(),
+                        new_abort,
+                        Arc::clone(dec_running),
+                        effective_total,
+                        is_live,
+                        reopen_opt.take(),
+                    );
+                }
+            },
+        )
     }
 
     /// Commits a newly probed [`SymphoniaEngine`] `eng` onto this deck, populating audio metadata,
@@ -9095,34 +9558,13 @@ impl DualSource {
                 cancel,
             )
         } else if item.resolve_in_dart {
-            if let Some(resolver) = dart_resolver {
-                match resolver.resolve(&item.source, item.headers.as_deref(), cancel) {
-                    Ok(resolved) => Self::open_resolved_core_source(
-                        deck,
-                        &item.source,
-                        item.headers.as_deref(),
-                        resolved,
-                        custom_factory,
-                        dart_resolver,
-                        cancel,
-                    ),
-                    Err(failure) => {
-                        if failure.code == MAP_ERROR_ABORTED || cancel.is_some_and(|c| c.is_cancelled()) {
-                            deck.mark_open_error(MAP_ERROR_ABORTED)
-                        } else {
-                            deck.mark_open_error_with_message(failure.code, &failure.message)
-                        }
-                    }
-                }
-            } else {
-                deck.mark_open_error_with_message(
-                    MAP_ERROR_UNSUPPORTED,
-                    &format!(
-                        "Source '{}' requires asynchronous Dart resolution which is unavailable in synchronous/headless context",
-                        item.source
-                    ),
-                )
-            }
+            Self::open_dart_or_android_resolved_item(
+                deck,
+                item,
+                custom_factory,
+                dart_resolver,
+                cancel,
+            )
         } else {
             deck.open_source_with_cancel(&item.source, item.headers.as_deref(), cancel)
         };
@@ -9132,6 +9574,139 @@ impl DualSource {
             deck.clear_queue_item_assignment();
         }
         res
+    }
+
+    /// Resolves `item` marked `resolve_in_dart` using native Android JNI/NDK fast-paths
+    /// when running on Android, falling back to `dart_resolver` for `asset://` DevFS
+    /// misses (`MAP_ERROR_FILE_NOT_FOUND`) or other platforms.
+    fn open_dart_or_android_resolved_item(
+        deck: &mut StreamingDeck,
+        item: &AudioSourceCore,
+        custom_factory: Option<&CustomSourceFactory>,
+        dart_resolver: Option<&Arc<DartResolveRegistry>>,
+        cancel: Option<&CancelToken>,
+    ) -> i32 {
+        #[cfg(target_os = "android")]
+        {
+            let ext_hint = StreamClassifier::extract_extension_hint(&item.source);
+            let native_attempt = if crate::bridge::android_uri::is_android_native_uri(&item.source) {
+                Some((
+                    true,
+                    crate::bridge::android_uri::open_android_uri_as_resolved(&item.source, ext_hint),
+                ))
+            } else if let Some(asset_key) =
+                crate::bridge::android_uri::extract_flutter_asset_key(&item.source)
+            {
+                Some((
+                    false,
+                    crate::bridge::android_uri::open_android_flutter_asset_as_resolved(
+                        &asset_key,
+                        ext_hint,
+                    ),
+                ))
+            } else {
+                None
+            };
+
+            if let Some((is_native_uri, res)) = native_attempt {
+                match res {
+                    Ok(resolved) => {
+                        if cancel.is_some_and(|c| c.is_cancelled()) {
+                            return deck.mark_open_error(MAP_ERROR_ABORTED);
+                        }
+                        return Self::open_resolved_core_source(
+                            deck,
+                            &item.source,
+                            item.headers.as_deref(),
+                            resolved,
+                            custom_factory,
+                            dart_resolver,
+                            cancel,
+                        );
+                    }
+                    Err((code, msg)) => {
+                        if is_native_uri
+                            || code != MAP_ERROR_FILE_NOT_FOUND
+                            || dart_resolver.is_none()
+                        {
+                            return deck.mark_open_error_with_message(code, &msg);
+                        }
+                        crate::map_log!(
+                            3,
+                            "[DUAL_SOURCE] APK asset '{}' not found in NDK AAssetManager; falling back to Dart bundle",
+                            item.source
+                        );
+                    }
+                }
+            }
+        }
+
+        if let Some(resolver) = dart_resolver {
+            match resolver.resolve(&item.source, item.headers.as_deref(), cancel) {
+                Ok(resolved) => Self::open_resolved_core_source(
+                    deck,
+                    &item.source,
+                    item.headers.as_deref(),
+                    resolved,
+                    custom_factory,
+                    dart_resolver,
+                    cancel,
+                ),
+                Err(failure) => {
+                    if failure.code == MAP_ERROR_ABORTED
+                        || cancel.is_some_and(|c| c.is_cancelled())
+                    {
+                        deck.mark_open_error(MAP_ERROR_ABORTED)
+                    } else {
+                        deck.mark_open_error_with_message(failure.code, &failure.message)
+                    }
+                }
+            }
+        } else {
+            deck.mark_open_error_with_message(
+                MAP_ERROR_UNSUPPORTED,
+                &format!(
+                    "Source '{}' requires asynchronous Dart resolution which is unavailable in synchronous/headless context",
+                    item.source
+                ),
+            )
+        }
+    }
+
+    /// Opens a sequential resolved stream onto `deck` with optional finite-stream rewind
+    /// capability when `source_uri` is an Android `content://`, `android.resource://`, or APK asset.
+    fn open_resolved_sequential_source(
+        deck: &mut StreamingDeck,
+        source_uri: &str,
+        reader: Box<dyn Read + Send>,
+        total_bytes: Option<u64>,
+        hint_ext: Option<&str>,
+        cancel: Option<&CancelToken>,
+    ) -> i32 {
+        let ext = hint_ext.or_else(|| StreamClassifier::extract_extension_hint(source_uri));
+        let reopen_fn: Option<ReopenSequentialFn> = if total_bytes.is_some() {
+            if crate::bridge::android_uri::is_android_native_uri(source_uri) {
+                let uri = source_uri.to_string();
+                Some(Box::new(move || {
+                    crate::bridge::android_uri::open_android_uri_as_sequential_reader(&uri)
+                        .map(|(r, _, _)| r)
+                }))
+            } else if let Some(asset_key) =
+                crate::bridge::android_uri::extract_flutter_asset_key(source_uri)
+            {
+                Some(Box::new(move || {
+                    crate::bridge::android_uri::open_android_flutter_asset_as_sequential_reader(
+                        &asset_key,
+                    )
+                    .map(|(r, _, _)| r)
+                }))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        deck.open_sequential_stream(reader, total_bytes, ext, reopen_fn, cancel)
     }
 
     /// Dispatches an already-resolved [`ResolvedCoreSource`] `resolved` onto `deck` for
@@ -9183,12 +9758,17 @@ impl DualSource {
                     }
                     rc
                 }
-                Ok(FdOpenOutcome::MemoryBytes(bytes)) => {
-                    let ext = hint_ext
-                        .as_deref()
-                        .or_else(|| StreamClassifier::extract_extension_hint(source_uri));
-                    deck.open_memory_owned_with_hint(bytes, ext)
-                }
+                Ok(FdOpenOutcome::Sequential {
+                    reader,
+                    total_bytes,
+                }) => Self::open_resolved_sequential_source(
+                    deck,
+                    source_uri,
+                    reader,
+                    total_bytes,
+                    hint_ext.as_deref(),
+                    cancel,
+                ),
                 Err(msg) => deck.mark_open_error_with_message(MAP_ERROR_FILE_NOT_FOUND, &msg),
             },
             #[cfg(not(unix))]
@@ -9196,6 +9776,18 @@ impl DualSource {
                 let f = ResolvedCoreSource::open_fd_slice_unsupported();
                 deck.mark_open_error_with_message(f.code, &f.message)
             }
+            ResolvedCoreSource::Sequential {
+                reader,
+                total_bytes,
+                hint_ext,
+            } => Self::open_resolved_sequential_source(
+                deck,
+                source_uri,
+                reader,
+                total_bytes,
+                hint_ext.as_deref(),
+                cancel,
+            ),
             ResolvedCoreSource::Bytes { data, hint_ext } => {
                 let is_m3u8 = hint_ext.as_deref() == Some("m3u8")
                     || source_uri.to_ascii_lowercase().ends_with(".m3u8");

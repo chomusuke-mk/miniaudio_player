@@ -383,6 +383,41 @@ impl HardwareDeviceSupervisor {
         source: AudioOutputSource,
     ) -> Result<(), String> {
         let encoding = format.into();
+        if crate::bridge::android_uri::is_android_content_uri(&path) {
+            let already_active = self
+                .engine
+                .exec(|ply| ply.output_manager.live_recorder.is_some())?;
+            if already_active {
+                map_log!(2, "[HW_SUP] start_recording rejected: recording already in progress");
+                return Err(
+                    "Recording is already in progress. Call stopRecording() before starting a new session. (code: -6)"
+                        .to_string(),
+                );
+            }
+            #[cfg(target_os = "android")]
+            {
+                use std::os::unix::io::IntoRawFd;
+                let file = crate::bridge::android_uri::open_android_writable_content_fd(path.trim())
+                    .map_err(|(code, msg)| {
+                        let full = format!("{msg} (code: {code})");
+                        map_log!(
+                            1,
+                            "[HW_SUP] Failed to open writable Android content URI '{}': {}",
+                            path,
+                            full
+                        );
+                        full
+                    })?;
+                let raw_fd = file.into_raw_fd();
+                return self.start_recording_fd(path, raw_fd, encoding, source);
+            }
+            #[cfg(not(target_os = "android"))]
+            {
+                return Err(format!(
+                    "Android content:// recording URI '{path}' is only supported on Android (code: -10)"
+                ));
+            }
+        }
         let _guard = lock_unpoisoned(&self.tx_guard);
         let (sr, ch, already_active) = self.engine.exec(|ply| {
             (

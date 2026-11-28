@@ -10,7 +10,8 @@ pub mod stream_buffer;
 pub use byte_time_map::ByteTimeMap;
 pub use demux_reader::{DemuxedStreamReader, MetadataStreamReader};
 pub use resolve::{
-    DartResolveRegistry, DartResolveRequest, FdOpenOutcome, ResolveFailure, ResolvedCoreSource,
+    read_sequential_bounded, DartResolveRegistry, DartResolveRequest, FdOpenOutcome,
+    ResolveFailure, ResolvedCoreSource,
 };
 pub use source::{
     CustomByteSourceHandle, CustomDartByteSource, CustomSourceRegistry, DartReadRequest,

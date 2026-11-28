@@ -4,14 +4,9 @@ import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:miniaudio_player/miniaudio_player.dart';
 import 'package:miniaudio_player/src/resolver/source_resolver.dart';
-import 'package:miniaudio_player/src/resolver/source_resolver_io.dart'
-    show
-        openWritableAndroidContentFdForTest,
-        resolveAndroidContentOrResourceForTest;
 import 'package:miniaudio_player/src/resolver/ws_stream_provider_common.dart';
 
 Uint8List _buildTestWavBytes({
@@ -454,7 +449,26 @@ void main() {
         isDebug: true,
       );
       expect(androidContent.hasError, isFalse);
-      expect(androidContent.resolveInDart, isTrue);
+      expect(androidContent.resolveInDart, isFalse);
+
+      final nonAndroidResource = normalizeAudioSourceUri(
+        'android.resource://com.example.app/raw/tone',
+        isWeb: false,
+        isWindows: false,
+        isAndroid: false,
+        isDebug: true,
+      );
+      expect(nonAndroidResource.directErrorCode, equals(MapResult.errorUnsupported));
+
+      final androidResource = normalizeAudioSourceUri(
+        'android.resource://com.example.app/raw/tone',
+        isWeb: false,
+        isWindows: false,
+        isAndroid: true,
+        isDebug: true,
+      );
+      expect(androidResource.hasError, isFalse);
+      expect(androidResource.resolveInDart, isFalse);
     });
   });
 
@@ -662,8 +676,8 @@ void main() {
         final fileUri = Uri.file(file.path).toString();
         final token = RootIsolateToken.instance;
 
-        // 1. Isolate WITHOUT RootIsolateToken: data:// and file:// work; asset:// & content://
-        //    must fail cleanly with errorInvalidState (-7) instructing to pass RootIsolateToken.
+        // 1. Isolate WITHOUT RootIsolateToken: data:// and file:// work; DevFS asset://
+        //    falls back cleanly to RootIsolateToken messaging and instructs to pass one.
         final noTokenResult = await Isolate.run(() async {
           MiniaudioPlayer.globalConfig.logLevel = MiniaudioLogLevel.none;
           await MiniaudioPlayer.ensureInitialized();
@@ -731,131 +745,22 @@ void main() {
       );
     });
 
-    test('Android MethodChannel contract maps fd, bytes, and error codes deterministically', () async {
-      const channel = MethodChannel('dev.chomusuke.miniaudio_player/source_resolver');
-      final messenger =
-          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    test('Dart resolver rejects native Android schemes on host VM without MethodChannel', () async {
+      expect(isAndroidNativeAssetFastPathSupported, equals(Platform.isAndroid));
 
-      // 1. MissingPluginException when Android plugin is not attached
-      messenger.setMockMethodCallHandler(channel, null);
-      final missingRes = await resolveAndroidContentOrResourceForTest(
-        'content://media/external/audio/media/1',
-      );
-      expect(
-        missingRes,
-        isA<DartResolvedError>().having(
-          (e) => e.code,
-          'code',
-          MapResult.errorUnsupported,
-        ),
-      );
-
-      // 2. MethodChannel responses & error code mapping
-      messenger.setMockMethodCallHandler(channel, (call) async {
-        final uri = (call.arguments as Map)['uri'] as String;
-        if (call.method == 'openWritableContentFd' && uri.endsWith('/ok_rw')) {
-          return <String, dynamic>{'fd': 77, 'mode': 'rwt'};
-        }
-        if (call.method == 'openContentFd' && uri.endsWith('/ok_fd')) {
-          return <String, dynamic>{
-            'kind': 'fd',
-            'fd': 42,
-            'offset': 128,
-            'length': 4096,
-            'hintExt': 'mp3',
-          };
-        }
-        if (call.method == 'openAndroidResource' && uri.endsWith('/ok_bytes')) {
-          return <String, dynamic>{
-            'kind': 'bytes',
-            'bytes': Uint8List.fromList([1, 2, 3, 4]),
-            'hintExt': 'ogg',
-          };
-        }
-        if (uri.endsWith('/bad_fd')) {
-          return <String, dynamic>{'kind': 'fd', 'fd': -1};
-        }
-        if (uri.endsWith('/denied')) {
-          throw PlatformException(code: 'ACCESS_DENIED', message: 'Security denial');
-        }
-        if (uri.endsWith('/not_found')) {
-          throw PlatformException(code: 'FILE_NOT_FOUND', message: 'Missing document');
-        }
-        if (uri.endsWith('/invalid')) {
-          throw PlatformException(code: 'INVALID_URI', message: 'Bad URI');
-        }
-        if (uri.endsWith('/unsupported')) {
-          throw PlatformException(code: 'UNSUPPORTED', message: 'Cannot stream pipe');
-        }
-        return null;
-      });
-
-      final fdRes = await resolveAndroidContentOrResourceForTest(
-        'content://com.android.providers.media/audio/ok_fd',
-      );
-      expect(
-        fdRes,
-        isA<DartResolvedFd>()
-            .having((r) => r.fd, 'fd', 42)
-            .having((r) => r.offset, 'offset', 128)
-            .having((r) => r.length, 'length', 4096)
-            .having((r) => r.hintExt, 'hintExt', 'mp3'),
-      );
-
-      final resBytes = await resolveAndroidContentOrResourceForTest(
-        'android.resource://dev.chomusuke.app/raw/ok_bytes',
-      );
-      expect(
-        resBytes,
-        isA<DartResolvedBytes>()
-            .having((r) => r.bytes.length, 'bytes.length', 4)
-            .having((r) => r.hintExt, 'hintExt', 'ogg'),
-      );
-
-      final badFdRes = await resolveAndroidContentOrResourceForTest(
-        'content://com.android.providers.media/audio/bad_fd',
-      );
-      expect(
-        badFdRes,
-        isA<DartResolvedError>().having(
-          (e) => e.code,
-          'code',
-          MapResult.errorFileNotFound,
-        ),
-      );
-
-      final errorCases = <String, int>{
-        'content://auth/denied': MapResult.errorAccessDenied,
-        'content://auth/not_found': MapResult.errorFileNotFound,
-        'content://auth/invalid': MapResult.errorInvalidArgs,
-        'content://auth/unsupported': MapResult.errorUnsupported,
-      };
-      for (final entry in errorCases.entries) {
-        final errRes = await resolveAndroidContentOrResourceForTest(entry.key);
+      for (final uri in <String>[
+        'content://media/external/audio/media/42',
+        'android.resource://dev.chomusuke.app/raw/tone',
+      ]) {
+        final res = await resolveSourceAsync(uri);
         expect(
-          errRes,
-          isA<DartResolvedError>().having((e) => e.code, 'code', entry.value),
-          reason: '${entry.key} must map to ${entry.value}',
-        );
-      }
-
-      // Writable content:// fd contract & error mapping (Phase 4)
-      final writableFd = await openWritableAndroidContentFdForTest(
-        'content://com.android.providers.downloads/document/ok_rw',
-      );
-      expect(writableFd, equals(77));
-
-      for (final entry in errorCases.entries) {
-        await expectLater(
-          () => openWritableAndroidContentFdForTest(entry.key),
-          throwsA(
-            isA<MiniaudioPlayerException>().having(
-              (e) => e.errorCode,
-              'errorCode',
-              entry.value,
-            ),
+          res,
+          isA<DartResolvedError>().having(
+            (e) => e.code,
+            'code',
+            MapResult.errorUnsupported,
           ),
+          reason: '$uri must be handled natively on Android rather than Dart MethodChannel',
         );
       }
     });

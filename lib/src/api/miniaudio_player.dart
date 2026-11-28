@@ -303,9 +303,12 @@ class MiniaudioPlayer<T> {
   /// Ensures the native Rust audio player backend is initialized.
   ///
   /// Optionally accepts an explicit [libraryPath] to override automatic
-  /// Native Assets or platform library resolution, and a [rootIsolateToken]
-  /// enabling background isolate platform-channel resolution (such as Android
-  /// `content://` URIs).
+  /// Native Assets or platform library resolution, and an optional
+  /// [rootIsolateToken] enabling background isolate fallback resolution for
+  /// `asset://` bundles when NDK `AAssetManager` or disk lookup cannot locate
+  /// an asset (such as DevFS debug assets). Android `content://` and
+  /// `android.resource://` URIs resolve natively in Rust JNI without requiring
+  /// a [rootIsolateToken].
   static Future<void> ensureInitialized({
     String? libraryPath,
     RootIsolateToken? rootIsolateToken,
@@ -432,34 +435,16 @@ class MiniaudioPlayer<T> {
     );
     var rustSource = audioSource.toRustSource();
     rust_types.RustResolvedSource? preResolved;
-    if (audioSource._resolveInDart) {
-      final resolved = await resolveSourceAsync(
-        rustSource.source,
-        headers: audioSource.headers,
-        isStaticAnalysis: true,
+    final canTryAndroidNativeAssetFastPath = audioSource._resolveInDart &&
+        isAndroidNativeAssetFastPathSupported &&
+        extractUriScheme(rustSource.source) == 'asset';
+    if (audioSource._resolveInDart && !canTryAndroidNativeAssetFastPath) {
+      final resolvedPair = await _resolveSourceForAnalysis(
+        audioSource,
+        rustSource,
       );
-      switch (resolved) {
-        case DartResolvedPath(:final path):
-          rustSource = _withResolvedRustSource(rustSource, path);
-        case DartResolvedUrl(:final url):
-          rustSource = _withResolvedRustSource(rustSource, url);
-        case DartResolvedFd():
-        case DartResolvedBytes():
-          preResolved = _toRustResolvedSource(resolved);
-        case DartResolvedCustomStream():
-          MapLogger.warn(
-            'analyzeAudio rejected live custom/WebSocket stream "${audioSource.uri}"',
-          );
-          throw const MiniaudioPlayerException(
-            'Live custom/WebSocket streams cannot be analyzed statically by analyzeAudio().',
-            errorCode: MapResult.errorUnsupported,
-          );
-        case DartResolvedError(:final code, :final message):
-          MapLogger.warn(
-            'analyzeAudio source resolution failed for "${audioSource.uri}": $message',
-          );
-          throw MiniaudioPlayerException(message, errorCode: code);
-      }
+      rustSource = resolvedPair.$1;
+      preResolved = resolvedPair.$2;
     }
     final rustConfig = rust_types.RustAnalysisConfig(
       replayGain: replayGain,
@@ -480,6 +465,41 @@ class MiniaudioPlayer<T> {
       );
       return _toAnalysisResult(res);
     } catch (e) {
+      if (canTryAndroidNativeAssetFastPath) {
+        final mapped = MiniaudioPlayerException.fromRustError(
+          e,
+          prefix: 'Audio analysis failed',
+          defaultErrorCode: MapResult.errorGeneric,
+        );
+        if (mapped.errorCode == MapResult.errorFileNotFound) {
+          MapLogger.debug(
+            'Android NDK AAssetManager could not open "${audioSource.uri}"; '
+            'falling back to Dart bundle resolution.',
+          );
+          final resolvedPair = await _resolveSourceForAnalysis(
+            audioSource,
+            rustSource,
+          );
+          try {
+            final res = await rust.analyzeAudioSource(
+              source: resolvedPair.$1,
+              preResolved: resolvedPair.$2,
+              config: rustConfig,
+            );
+            return _toAnalysisResult(res);
+          } catch (fallbackErr) {
+            MapLogger.error(
+              'Audio analysis failed for "${audioSource.uri}": $fallbackErr',
+            );
+            if (fallbackErr is MiniaudioPlayerException) rethrow;
+            throw MiniaudioPlayerException.fromRustError(
+              fallbackErr,
+              prefix: 'Audio analysis failed',
+              defaultErrorCode: MapResult.errorGeneric,
+            );
+          }
+        }
+      }
       MapLogger.error('Audio analysis failed for "${audioSource.uri}": $e');
       if (e is MiniaudioPlayerException) rethrow;
       throw MiniaudioPlayerException.fromRustError(
@@ -487,6 +507,42 @@ class MiniaudioPlayer<T> {
         prefix: 'Audio analysis failed',
         defaultErrorCode: MapResult.errorGeneric,
       );
+    }
+  }
+
+  /// Resolves a deferred [audioSource] for static audio analysis when Dart
+  /// bundle or WebSocket resolution is required.
+  static Future<(rust_types.RustAudioSource, rust_types.RustResolvedSource?)>
+      _resolveSourceForAnalysis(
+    AudioSource audioSource,
+    rust_types.RustAudioSource rustSource,
+  ) async {
+    final resolved = await resolveSourceAsync(
+      rustSource.source,
+      headers: audioSource.headers,
+      isStaticAnalysis: true,
+    );
+    switch (resolved) {
+      case DartResolvedPath(:final path):
+        return (_withResolvedRustSource(rustSource, path), null);
+      case DartResolvedUrl(:final url):
+        return (_withResolvedRustSource(rustSource, url), null);
+      case DartResolvedFd():
+      case DartResolvedBytes():
+        return (rustSource, _toRustResolvedSource(resolved));
+      case DartResolvedCustomStream():
+        MapLogger.warn(
+          'analyzeAudio rejected live custom/WebSocket stream "${audioSource.uri}"',
+        );
+        throw const MiniaudioPlayerException(
+          'Live custom/WebSocket streams cannot be analyzed statically by analyzeAudio().',
+          errorCode: MapResult.errorUnsupported,
+        );
+      case DartResolvedError(:final code, :final message):
+        MapLogger.warn(
+          'analyzeAudio source resolution failed for "${audioSource.uri}": $message',
+        );
+        throw MiniaudioPlayerException(message, errorCode: code);
     }
   }
 
@@ -588,6 +644,12 @@ class MiniaudioPlayer<T> {
       final syncResolved = tryResolveSourceSync(rustSource.source);
       if (syncResolved is DartResolvedPath) {
         rustSource = _withResolvedRustSource(rustSource, syncResolved.path);
+      } else if (isAndroidNativeAssetFastPathSupported &&
+          extractUriScheme(rustSource.source) == 'asset') {
+        MapLogger.verbose(
+          'Allowing synchronous Android NDK AAssetManager analysis for '
+          '"${audioSource.uri}".',
+        );
       } else {
         throw MiniaudioPlayerException(
           'Source "${audioSource.uri}" requires asynchronous resolution and '

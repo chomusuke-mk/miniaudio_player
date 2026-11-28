@@ -1818,6 +1818,19 @@ pub fn safe_enumerate_all_devices() -> Result<(Vec<MapDeviceInfo>, Vec<MapDevice
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
+        #[cfg(target_os = "android")]
+        {
+            match crate::bridge::android::audio_devices::enumerate_all_devices() {
+                Ok(pair) => return Ok(pair),
+                Err(code) => {
+                    crate::map_log!(
+                        2,
+                        "[FFI_DEV] Android JNI enumerate_all_devices failed ({}); falling back to miniaudio context",
+                        code
+                    );
+                }
+            }
+        }
         let mut all = MapAllDevices::default();
         let res = unsafe { map_device_enumerate_all(&mut all) };
         if res != 0 {
@@ -1870,6 +1883,19 @@ pub fn safe_enumerate_playback_devices() -> Result<Vec<MapDeviceInfo>, i32> {
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
+        #[cfg(target_os = "android")]
+        {
+            match crate::bridge::android::audio_devices::enumerate_playback_devices() {
+                Ok(devs) => return Ok(devs),
+                Err(code) => {
+                    crate::map_log!(
+                        2,
+                        "[FFI_DEV] Android JNI enumerate_playback_devices failed ({}); falling back to miniaudio context",
+                        code
+                    );
+                }
+            }
+        }
         let mut count = 0;
         let mut ptr = std::ptr::null_mut();
         let res = unsafe { map_device_enumerate_devices(&mut ptr, &mut count) };
@@ -1911,6 +1937,19 @@ pub fn safe_enumerate_capture_devices() -> Result<Vec<MapDeviceInfo>, i32> {
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
+        #[cfg(target_os = "android")]
+        {
+            match crate::bridge::android::audio_devices::enumerate_capture_devices() {
+                Ok(devs) => return Ok(devs),
+                Err(code) => {
+                    crate::map_log!(
+                        2,
+                        "[FFI_DEV] Android JNI enumerate_capture_devices failed ({}); falling back to miniaudio context",
+                        code
+                    );
+                }
+            }
+        }
         let mut count = 0;
         let mut ptr = std::ptr::null_mut();
         let res = unsafe { map_device_enumerate_capture_devices(&mut ptr, &mut count) };

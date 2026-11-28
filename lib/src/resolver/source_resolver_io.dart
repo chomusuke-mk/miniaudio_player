@@ -7,13 +7,10 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:flutter/foundation.dart' show FlutterError, visibleForTesting;
+import 'package:flutter/foundation.dart' show FlutterError;
 import 'package:flutter/services.dart'
     show
         BackgroundIsolateBinaryMessenger,
-        MethodChannel,
-        MissingPluginException,
-        PlatformException,
         RootIsolateToken,
         ServicesBinding,
         rootBundle;
@@ -24,11 +21,9 @@ import '../api/player_exception.dart';
 import 'source_resolver_common.dart';
 import 'ws_stream_provider.dart';
 
-/// Method channel used on Android to open `content://` and
-/// `android.resource://` descriptors or byte payloads.
-const MethodChannel _androidResolverChannel = MethodChannel(
-  'dev.chomusuke.miniaudio_player/source_resolver',
-);
+/// Whether native Android `AAssetManager` can resolve `asset://` directly in Rust
+/// without needing a Flutter platform channel or [RootIsolateToken].
+bool get isAndroidNativeAssetFastPathSupported => Platform.isAndroid;
 
 /// Returns whether assertions (Flutter debug mode) are enabled on this isolate.
 bool _detectDebugMode() {
@@ -40,10 +35,9 @@ bool _detectDebugMode() {
   return debug;
 }
 
-/// Registers [token] so background isolates can invoke `'flutter/assets'` and
-/// the Android `'dev.chomusuke.miniaudio_player/source_resolver'` channel.
-///
-/// Does nothing when [token] is `null`.
+/// Registers [token] so background isolates can fall back to the `'flutter/assets'`
+/// channel when NDK `AAssetManager` / disk bundle paths cannot locate a Flutter asset
+/// (e.g. DevFS hot-reload assets). Does nothing when [token] is `null`.
 void registerSourceResolverIsolateToken(RootIsolateToken? token) {
   if (token == null) return;
   BackgroundIsolateBinaryMessenger.ensureInitialized(token);
@@ -166,17 +160,15 @@ Future<DartResolvedSourceResult> resolveSourceAsync(
       return _resolveAssetNative(normalizedSource);
     case 'content':
     case 'android.resource':
-      if (!Platform.isAndroid) {
-        MapLogger.warn(
-          'Rejected Android-only URI scheme "$scheme://" for '
-          '"$normalizedSource" on ${Platform.operatingSystem}.',
-        );
-        return DartResolvedError(
-          MapResult.errorUnsupported,
-          'URI scheme "$scheme://" ("$normalizedSource") is only supported on Android.',
-        );
-      }
-      return _resolveAndroidContentOrResource(normalizedSource, scheme!);
+      MapLogger.warn(
+        'Android URI "$normalizedSource" is resolved natively by Rust JNI '
+        'rather than Dart async resolution.',
+      );
+      return DartResolvedError(
+        MapResult.errorUnsupported,
+        'URI scheme "$scheme://" ("$normalizedSource") is handled natively '
+        'by Rust on Android.',
+      );
     case 'ws':
     case 'wss':
       return resolveWebSocketStream(
@@ -314,223 +306,6 @@ Future<DartResolvedSourceResult> _resolveAssetNative(
     return DartResolvedError(
       MapResult.errorFileNotFound,
       'Failed to load Flutter asset "$assetKey": $e',
-    );
-  }
-}
-
-/// Resolves an Android `content://` or `android.resource://` [uri] with
-/// parsed [scheme] via [_androidResolverChannel].
-Future<DartResolvedSourceResult> _resolveAndroidContentOrResource(
-  String uri,
-  String scheme,
-) async {
-  try {
-    final method =
-        scheme == 'content' ? 'openContentFd' : 'openAndroidResource';
-    final result =
-        await _androidResolverChannel.invokeMapMethod<String, dynamic>(
-      method,
-      <String, dynamic>{'uri': uri},
-    );
-    if (result == null) {
-      MapLogger.warn('Android resolver returned null for "$uri".');
-      return DartResolvedError(
-        MapResult.errorFileNotFound,
-        'Android resolver returned null for "$uri".',
-      );
-    }
-
-    final kind = result['kind'] as String?;
-    final hintExt =
-        (result['hintExt'] as String?) ?? extractExtensionHintFromSource(uri);
-    if (kind == 'fd') {
-      final fd = (result['fd'] as num?)?.toInt();
-      if (fd == null || fd < 0) {
-        MapLogger.warn(
-          'Android resolver returned invalid fd=$fd for "$uri".',
-        );
-        return DartResolvedError(
-          MapResult.errorFileNotFound,
-          'Android resolver returned invalid file descriptor ($fd) for "$uri".',
-        );
-      }
-      final offset = (result['offset'] as num?)?.toInt() ?? 0;
-      final rawLen = (result['length'] as num?)?.toInt();
-      final length = (rawLen != null && rawLen >= 0) ? rawLen : null;
-      MapLogger.debug(
-        'Resolved Android URI "$uri" -> fd=$fd (offset=$offset, '
-        'length=$length, hintExt=$hintExt).',
-      );
-      return DartResolvedFd(
-        fd: fd,
-        offset: offset,
-        length: length,
-        hintExt: hintExt,
-      );
-    }
-
-    if (kind == 'bytes') {
-      final bytes = result['bytes'];
-      if (bytes is Uint8List && bytes.isNotEmpty) {
-        MapLogger.debug(
-          'Resolved Android URI "$uri" -> ${bytes.length} bytes '
-          '(hintExt=$hintExt).',
-        );
-        return DartResolvedBytes(bytes, hintExt: hintExt);
-      }
-      MapLogger.warn(
-        'Android resolver returned empty byte payload for "$uri".',
-      );
-      return DartResolvedError(
-        MapResult.errorFileNotFound,
-        'Android resolver returned empty byte payload for "$uri".',
-      );
-    }
-
-    MapLogger.warn(
-      'Android resolver returned unknown payload kind "$kind" for "$uri".',
-    );
-    return DartResolvedError(
-      MapResult.errorInvalidArgs,
-      'Android resolver returned unknown payload kind "$kind" for "$uri".',
-    );
-  } on PlatformException catch (e) {
-    MapLogger.error(
-      'Android PlatformException resolving "$uri" (${e.code}): ${e.message}',
-    );
-    final code = switch (e.code) {
-      'ACCESS_DENIED' || 'SECURITY_ERROR' => MapResult.errorAccessDenied,
-      'FILE_NOT_FOUND' || 'RESOURCE_NOT_FOUND' => MapResult.errorFileNotFound,
-      'INVALID_URI' || 'INVALID_ARGS' => MapResult.errorInvalidArgs,
-      'UNSUPPORTED' => MapResult.errorUnsupported,
-      _ => MapResult.errorGeneric,
-    };
-    return DartResolvedError(
-      code,
-      e.message ?? 'Failed to open Android URI "$uri" (${e.code}).',
-    );
-  } on MissingPluginException catch (e) {
-    MapLogger.error(
-      'MissingPluginException resolving Android URI "$uri": $e',
-    );
-    return DartResolvedError(
-      MapResult.errorUnsupported,
-      'Android source resolver plugin is not registered for "$uri". Rebuild '
-      'the Android application (`flutter clean` / cold restart) so '
-      'MiniaudioPlayerPlugin is attached.',
-    );
-  } on StateError catch (e) {
-    MapLogger.error(
-      'StateError resolving Android URI "$uri" without RootIsolateToken: $e',
-    );
-    return DartResolvedError(
-      MapResult.errorInvalidState,
-      'Cannot resolve Android URI "$uri" in a background isolate because '
-      'RootIsolateToken has not been initialized. Obtain RootIsolateToken.instance '
-      'on the main isolate and pass it to '
-      'MiniaudioPlayer.ensureInitialized(rootIsolateToken: token). ($e)',
-    );
-  } catch (e) {
-    MapLogger.error('Unexpected failure resolving Android URI "$uri": $e');
-    return DartResolvedError(
-      MapResult.errorGeneric,
-      'Unexpected failure resolving Android URI "$uri": $e',
-    );
-  }
-}
-
-/// Exposes Android [MethodChannel] resolution of [uri] for VM unit testing.
-@visibleForTesting
-Future<DartResolvedSourceResult> resolveAndroidContentOrResourceForTest(
-  String uri,
-) {
-  final scheme = extractUriScheme(uri) ?? 'content';
-  return _resolveAndroidContentOrResource(uri, scheme);
-}
-
-/// Opens a writable detached POSIX file descriptor for an Android `content://`
-/// [uri], such as from Storage Access Framework or `MediaStore`.
-///
-/// Requires Android and a registered [RootIsolateToken] when invoked from a
-/// background isolate. Throws a [MiniaudioPlayerException] if invoked outside
-/// Android or if the platform channel rejects [uri].
-Future<int> openWritableAndroidContentFd(String uri) async {
-  if (!Platform.isAndroid) {
-    MapLogger.warn(
-      'Rejected writable content:// URI "$uri" on ${Platform.operatingSystem}.',
-    );
-    throw MiniaudioPlayerException(
-      'Writable content:// URI "$uri" is only supported on Android.',
-      errorCode: MapResult.errorUnsupported,
-    );
-  }
-  return _openWritableAndroidContentFdChannel(uri);
-}
-
-/// Exposes [_openWritableAndroidContentFdChannel] for [uri] in VM unit tests.
-@visibleForTesting
-Future<int> openWritableAndroidContentFdForTest(String uri) {
-  return _openWritableAndroidContentFdChannel(uri);
-}
-
-/// Invokes `openWritableContentFd` on [_androidResolverChannel] for [uri].
-///
-/// Maps channel exceptions and invalid file descriptors into deterministic
-/// [MiniaudioPlayerException] errors.
-Future<int> _openWritableAndroidContentFdChannel(String uri) async {
-  try {
-    final result =
-        await _androidResolverChannel.invokeMapMethod<String, dynamic>(
-      'openWritableContentFd',
-      <String, dynamic>{'uri': uri},
-    );
-    final fd = (result?['fd'] as num?)?.toInt();
-    if (fd == null || fd < 0) {
-      MapLogger.error(
-        'Android resolver returned invalid writable fd=$fd for "$uri".',
-      );
-      throw MiniaudioPlayerException(
-        'Android resolver returned invalid writable file descriptor ($fd) for "$uri".',
-        errorCode: MapResult.errorFileNotFound,
-      );
-    }
-    MapLogger.debug('Opened writable Android content fd=$fd for "$uri".');
-    return fd;
-  } on PlatformException catch (e) {
-    MapLogger.error(
-      'Android PlatformException opening writable "$uri" (${e.code}): ${e.message}',
-    );
-    final code = switch (e.code) {
-      'ACCESS_DENIED' || 'SECURITY_ERROR' => MapResult.errorAccessDenied,
-      'FILE_NOT_FOUND' || 'RESOURCE_NOT_FOUND' => MapResult.errorFileNotFound,
-      'INVALID_URI' || 'INVALID_ARGS' => MapResult.errorInvalidArgs,
-      'UNSUPPORTED' => MapResult.errorUnsupported,
-      _ => MapResult.errorGeneric,
-    };
-    throw MiniaudioPlayerException(
-      e.message ??
-          'Failed to open writable Android content URI "$uri" (${e.code}).',
-      errorCode: code,
-    );
-  } on MissingPluginException catch (e) {
-    MapLogger.error(
-      'MissingPluginException opening writable Android URI "$uri": $e',
-    );
-    throw MiniaudioPlayerException(
-      'Android source resolver plugin is not registered for "$uri". Rebuild the '
-      'Android application so MiniaudioPlayerPlugin is attached.',
-      errorCode: MapResult.errorUnsupported,
-    );
-  } on StateError catch (e) {
-    MapLogger.error(
-      'StateError opening writable Android URI "$uri" without RootIsolateToken: $e',
-    );
-    throw MiniaudioPlayerException(
-      'Cannot resolve Android content URI "$uri" in a background isolate because '
-      'RootIsolateToken has not been initialized. Obtain RootIsolateToken.instance '
-      'on the main isolate and pass it to MiniaudioPlayer.ensureInitialized('
-      'rootIsolateToken: token). ($e)',
-      errorCode: MapResult.errorInvalidState,
     );
   }
 }

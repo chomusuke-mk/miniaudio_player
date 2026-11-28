@@ -28,6 +28,7 @@ fn main() {
         println!("cargo:rustc-link-lib=OpenSLES");
         println!("cargo:rustc-link-lib=log");
         println!("cargo:rustc-link-lib=dl");
+        println!("cargo:rustc-link-lib=android");
         println!("cargo:rustc-cdylib-link-arg=-Wl,-z,max-page-size=16384");
         println!("cargo:rustc-cdylib-link-arg=-Wl,-Bsymbolic-functions");
         println!("cargo:rustc-cdylib-link-arg=-Wl,-soname,libminiaudio_player.so");

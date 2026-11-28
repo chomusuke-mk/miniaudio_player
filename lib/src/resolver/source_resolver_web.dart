@@ -7,6 +7,9 @@ import 'isolate_token.dart';
 import 'source_resolver_common.dart';
 import 'ws_stream_provider.dart';
 
+/// Whether native Android `AAssetManager` fast-path is active (always `false` on Web).
+bool get isAndroidNativeAssetFastPathSupported => false;
+
 /// Returns whether assertions (debug mode) are enabled on this isolate.
 bool _detectDebugMode() {
   var debug = false;
@@ -94,18 +97,4 @@ Future<DartResolvedSourceResult> resolveSourceAsync(
         'Unsupported deferred source URI "$normalizedSource" on Web.',
       );
   }
-}
-
-/// Opens a writable Android `content://` descriptor for [uri].
-///
-/// Always throws a [MiniaudioPlayerException] with [MapResult.errorUnsupported]
-/// because Android Storage Access Framework descriptors are unavailable on Web.
-Future<int> openWritableAndroidContentFd(String uri) async {
-  MapLogger.warn(
-    'Rejected writable Android content:// URI "$uri" on Web.',
-  );
-  throw MiniaudioPlayerException(
-    'Android content:// recording URI "$uri" is not supported on Web.',
-    errorCode: MapResult.errorUnsupported,
-  );
 }

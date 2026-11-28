@@ -324,5 +324,161 @@ void main() {
       expect(String.fromCharCodes(rawBytes.sublist(0, 4)), equals('RIFF'));
       expect(ByteData.sublistView(rawBytes).getUint16(20, Endian.little), equals(1));
     });
+
+    testWidgets(
+        'Phase 5 Rust JNI enumerates devices and resolves asset/resource/content in Isolate WITHOUT RootIsolateToken',
+        (tester) async {
+      // 1. Native Rust JNI AudioManager.getDevices() must discover real output & input hardware.
+      final outputs = await MiniaudioPlayer.getOutputDevices();
+      final inputs = await MiniaudioPlayer.getInputDevices();
+      expect(outputs.any((d) => !d.isAuto && d.name.isNotEmpty), isTrue);
+      expect(inputs.any((d) => !d.isAuto && d.name.isNotEmpty), isTrue);
+
+      // Prepare a MediaStore WAV URI on main isolate to test background recording & playback
+      // WITHOUT RootIsolateToken.
+      final uriString = await _contentTestChannel.invokeMethod<String>(
+        'createMediaStoreWavUri',
+        <String, dynamic>{
+          'displayName': 'map_no_token_${DateTime.now().millisecondsSinceEpoch}.wav',
+        },
+      );
+      expect(uriString, isNotNull);
+
+      addTearDown(() async {
+        try {
+          await _contentTestChannel.invokeMethod<int>(
+            'deleteContentUri',
+            <String, dynamic>{'uri': uriString},
+          );
+        } catch (_) {}
+      });
+
+      final wavInput = _wavSine(frequencyHz: 440.0);
+      final isoResult = await Isolate.run<List<Object?>>(() async {
+        // Intentionally NO rootIsolateToken passed!
+        await MiniaudioPlayer.ensureInitialized();
+
+        // A) NDK AAssetManager asset:// analysis (MP3 & Opus)
+        final mp3Info = await MiniaudioPlayer.analyzeAudio(
+          'asset:///assets/music/01_Apex_Momentum.mp3',
+          replayGain: false,
+          waveform: false,
+        );
+        final opusInfo = await MiniaudioPlayer.analyzeAudio(
+          'asset:///assets/music/02_Bailando_con_tu_recuerdo.opus',
+          replayGain: false,
+          waveform: false,
+        );
+
+        // B) Native android.resource:// raw tone analysis
+        final resInfo = await MiniaudioPlayer.analyzeAudio(
+          'android.resource://com.example.miniaudio_player/raw/test_tone',
+          replayGain: false,
+          waveform: false,
+        );
+
+        // C) Record WAV directly to content:// via Rust JNI openWritableContentFd (no RootIsolateToken)
+        final recPlayer = MiniaudioPlayer(
+          queue: [AudioSource(wavInput, data: 'iso_sine')],
+          outputs: const {},
+          config: const PlayerConfig(sampleRate: 48000, channels: 2),
+        );
+        int bytesWritten;
+        try {
+          await recPlayer.action.startRecording(
+            uriString!,
+            format: AudioFileFormat.wav,
+          );
+          await recPlayer.action.play();
+          await Future<void>.delayed(const Duration(milliseconds: 250));
+          final recRes = await recPlayer.action.stopRecording();
+          bytesWritten = recRes.bytesWritten;
+        } finally {
+          await recPlayer.dispose();
+        }
+
+        // D) Analyze the newly recorded content:// URI via Rust JNI without RootIsolateToken
+        final contentInfo = await MiniaudioPlayer.analyzeAudio(
+          uriString,
+          replayGain: false,
+          waveform: false,
+        );
+
+        return <Object?>[
+          mp3Info.audioInfo.duration?.inSeconds ?? 0,
+          opusInfo.audioInfo.duration?.inSeconds ?? 0,
+          resInfo.audioInfo.sampleRate,
+          resInfo.audioInfo.duration?.inMilliseconds ?? 0,
+          bytesWritten,
+          contentInfo.audioInfo.sampleRate,
+          contentInfo.audioInfo.channels,
+        ];
+      });
+
+      expect(isoResult[0] as int, greaterThan(30));
+      expect(isoResult[1] as int, greaterThan(30));
+      expect(isoResult[2], equals(48000));
+      expect(isoResult[3] as int, greaterThan(900));
+      expect(isoResult[4] as int, greaterThan(0));
+      expect(isoResult[5], equals(48000));
+      expect(isoResult[6], equals(2));
+
+      // Also verify live playback of asset:// and android.resource://
+      for (final uri in const <String>[
+        'asset:///assets/music/01_Apex_Momentum.mp3',
+        'android.resource://com.example.miniaudio_player/raw/test_tone',
+      ]) {
+        final player = MiniaudioPlayer(
+          queue: [AudioSource(uri)],
+          config: const PlayerConfig(sampleRate: 48000, channels: 2),
+        );
+        try {
+          await player.action.play();
+          final deadline = DateTime.now().add(const Duration(seconds: 4));
+          while (player.state.position < const Duration(milliseconds: 120) &&
+              DateTime.now().isBefore(deadline)) {
+            await Future<void>.delayed(const Duration(milliseconds: 25));
+          }
+          expect(
+            player.state.position,
+            greaterThan(const Duration(milliseconds: 80)),
+            reason: 'Playback position did not advance for $uri',
+          );
+          await player.action.stop();
+        } finally {
+          await player.dispose();
+        }
+      }
+    });
+
+    testWidgets(
+        'Phase 6 non-seekable pipe FD and SAF typed virtual content:// stream progressively with O(1) RAM',
+        (tester) async {
+      for (final uri in const <String>[
+        'content://com.example.miniaudio_player.teststream/pipe.wav',
+        'content://com.example.miniaudio_player.teststream/virtual_cloud',
+      ]) {
+        final player = MiniaudioPlayer(
+          queue: [AudioSource(uri)],
+          config: const PlayerConfig(sampleRate: 48000, channels: 2),
+        );
+        try {
+          await player.action.play();
+          final deadline = DateTime.now().add(const Duration(seconds: 5));
+          while (player.state.position < const Duration(milliseconds: 150) &&
+              DateTime.now().isBefore(deadline)) {
+            await Future<void>.delayed(const Duration(milliseconds: 25));
+          }
+          expect(
+            player.state.position,
+            greaterThan(const Duration(milliseconds: 80)),
+            reason: 'Progressive non-seekable stream did not advance playback for $uri',
+          );
+          await player.action.stop();
+        } finally {
+          await player.dispose();
+        }
+      }
+    });
   });
 }
