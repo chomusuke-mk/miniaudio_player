@@ -34,7 +34,7 @@ jobs:
             elf_machine: 'Intel 80386'
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
@@ -56,7 +56,7 @@ jobs:
           OUT_GZ="miniaudio_player-${TAG}-${{ matrix.target }}.so.gz"
           gzip -9 -c "$SO_PATH" > "$OUT_GZ"
           ls -lh "$SO_PATH" "$OUT_GZ"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: binary-${{ matrix.target }}
           path: miniaudio_player-*.so.gz
@@ -87,7 +87,7 @@ jobs:
             require_16k: false
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
@@ -111,7 +111,7 @@ jobs:
           OUT_GZ="miniaudio_player-${TAG}-${{ matrix.target }}.so.gz"
           gzip -9 -c "$SO_PATH" > "$OUT_GZ"
           ls -lh "$SO_PATH" "$OUT_GZ"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: binary-${{ matrix.target }}
           path: miniaudio_player-*.so.gz
@@ -136,7 +136,7 @@ jobs:
             lipo_arch: x86_64
     runs-on: macos-14
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
@@ -157,7 +157,7 @@ jobs:
           OUT_GZ="miniaudio_player-${TAG}-${{ matrix.target }}.dylib.gz"
           gzip -9 -c "$DYLIB_PATH" > "$OUT_GZ"
           ls -lh "$DYLIB_PATH" "$OUT_GZ"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: binary-${{ matrix.target }}
           path: miniaudio_player-*.dylib.gz
@@ -184,7 +184,7 @@ jobs:
             pe_machine: '0x014C'
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
@@ -236,7 +236,7 @@ jobs:
             $inStream.Dispose()
           }
           Get-Item $dllPath, $outGz | Format-Table Name, Length
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: binary-${{ matrix.target }}
           path: miniaudio_player-*.dll.gz
@@ -247,7 +247,7 @@ jobs:
   build-web:
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@nightly
         with:
           targets: wasm32-unknown-unknown
@@ -280,7 +280,7 @@ jobs:
           cp build/web_wasm/pkg/miniaudio_player.js dist_web/miniaudio_player.js
           cp build/web_wasm/pkg/miniaudio_player_bg.wasm dist_web/miniaudio_player_bg.wasm
           sha256sum dist_web/miniaudio_player.js dist_web/miniaudio_player_bg.wasm assets/web/miniaudio_player.js assets/web/miniaudio_player_bg.wasm
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: binary-wasm32-unknown-unknown
           path: |
@@ -294,7 +294,7 @@ jobs:
     needs: [build-linux, build-android, build-apple, build-windows, build-web]
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
@@ -329,7 +329,7 @@ jobs:
           sha256sum miniaudio_player-*.gz miniaudio_player.js miniaudio_player_bg.wasm > checksums.sha256
           cat checksums.sha256
       - name: Publish to GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ github.event.inputs.tag || github.ref_name }}
           files: |
