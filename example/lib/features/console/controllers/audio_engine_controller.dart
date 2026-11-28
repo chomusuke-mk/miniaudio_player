@@ -1373,13 +1373,16 @@ class AudioEngineController extends ChangeNotifier {
     _notifyDomain(_routingNotifier);
   }
 
-  /// Requests Android `RECORD_AUDIO` runtime permission before activating a
-  /// microphone endpoint when running on Android.
+  /// Requests runtime microphone permission (`RECORD_AUDIO` on Android,
+  /// `NSMicrophoneUsageDescription` on iOS) before activating a capture
+  /// endpoint.
   Future<PermissionStatus> _requestMicrophonePermissionIfNeeded() async {
     if (microphonePermissionRequester != null) {
       return microphonePermissionRequester!();
     }
-    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+    if (!kIsWeb &&
+        (defaultTargetPlatform == TargetPlatform.android ||
+            defaultTargetPlatform == TargetPlatform.iOS)) {
       final current = await Permission.microphone.status;
       return current.isGranted ? current : Permission.microphone.request();
     }

@@ -34,7 +34,7 @@ _The bundled [**Studio Master Console**](https://github.com/chomusuke-mk/miniaud
 
 ## 📑 Table of Contents
 
-- [miniaudio\_player](#-miniaudio_player)
+- [miniaudio player](#-miniaudio_player)
   - [📸 Studio Master Console (Hero Preview)](#-studio-master-console-hero-preview)
   - [📑 Table of Contents](#-table-of-contents)
   - [1. Features at a Glance](#1-features-at-a-glance)
@@ -167,25 +167,27 @@ _The bundled [**Studio Master Console**](https://github.com/chomusuke-mk/miniaud
 
 ## 3. Platform Support Matrix
 
-| Audio Engine Capability                                    |      Android [^1]       | Windows [^2] |            Linux             |    iOS    |   macOS   |                      Web [^3]                      |
-| :--------------------------------------------------------- | :---------------------: | :----------: | :--------------------------: | :-------: | :-------: | :------------------------------------------------: |
-| **OS Audio Backend**                                       |   AAudio / OpenSL ES    |    WASAPI    | PulseAudio / PipeWire / ALSA | CoreAudio | CoreAudio |              WASM + WebAudio Workers               |
-| **Local Files, URIs & `asset://` Playback**                |           ✅            |      ✅      |              ✅              |    ✅     |    ✅     | ✅ (OPFS paths, `asset://`, `data:`, `blob:`, RAM) |
-| **HTTP/HTTPS `Range`, ICY Radio & HLS (`AES-128`)**        |           ✅            |      ✅      |              ✅              |    ✅     |    ✅     |                         ✅                         |
-| **Custom Pull Streams & DRM (`CustomByteProvider`)**       |           ✅            |      ✅      |              ✅              |    ✅     |    ✅     |                         ✅                         |
-| **Dual-Deck Queue, Crossfade & Infinite Mix**              |           ✅            |      ✅      |              ✅              |    ✅     |    ✅     |                         ✅                         |
-| **10-Band EQ, Freeverb, BS2B, Spatial & Limiter**          |           ✅            |      ✅      |              ✅              |    ✅     |    ✅     |                         ✅                         |
-| **64-Voice Polyphonic SFX & 3D Doppler**                   |           ✅            |      ✅      |              ✅              |    ✅     |    ✅     |                         ✅                         |
-| **5-Bus Output Matrix & Auto-Ducking Capture**             |           ✅            |      ✅      |              ✅              |    ✅     |    ✅     |                         ✅                         |
-| **Real-Time Audio Taps (Push & Zero-Alloc Pull)**          |           ✅            |      ✅      |              ✅              |    ✅     |    ✅     |                         ✅                         |
-| **11-Format Recording (Disk / `RecordingByteBuffer`)**     | ✅ (incl. `content://`) |      ✅      |              ✅              |    ✅     |    ✅     |              ✅ (OPFS paths / Memory)              |
-| **Single-Pass Analyzer (`BS.1770-4`, Lofty, Chromaprint)** |           ✅            |      ✅      |              ✅              |    ✅     |    ✅     |                         ✅                         |
+| Audio Engine Capability                                    |      Android [^1]       | Windows [^2] |            Linux             | iOS [^4]  | macOS [^4] |                      Web [^3]                      |
+| :--------------------------------------------------------- | :---------------------: | :----------: | :--------------------------: | :-------: | :--------: | :------------------------------------------------: |
+| **OS Audio Backend**                                       |   AAudio / OpenSL ES    |    WASAPI    | PulseAudio / PipeWire / ALSA | CoreAudio | CoreAudio  |              WASM + WebAudio Workers               |
+| **Local Files, URIs & `asset://` Playback**                |           ✅            |      ✅      |              ✅              |    ✅     |     ✅     | ✅ (OPFS paths, `asset://`, `data:`, `blob:`, RAM) |
+| **HTTP/HTTPS `Range`, ICY Radio & HLS (`AES-128`)**        |           ✅            |      ✅      |              ✅              |    ✅     |     ✅     |                         ✅                         |
+| **Custom Pull Streams & DRM (`CustomByteProvider`)**       |           ✅            |      ✅      |              ✅              |    ✅     |     ✅     |                         ✅                         |
+| **Dual-Deck Queue, Crossfade & Infinite Mix**              |           ✅            |      ✅      |              ✅              |    ✅     |     ✅     |                         ✅                         |
+| **10-Band EQ, Freeverb, BS2B, Spatial & Limiter**          |           ✅            |      ✅      |              ✅              |    ✅     |     ✅     |                         ✅                         |
+| **64-Voice Polyphonic SFX & 3D Doppler**                   |           ✅            |      ✅      |              ✅              |    ✅     |     ✅     |                         ✅                         |
+| **5-Bus Output Matrix & Auto-Ducking Capture**             |           ✅            |      ✅      |              ✅              |    ✅     |     ✅     |                         ✅                         |
+| **Real-Time Audio Taps (Push & Zero-Alloc Pull)**          |           ✅            |      ✅      |              ✅              |    ✅     |     ✅     |                         ✅                         |
+| **11-Format Recording (Disk / `RecordingByteBuffer`)**     | ✅ (incl. `content://`) |      ✅      |              ✅              |    ✅     |     ✅     |              ✅ (OPFS paths / Memory)              |
+| **Single-Pass Analyzer (`BS.1770-4`, Lofty, Chromaprint)** |           ✅            |      ✅      |              ✅              |    ✅     |     ✅     |                         ✅                         |
 
 [^1]: **Android**: C11 hardware bridge + Rust JNI/NDK integration with `ANDROID_STL=c++_shared`, 16 KB page alignment support, and AAudio state-change wait guard. `AudioManager` device enumeration, `content://` (seekable FDs, progressive non-seekable pipes/SAF streams, and writable FDs for recording), `android.resource://`, and APK `asset://` (`AAssetManager`, falling back to `rootBundle.load` only if missing from the APK) all resolve natively in Rust without needing a Kotlin plugin. Microphone input capture (`setInputs` / `addInput`) requires declaring `android.permission.RECORD_AUDIO` and granting runtime microphone permission.
 
 [^2]: **Windows**: Uses WASAPI low-latency shared endpoints via `miniaudio.h`.
 
 [^3]: **Web**: Multi-threaded `wasm32` WebAssembly using `SharedArrayBuffer` + Atomics and Rust-direct Origin Private File System (OPFS) access: relative and absolute paths without a URI scheme resolve automatically to OPFS for playback, analysis, SFX, local HLS, and 11-format live recording (or throw `MapResult.errorUnsupported` when OPFS is unavailable in the browser context).
+
+[^4]: **iOS & macOS**: Uses CoreAudio via `miniaudio.h` (CoreAudio HAL on macOS lists all hardware endpoints; `AVAudioSession` on iOS enumerates active `currentRoute` ports and delegates output routing to iOS). Microphone capture (`setInputs` / `addInput`) requires `NSMicrophoneUsageDescription` in `Info.plist`, runtime approval on iOS, and `com.apple.security.device.audio-input` in macOS App Sandbox entitlements.
 
 ---
 
@@ -473,7 +475,11 @@ await voice.setEmitter(const SpatialEmitter(
 
 Route concurrent playback endpoints across any of 5 independent audio buses (`all`, `musicMix`, `activeTrack`, `standbyTrack` for DJ CUE pre-listening, and `voiceOnly`), mix multiple microphone inputs with live-edge latency capping & RMS sidechain auto-ducking, and enable zero-leak hardware switching:
 
-> **Android microphone permission:** Using live microphone capture (`setInputs` / `addInput`) on Android requires declaring `<uses-permission android:name="android.permission.RECORD_AUDIO" />` in `AndroidManifest.xml` and granting runtime microphone permission (e.g. via [`permission_handler`](https://pub.dev/packages/permission_handler)) before activating an input device.
+> **Microphone capture permissions (`setInputs` / `addInput`):**
+>
+> - **Android:** Declare `<uses-permission android:name="android.permission.RECORD_AUDIO" />` in `AndroidManifest.xml` and request runtime permission (e.g. via [`permission_handler`](https://pub.dev/packages/permission_handler)) before activating an input device.
+> - **iOS:** Add `NSMicrophoneUsageDescription` to `ios/Runner/Info.plist` and request runtime permission (with `permission_handler`, Swift Package Manager enables `PERMISSION_MICROPHONE` automatically from `Info.plist`; CocoaPods requires `PERMISSION_MICROPHONE=1` in `Podfile`). Also note `miniaudio.h` enumerates only the active `AVAudioSession.currentRoute` ports and delegates output routing to iOS.
+> - **macOS:** Add `NSMicrophoneUsageDescription` to `macos/Runner/Info.plist`, plus `<key>com.apple.security.device.audio-input</key><true/>` to `macos/Runner/DebugProfile.entitlements` and `Release.entitlements` when App Sandbox is enabled.
 
 ```dart
 final outputs = await MiniaudioPlayer.getOutputDevices();
