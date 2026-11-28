@@ -73,10 +73,10 @@ void main() {
       expect(resolvedContent, isA<DartResolvedError>());
       expect((resolvedContent as DartResolvedError).code, MapResult.errorUnsupported);
 
-      expect(
-        () => openWritableAndroidContentFd('content://media/external/audio/media/1'),
-        throwsA(isA<MiniaudioPlayerException>()),
-      );
+      expect(isAndroidNativeAssetFastPathSupported, isFalse);
+      final resolvedRes = await resolveSourceAsync('android.resource://com.example.app/raw/tone');
+      expect(resolvedRes, isA<DartResolvedError>());
+      expect((resolvedRes as DartResolvedError).code, MapResult.errorUnsupported);
     });
   });
 
@@ -112,10 +112,6 @@ void main() {
       expect(out.toString(), isEmpty);
       expect(err.toString(), contains('Provide at least one'));
       expect(err.toString(), contains('Usage:'));
-    });
-
-    test('RootIsolateToken stub compiles and has null instance in pure Dart', () {
-      expect(RootIsolateToken.instance, isNull);
     });
   });
 }

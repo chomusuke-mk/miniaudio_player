@@ -7,6 +7,8 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:miniaudio_player/miniaudio_player.dart';
 import 'package:miniaudio_player/src/resolver/source_resolver.dart';
+import 'package:miniaudio_player/src/resolver/source_resolver_io.dart'
+    show findBundleFlutterAssetFileForTest;
 import 'package:miniaudio_player/src/resolver/ws_stream_provider_common.dart';
 
 Uint8List _buildTestWavBytes({
@@ -666,7 +668,7 @@ void main() {
       expect(await fifo.readUpTo(64), isEmpty);
     });
 
-    test('data://, file://, and missing RootIsolateToken errors work cleanly inside Isolate.run', () async {
+    test('data://, file://, and unbundled asset errors work cleanly inside Isolate.run', () async {
       final wavBytes = _buildTestWavBytes(durationMs: 400);
       final dataUri = 'data://audio/wav;base64,${base64Encode(wavBytes)}';
       final tmpDir = await Directory.systemTemp.createTemp('map_isolate_');
@@ -674,53 +676,37 @@ void main() {
         final file = File('${tmpDir.path}/iso_tone.wav');
         await file.writeAsBytes(wavBytes);
         final fileUri = Uri.file(file.path).toString();
-        final token = RootIsolateToken.instance;
 
-        // 1. Isolate WITHOUT RootIsolateToken: data:// and file:// work; DevFS asset://
-        //    falls back cleanly to RootIsolateToken messaging and instructs to pass one.
-        final noTokenResult = await Isolate.run(() async {
+        // Isolate.run without ServicesBinding: data:// and file:// work cleanly, while
+        // an unbundled DevFS asset:// returns errorInvalidState (-7) cleanly.
+        final isoResult = await Isolate.run(() async {
           MiniaudioPlayer.globalConfig.logLevel = MiniaudioLogLevel.none;
           await MiniaudioPlayer.ensureInitialized();
 
           final dataRes = await MiniaudioPlayer.analyzeAudio(dataUri);
           final fileRes = MiniaudioPlayer.analyzeAudioSync(fileUri);
 
-          var missingTokenCode = 0;
-          var missingTokenMsg = '';
+          var unbundledCode = 0;
+          var unbundledMsg = '';
           try {
             await MiniaudioPlayer.analyzeAudio('asset://assets/iso_missing.wav');
           } on MiniaudioPlayerException catch (e) {
-            missingTokenCode = e.errorCode ?? 0;
-            missingTokenMsg = e.message;
+            unbundledCode = e.errorCode ?? 0;
+            unbundledMsg = e.message;
           }
 
           return <Object?>[
             dataRes.audioInfo.duration?.inMilliseconds,
             fileRes.audioInfo.duration?.inMilliseconds,
-            missingTokenCode,
-            missingTokenMsg,
+            unbundledCode,
+            unbundledMsg,
           ];
         });
 
-        expect(noTokenResult[0] as int, greaterThan(300));
-        expect(noTokenResult[1] as int, greaterThan(300));
-        expect(noTokenResult[2], equals(MapResult.errorInvalidState));
-        expect(noTokenResult[3] as String, contains('RootIsolateToken'));
-
-        // 2. Isolate WITH RootIsolateToken: ensureInitialized accepts token cleanly.
-        final withTokenResult = await Isolate.run(() async {
-          MiniaudioPlayer.globalConfig.logLevel = MiniaudioLogLevel.none;
-          await MiniaudioPlayer.ensureInitialized(rootIsolateToken: token);
-          final dataRes = await MiniaudioPlayer.analyzeAudio(dataUri);
-          final fileRes = MiniaudioPlayer.analyzeAudioSync(fileUri);
-          return <Object?>[
-            dataRes.audioInfo.duration?.inMilliseconds,
-            fileRes.audioInfo.duration?.inMilliseconds,
-          ];
-        });
-
-        expect(withTokenResult[0] as int, greaterThan(300));
-        expect(withTokenResult[1] as int, greaterThan(300));
+        expect(isoResult[0] as int, greaterThan(300));
+        expect(isoResult[1] as int, greaterThan(300));
+        expect(isoResult[2], equals(MapResult.errorInvalidState));
+        expect(isoResult[3] as String, contains('ServicesBinding'));
       } finally {
         await tmpDir.delete(recursive: true);
       }
@@ -762,6 +748,99 @@ void main() {
           ),
           reason: '$uri must be handled natively on Android rather than Dart MethodChannel',
         );
+      }
+    });
+
+    test('findBundleFlutterAssetFileForTest locates iOS, macOS, and Linux/Windows bundle assets', () async {
+      final tmp = await Directory.systemTemp.createTemp('map_bundle_assets_');
+      try {
+        // 1. iOS primary bundle layout: <exe>/Frameworks/App.framework/flutter_assets
+        final iosAppExeDir = '${tmp.path}/ios_primary/Runner.app';
+        final iosPrimaryAsset = File(
+          '$iosAppExeDir/Frameworks/App.framework/flutter_assets/assets/music/%23SyKo%20Song.opus',
+        )..createSync(recursive: true);
+        expect(
+          findBundleFlutterAssetFileForTest(
+            'assets/music/#SyKo Song.opus',
+            exeDir: iosAppExeDir,
+            isIOS: true,
+            isMacOS: false,
+          ),
+          equals(iosPrimaryAsset.path),
+        );
+
+        // 2. iOS alternative Resources layout & top-level flutter_assets layout
+        final iosResExeDir = '${tmp.path}/ios_res/Runner.app';
+        final iosResAsset = File(
+          '$iosResExeDir/Frameworks/App.framework/Resources/flutter_assets/assets/tone.wav',
+        )..createSync(recursive: true);
+        expect(
+          findBundleFlutterAssetFileForTest(
+            'assets/tone.wav',
+            exeDir: iosResExeDir,
+            isIOS: true,
+            isMacOS: false,
+          ),
+          equals(iosResAsset.path),
+        );
+
+        final iosRootExeDir = '${tmp.path}/ios_root/Runner.app';
+        final iosRootAsset = File(
+          '$iosRootExeDir/flutter_assets/packages/pkg_a/clip.mp3',
+        )..createSync(recursive: true);
+        expect(
+          findBundleFlutterAssetFileForTest(
+            'packages/pkg_a/clip.mp3',
+            exeDir: iosRootExeDir,
+            isIOS: true,
+            isMacOS: false,
+          ),
+          equals(iosRootAsset.path),
+        );
+
+        // Reject traversal keys cleanly
+        expect(
+          findBundleFlutterAssetFileForTest(
+            '../secrets.wav',
+            exeDir: iosAppExeDir,
+            isIOS: true,
+            isMacOS: false,
+          ),
+          isNull,
+        );
+
+        // 3. macOS bundle layout: <exe>/../Frameworks/App.framework/Resources/flutter_assets
+        final macExeDir = '${tmp.path}/mac/Runner.app/Contents/MacOS';
+        Directory(macExeDir).createSync(recursive: true);
+        final macAsset = File(
+          '${tmp.path}/mac/Runner.app/Contents/Frameworks/App.framework/Resources/flutter_assets/assets/mac.flac',
+        )..createSync(recursive: true);
+        expect(
+          findBundleFlutterAssetFileForTest(
+            'assets/mac.flac',
+            exeDir: macExeDir,
+            isIOS: false,
+            isMacOS: true,
+          ),
+          equals(macAsset.path),
+        );
+
+        // 4. Linux / Windows bundle layout: <exe>/data/flutter_assets
+        final desktopExeDir = '${tmp.path}/desktop';
+        final desktopAsset = File(
+          '$desktopExeDir/data/flutter_assets/assets/desk.mp3',
+        )..createSync(recursive: true);
+        expect(
+          findBundleFlutterAssetFileForTest(
+            'assets/desk.mp3',
+            exeDir: desktopExeDir,
+            isIOS: false,
+            isMacOS: false,
+          ),
+          equals(desktopAsset.path),
+        );
+      } finally {
+        await tmp.delete(recursive: true);
       }
     });
   });

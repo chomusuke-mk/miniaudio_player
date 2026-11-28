@@ -6,7 +6,6 @@ import 'dart:io';
 
 import '../api/logger.dart';
 import '../api/player_exception.dart';
-import 'isolate_token.dart';
 import 'source_resolver_common.dart';
 import 'ws_stream_provider.dart';
 
@@ -21,17 +20,6 @@ bool _detectDebugMode() {
     return true;
   }());
   return debug;
-}
-
-/// Registers an optional [token] for background-isolate platform channels.
-///
-/// Performs no operation in standalone Dart targets without the Flutter
-/// runtime.
-void registerSourceResolverIsolateToken(RootIsolateToken? token) {
-  MapLogger.debug(
-    'registerSourceResolverIsolateToken skipped on standalone Dart target '
-    '(hasToken=${token != null}).',
-  );
 }
 
 /// Synchronously normalizes [rawUri] for standalone `dart:io` targets.

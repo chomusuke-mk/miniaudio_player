@@ -1,8 +1,6 @@
 /// Fallback stub implementation for platform source resolution.
 library;
 
-import 'isolate_token.dart';
-
 import '../api/logger.dart';
 import '../api/player_exception.dart';
 import 'source_resolver_common.dart';
@@ -21,17 +19,6 @@ NormalizedAudioSource normalizePlatformAudioSourceUri(String rawUri) {
   );
   throw UnsupportedError(
       'Platform source resolver stub is not usable directly.');
-}
-
-/// Registers an optional [token] for background-isolate platform channels and
-/// asset bundle resolution.
-///
-/// Performs no operation on the unsupported stub target.
-void registerSourceResolverIsolateToken(RootIsolateToken? token) {
-  MapLogger.debug(
-    'registerSourceResolverIsolateToken ignored on stub target '
-    '(hasToken=${token != null}).',
-  );
 }
 
 /// Synchronously resolves [normalizedSource] when local disk access is

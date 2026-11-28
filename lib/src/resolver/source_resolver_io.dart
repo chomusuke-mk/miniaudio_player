@@ -3,17 +3,10 @@
 /// @docImport '../api/miniaudio_player.dart';
 library;
 
-import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
-import 'package:flutter/foundation.dart' show FlutterError;
-import 'package:flutter/services.dart'
-    show
-        BackgroundIsolateBinaryMessenger,
-        RootIsolateToken,
-        ServicesBinding,
-        rootBundle;
+import 'package:flutter/foundation.dart' show FlutterError, visibleForTesting;
+import 'package:flutter/services.dart' show ServicesBinding, rootBundle;
 import 'package:path/path.dart' as p;
 
 import '../api/logger.dart';
@@ -22,7 +15,7 @@ import 'source_resolver_common.dart';
 import 'ws_stream_provider.dart';
 
 /// Whether native Android `AAssetManager` can resolve `asset://` directly in Rust
-/// without needing a Flutter platform channel or [RootIsolateToken].
+/// without needing a Flutter platform channel or main-isolate binding.
 bool get isAndroidNativeAssetFastPathSupported => Platform.isAndroid;
 
 /// Returns whether assertions (Flutter debug mode) are enabled on this isolate.
@@ -33,17 +26,6 @@ bool _detectDebugMode() {
     return true;
   }());
   return debug;
-}
-
-/// Registers [token] so background isolates can fall back to the `'flutter/assets'`
-/// channel when NDK `AAssetManager` / disk bundle paths cannot locate a Flutter asset
-/// (e.g. DevFS hot-reload assets). Does nothing when [token] is `null`.
-void registerSourceResolverIsolateToken(RootIsolateToken? token) {
-  if (token == null) return;
-  BackgroundIsolateBinaryMessenger.ensureInitialized(token);
-  MapLogger.debug(
-    'Initialized BackgroundIsolateBinaryMessenger with RootIsolateToken.',
-  );
 }
 
 /// Synchronously normalizes [rawUri] for native (Linux, Windows, macOS,
@@ -60,17 +42,23 @@ NormalizedAudioSource normalizePlatformAudioSourceUri(String rawUri) {
   );
 }
 
-/// Attempts fast, non-allocating disk resolution for [assetKey] inside desktop
-/// `flutter_assets` bundles.
+/// Attempts fast, zero-copy disk resolution for [assetKey] inside packaged
+/// `flutter_assets` bundles on Linux, Windows, macOS, and iOS.
 ///
-/// Checks `<exe>/data/flutter_assets` on Linux/Windows and
-/// `<exe>/../Frameworks/App.framework/Resources/flutter_assets` on macOS.
-/// Returns `null` on non-desktop targets or if the asset is not found on disk.
-String? _tryFindDesktopFlutterAssetFile(String assetKey) {
-  if (!(Platform.isLinux || Platform.isWindows || Platform.isMacOS)) {
-    return null;
-  }
-
+/// Checks:
+/// - iOS: `<exe>/Frameworks/App.framework/flutter_assets`,
+///   `<exe>/Frameworks/App.framework/Resources/flutter_assets`, and `<exe>/flutter_assets`;
+/// - macOS: `<exe>/../Frameworks/App.framework/Resources/flutter_assets`;
+/// - Linux/Windows: `<exe>/data/flutter_assets`.
+///
+/// Exposed for unit testing directory resolution without platform overrides.
+@visibleForTesting
+String? findBundleFlutterAssetFileForTest(
+  String assetKey, {
+  required String exeDir,
+  required bool isIOS,
+  required bool isMacOS,
+}) {
   final rawSegments = assetKey
       .split('/')
       .where((s) => s.isNotEmpty && s != '.')
@@ -79,60 +67,94 @@ String? _tryFindDesktopFlutterAssetFile(String assetKey) {
     return null;
   }
 
-  final exeDir = p.dirname(Platform.resolvedExecutable);
-  final assetsDir = Platform.isMacOS
-      ? p.normalize(
-          p.join(
-            exeDir,
-            '..',
-            'Frameworks',
-            'App.framework',
-            'Resources',
-            'flutter_assets',
-          ),
-        )
-      : p.join(exeDir, 'data', 'flutter_assets');
-
-  if (!Directory(assetsDir).existsSync()) {
-    return null;
+  final List<String> assetsDirs;
+  if (isIOS) {
+    assetsDirs = <String>[
+      p.join(exeDir, 'Frameworks', 'App.framework', 'flutter_assets'),
+      p.join(
+        exeDir,
+        'Frameworks',
+        'App.framework',
+        'Resources',
+        'flutter_assets',
+      ),
+      p.join(exeDir, 'flutter_assets'),
+    ];
+  } else if (isMacOS) {
+    assetsDirs = <String>[
+      p.normalize(
+        p.join(
+          exeDir,
+          '..',
+          'Frameworks',
+          'App.framework',
+          'Resources',
+          'flutter_assets',
+        ),
+      ),
+    ];
+  } else {
+    assetsDirs = <String>[p.join(exeDir, 'data', 'flutter_assets')];
   }
 
-  // Flutter Desktop writes asset paths using URI segment encoding
+  // Flutter builds write asset paths using URI segment encoding
   // (e.g. '#foo.opus' -> '%23foo.opus'). Try encoded path first, then raw.
   final encodedSegments = Uri(pathSegments: rawSegments)
       .path
       .split('/')
       .where((s) => s.isNotEmpty)
       .toList(growable: false);
-  final candidates = <String>[
-    p.joinAll(<String>[assetsDir, ...encodedSegments]),
-    p.joinAll(<String>[assetsDir, ...rawSegments]),
-  ];
 
-  for (final candidate in candidates) {
-    if (File(candidate).existsSync()) {
-      MapLogger.verbose(
-        'Found desktop flutter_assets file for "$assetKey" at "$candidate".',
-      );
-      return candidate;
+  for (final assetsDir in assetsDirs) {
+    if (!Directory(assetsDir).existsSync()) {
+      continue;
+    }
+    final candidates = <String>[
+      p.joinAll(<String>[assetsDir, ...encodedSegments]),
+      p.joinAll(<String>[assetsDir, ...rawSegments]),
+    ];
+    for (final candidate in candidates) {
+      if (File(candidate).existsSync()) {
+        MapLogger.verbose(
+          'Found bundle flutter_assets file for "$assetKey" at "$candidate".',
+        );
+        return candidate;
+      }
     }
   }
   return null;
 }
 
+/// Attempts fast, non-allocating disk resolution for [assetKey] inside desktop
+/// and iOS `flutter_assets` bundles.
+String? _tryFindBundleFlutterAssetFile(String assetKey) {
+  if (!(Platform.isLinux ||
+      Platform.isWindows ||
+      Platform.isMacOS ||
+      Platform.isIOS)) {
+    return null;
+  }
+  return findBundleFlutterAssetFileForTest(
+    assetKey,
+    exeDir: p.dirname(Platform.resolvedExecutable),
+    isIOS: Platform.isIOS,
+    isMacOS: Platform.isMacOS,
+  );
+}
+
 /// Attempts synchronous resolution for [normalizedSource] via local disk
-/// assets in desktop `flutter_assets`.
+/// assets in desktop or iOS `flutter_assets`.
 ///
-/// Returns `null` when asynchronous platform channels or bundle loaders are
-/// required.
+/// Returns `null` when asynchronous bundle loaders are required (for example
+/// DevFS debug assets).
 DartResolvedSourceResult? tryResolveSourceSync(String normalizedSource) {
   final scheme = extractUriScheme(normalizedSource);
   if (scheme == 'asset') {
     final key = extractRelativeAssetKey(normalizedSource);
-    final diskPath = _tryFindDesktopFlutterAssetFile(key);
+    final diskPath = _tryFindBundleFlutterAssetFile(key);
     if (diskPath != null) {
       MapLogger.debug(
-        'Synchronously resolved desktop asset "$normalizedSource" -> "$diskPath".',
+        'Synchronously resolved bundle asset "$normalizedSource" -> "$diskPath".',
       );
       return DartResolvedPath(diskPath);
     }
@@ -195,21 +217,19 @@ bool _hasActiveServicesBinding() {
     return true;
   } on FlutterError catch (e) {
     MapLogger.verbose(
-      'ServicesBinding inactive on current isolate ($e); using '
-      'BackgroundIsolateBinaryMessenger.',
+      'ServicesBinding inactive on current isolate ($e); bundle asset lookup required.',
     );
     return false;
   } catch (e) {
     MapLogger.verbose(
-      'ServicesBinding probe failed ($e); using '
-      'BackgroundIsolateBinaryMessenger.',
+      'ServicesBinding probe failed ($e); bundle asset lookup required.',
     );
     return false;
   }
 }
 
-/// Resolves an `asset://` [normalizedSource] to a desktop file path or raw
-/// bundle bytes via [rootBundle] or [BackgroundIsolateBinaryMessenger].
+/// Resolves an `asset://` [normalizedSource] to a local bundle file path or raw
+/// bundle bytes via [rootBundle] when running on an isolate with an active [ServicesBinding].
 Future<DartResolvedSourceResult> _resolveAssetNative(
   String normalizedSource,
 ) async {
@@ -222,7 +242,7 @@ Future<DartResolvedSourceResult> _resolveAssetNative(
     );
   }
 
-  final diskPath = _tryFindDesktopFlutterAssetFile(assetKey);
+  final diskPath = _tryFindBundleFlutterAssetFile(assetKey);
   if (diskPath != null) {
     MapLogger.debug('Resolved asset "$assetKey" to disk path "$diskPath".');
     return DartResolvedPath(diskPath);
@@ -230,52 +250,27 @@ Future<DartResolvedSourceResult> _resolveAssetNative(
 
   final extHint = extractExtensionHintFromSource(assetKey);
   try {
-    if (_hasActiveServicesBinding()) {
-      final data = await rootBundle.load(assetKey);
-      MapLogger.debug(
-        'Loaded Flutter asset "$assetKey" via rootBundle '
-        '(${data.lengthInBytes} bytes, hintExt=$extHint).',
+    if (!_hasActiveServicesBinding()) {
+      MapLogger.warn(
+        'Cannot load DevFS/unbundled asset "$normalizedSource" in background isolate without ServicesBinding.',
       );
-      return DartResolvedBytes(
-        data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
-        hintExt: extHint,
+      return DartResolvedError(
+        MapResult.errorInvalidState,
+        'Cannot load Flutter asset "$normalizedSource" on a background isolate '
+        'because the asset was not found in the app bundle on disk and '
+        'ServicesBinding is inactive. Ensure the asset is bundled in pubspec.yaml '
+        'or pass a local file path / bytes.',
       );
     }
 
-    // Background isolate path: `rootBundle` ignores BackgroundIsolateBinaryMessenger,
-    // so send directly to the engine's `'flutter/assets'` channel.
-    final encodedKey = Uri(path: Uri.encodeFull(assetKey)).path;
-    final keyBytes = Uint8List.fromList(utf8.encode(encodedKey));
-    final data = await BackgroundIsolateBinaryMessenger.instance.send(
-      'flutter/assets',
-      keyBytes.buffer.asByteData(),
-    );
-    if (data == null) {
-      MapLogger.warn('Flutter asset "$assetKey" not found on flutter/assets.');
-      return DartResolvedError(
-        MapResult.errorFileNotFound,
-        'Flutter asset not found: "$assetKey". Ensure it is declared under '
-        'flutter.assets in pubspec.yaml.',
-      );
-    }
+    final data = await rootBundle.load(assetKey);
     MapLogger.debug(
-      'Loaded Flutter asset "$assetKey" via BackgroundIsolateBinaryMessenger '
+      'Loaded Flutter asset "$assetKey" via rootBundle '
       '(${data.lengthInBytes} bytes, hintExt=$extHint).',
     );
     return DartResolvedBytes(
       data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
       hintExt: extHint,
-    );
-  } on StateError catch (e) {
-    MapLogger.error(
-      'Failed loading asset "$normalizedSource" without RootIsolateToken: $e',
-    );
-    return DartResolvedError(
-      MapResult.errorInvalidState,
-      'Cannot load Flutter asset "$normalizedSource" in a background isolate '
-      'because RootIsolateToken has not been initialized. Obtain '
-      'RootIsolateToken.instance on the main isolate and pass it to '
-      'MiniaudioPlayer.ensureInitialized(rootIsolateToken: token). ($e)',
     );
   } on FlutterError catch (e) {
     MapLogger.error('FlutterError loading asset "$assetKey": ${e.message}');
@@ -290,11 +285,8 @@ Future<DartResolvedSourceResult> _resolveAssetNative(
     if (msg.contains('ServicesBinding') || msg.contains('binding')) {
       return DartResolvedError(
         MapResult.errorInvalidState,
-        'Cannot load Flutter asset "$normalizedSource" before Flutter bindings '
-        'or RootIsolateToken are initialized. Call '
-        'WidgetsFlutterBinding.ensureInitialized() on the main isolate or pass '
-        'RootIsolateToken.instance to MiniaudioPlayer.ensureInitialized('
-        'rootIsolateToken: token) in background isolates. ($msg)',
+        'Cannot load Flutter asset "$normalizedSource" before '
+        'WidgetsFlutterBinding.ensureInitialized() is initialized on the main isolate. ($msg)',
       );
     }
     return DartResolvedError(

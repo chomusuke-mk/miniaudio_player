@@ -303,21 +303,14 @@ class MiniaudioPlayer<T> {
   /// Ensures the native Rust audio player backend is initialized.
   ///
   /// Optionally accepts an explicit [libraryPath] to override automatic
-  /// Native Assets or platform library resolution, and an optional
-  /// [rootIsolateToken] enabling background isolate fallback resolution for
-  /// `asset://` bundles when NDK `AAssetManager` or disk lookup cannot locate
-  /// an asset (such as DevFS debug assets). Android `content://` and
-  /// `android.resource://` URIs resolve natively in Rust JNI without requiring
-  /// a [rootIsolateToken].
+  /// Native Assets or platform library resolution.
   static Future<void> ensureInitialized({
     String? libraryPath,
-    RootIsolateToken? rootIsolateToken,
   }) async {
     MapLogger.debug(
       'Ensuring MiniaudioPlayer initialized '
-      '(hasLibraryPath: ${libraryPath != null}, hasRootIsolateToken: ${rootIsolateToken != null})',
+      '(hasLibraryPath: ${libraryPath != null})',
     );
-    registerSourceResolverIsolateToken(rootIsolateToken);
     await ensureRustInitialized(libraryPath: libraryPath);
     setLogLevel(_globalConfig.logLevel);
   }

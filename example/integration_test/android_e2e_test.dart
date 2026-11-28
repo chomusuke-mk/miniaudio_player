@@ -56,9 +56,7 @@ void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
   setUpAll(() async {
-    await MiniaudioPlayer.ensureInitialized(
-      rootIsolateToken: RootIsolateToken.instance,
-    );
+    await MiniaudioPlayer.ensureInitialized();
   });
 
   group('Android Real Device E2E: Tap + Recorder + content://', () {
@@ -270,11 +268,8 @@ void main() {
       );
     });
 
-    testWidgets('Phase 4 background Isolate.run with RootIsolateToken records content:// on Android',
+    testWidgets('Phase 4 background Isolate.run records content:// on Android',
         (tester) async {
-      final token = RootIsolateToken.instance;
-      expect(token, isNotNull);
-
       final uriString = await _contentTestChannel.invokeMethod<String>(
         'createMediaStoreWavUri',
         <String, dynamic>{
@@ -294,7 +289,7 @@ void main() {
 
       final wavInput = _wavSine(frequencyHz: 520.0);
       final bytesWritten = await Isolate.run<int>(() async {
-        await MiniaudioPlayer.ensureInitialized(rootIsolateToken: token);
+        await MiniaudioPlayer.ensureInitialized();
         final bgPlayer = MiniaudioPlayer(
           queue: [AudioSource(wavInput, data: 'bg_sine')],
           outputs: const {},
@@ -326,7 +321,7 @@ void main() {
     });
 
     testWidgets(
-        'Phase 5 Rust JNI enumerates devices and resolves asset/resource/content in Isolate WITHOUT RootIsolateToken',
+        'Phase 5 Rust JNI enumerates devices and resolves asset/resource/content in Isolate',
         (tester) async {
       // 1. Native Rust JNI AudioManager.getDevices() must discover real output & input hardware.
       final outputs = await MiniaudioPlayer.getOutputDevices();
@@ -334,12 +329,11 @@ void main() {
       expect(outputs.any((d) => !d.isAuto && d.name.isNotEmpty), isTrue);
       expect(inputs.any((d) => !d.isAuto && d.name.isNotEmpty), isTrue);
 
-      // Prepare a MediaStore WAV URI on main isolate to test background recording & playback
-      // WITHOUT RootIsolateToken.
+      // Prepare a MediaStore WAV URI on main isolate to test background recording & playback.
       final uriString = await _contentTestChannel.invokeMethod<String>(
         'createMediaStoreWavUri',
         <String, dynamic>{
-          'displayName': 'map_no_token_${DateTime.now().millisecondsSinceEpoch}.wav',
+          'displayName': 'map_bg_all_${DateTime.now().millisecondsSinceEpoch}.wav',
         },
       );
       expect(uriString, isNotNull);
@@ -355,7 +349,6 @@ void main() {
 
       final wavInput = _wavSine(frequencyHz: 440.0);
       final isoResult = await Isolate.run<List<Object?>>(() async {
-        // Intentionally NO rootIsolateToken passed!
         await MiniaudioPlayer.ensureInitialized();
 
         // A) NDK AAssetManager asset:// analysis (MP3 & Opus)
@@ -377,7 +370,7 @@ void main() {
           waveform: false,
         );
 
-        // C) Record WAV directly to content:// via Rust JNI openWritableContentFd (no RootIsolateToken)
+        // C) Record WAV directly to content:// via Rust JNI
         final recPlayer = MiniaudioPlayer(
           queue: [AudioSource(wavInput, data: 'iso_sine')],
           outputs: const {},
@@ -397,7 +390,7 @@ void main() {
           await recPlayer.dispose();
         }
 
-        // D) Analyze the newly recorded content:// URI via Rust JNI without RootIsolateToken
+        // D) Analyze the newly recorded content:// URI via Rust JNI
         final contentInfo = await MiniaudioPlayer.analyzeAudio(
           uriString,
           replayGain: false,

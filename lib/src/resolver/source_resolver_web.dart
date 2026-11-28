@@ -3,7 +3,6 @@ library;
 
 import '../api/logger.dart';
 import '../api/player_exception.dart';
-import 'isolate_token.dart';
 import 'source_resolver_common.dart';
 import 'ws_stream_provider.dart';
 
@@ -18,17 +17,6 @@ bool _detectDebugMode() {
     return true;
   }());
   return debug;
-}
-
-/// Registers [token] for background-isolate messaging.
-///
-/// Performs no operation on Web because WebAssembly targets do not run Dart
-/// background isolates with Flutter platform channels.
-void registerSourceResolverIsolateToken(RootIsolateToken? token) {
-  MapLogger.verbose(
-    'registerSourceResolverIsolateToken skipped on Web '
-    '(hasToken=${token != null}).',
-  );
 }
 
 /// Synchronously normalizes [rawUri] for Flutter Web targets.

@@ -5,7 +5,6 @@
 /// based on the active compilation target.
 library;
 
-export 'isolate_token.dart' show RootIsolateToken;
 export 'source_resolver_common.dart';
 export 'source_resolver_stub.dart'
     if (dart.library.js_interop) 'source_resolver_web.dart'

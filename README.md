@@ -167,21 +167,21 @@ _The bundled [**Studio Master Console**](https://github.com/chomusuke-mk/miniaud
 
 ## 3. Platform Support Matrix
 
-| Audio Engine Capability                                    |      Android [^1]       | Windows [^2] |            Linux             |    iOS    |   macOS   |           Web [^3]            |
-| :--------------------------------------------------------- | :---------------------: | :----------: | :--------------------------: | :-------: | :-------: | :---------------------------: |
-| **OS Audio Backend**                                       |   AAudio / OpenSL ES    |    WASAPI    | PulseAudio / PipeWire / ALSA | CoreAudio | CoreAudio |    WASM + WebAudio Workers    |
+| Audio Engine Capability                                    |      Android [^1]       | Windows [^2] |            Linux             |    iOS    |   macOS   |                      Web [^3]                      |
+| :--------------------------------------------------------- | :---------------------: | :----------: | :--------------------------: | :-------: | :-------: | :------------------------------------------------: |
+| **OS Audio Backend**                                       |   AAudio / OpenSL ES    |    WASAPI    | PulseAudio / PipeWire / ALSA | CoreAudio | CoreAudio |              WASM + WebAudio Workers               |
 | **Local Files, URIs & `asset://` Playback**                |           ✅            |      ✅      |              ✅              |    ✅     |    ✅     | ✅ (OPFS paths, `asset://`, `data:`, `blob:`, RAM) |
-| **HTTP/HTTPS `Range`, ICY Radio & HLS (`AES-128`)**        |           ✅            |      ✅      |              ✅              |    ✅     |    ✅     |              ✅               |
-| **Custom Pull Streams & DRM (`CustomByteProvider`)**       |           ✅            |      ✅      |              ✅              |    ✅     |    ✅     |              ✅               |
-| **Dual-Deck Queue, Crossfade & Infinite Mix**              |           ✅            |      ✅      |              ✅              |    ✅     |    ✅     |              ✅               |
-| **10-Band EQ, Freeverb, BS2B, Spatial & Limiter**          |           ✅            |      ✅      |              ✅              |    ✅     |    ✅     |              ✅               |
-| **64-Voice Polyphonic SFX & 3D Doppler**                   |           ✅            |      ✅      |              ✅              |    ✅     |    ✅     |              ✅               |
-| **5-Bus Output Matrix & Auto-Ducking Capture**             |           ✅            |      ✅      |              ✅              |    ✅     |    ✅     |              ✅               |
-| **Real-Time Audio Taps (Push & Zero-Alloc Pull)**          |           ✅            |      ✅      |              ✅              |    ✅     |    ✅     |              ✅               |
-| **11-Format Recording (Disk / `RecordingByteBuffer`)**     | ✅ (incl. `content://`) |      ✅      |              ✅              |    ✅     |    ✅     | ✅ (OPFS paths / Memory) |
-| **Single-Pass Analyzer (`BS.1770-4`, Lofty, Chromaprint)** |           ✅            |      ✅      |              ✅              |    ✅     |    ✅     |              ✅               |
+| **HTTP/HTTPS `Range`, ICY Radio & HLS (`AES-128`)**        |           ✅            |      ✅      |              ✅              |    ✅     |    ✅     |                         ✅                         |
+| **Custom Pull Streams & DRM (`CustomByteProvider`)**       |           ✅            |      ✅      |              ✅              |    ✅     |    ✅     |                         ✅                         |
+| **Dual-Deck Queue, Crossfade & Infinite Mix**              |           ✅            |      ✅      |              ✅              |    ✅     |    ✅     |                         ✅                         |
+| **10-Band EQ, Freeverb, BS2B, Spatial & Limiter**          |           ✅            |      ✅      |              ✅              |    ✅     |    ✅     |                         ✅                         |
+| **64-Voice Polyphonic SFX & 3D Doppler**                   |           ✅            |      ✅      |              ✅              |    ✅     |    ✅     |                         ✅                         |
+| **5-Bus Output Matrix & Auto-Ducking Capture**             |           ✅            |      ✅      |              ✅              |    ✅     |    ✅     |                         ✅                         |
+| **Real-Time Audio Taps (Push & Zero-Alloc Pull)**          |           ✅            |      ✅      |              ✅              |    ✅     |    ✅     |                         ✅                         |
+| **11-Format Recording (Disk / `RecordingByteBuffer`)**     | ✅ (incl. `content://`) |      ✅      |              ✅              |    ✅     |    ✅     |              ✅ (OPFS paths / Memory)              |
+| **Single-Pass Analyzer (`BS.1770-4`, Lofty, Chromaprint)** |           ✅            |      ✅      |              ✅              |    ✅     |    ✅     |                         ✅                         |
 
-[^1]: **Android**: C11 hardware bridge builds with `ANDROID_STL=c++_shared`, 16 KB page alignment support, and AAudio state-change wait guard. Writable `content://` URIs are supported natively for recording.
+[^1]: **Android**: C11 hardware bridge + Rust JNI/NDK integration with `ANDROID_STL=c++_shared`, 16 KB page alignment support, and AAudio state-change wait guard. `AudioManager` device enumeration, `content://` (seekable FDs, progressive non-seekable pipes/SAF streams, and writable FDs for recording), `android.resource://`, and APK `asset://` (`AAssetManager`, falling back to `rootBundle.load` only if missing from the APK) all resolve natively in Rust without needing a Kotlin plugin or `RootIsolateToken`.
 
 [^2]: **Windows**: Uses WASAPI low-latency shared endpoints via `miniaudio.h`.
 
@@ -280,7 +280,7 @@ flutter run -d chrome \
   <img src="https://raw.githubusercontent.com/chomusuke-mk/miniaudio_player/main/pictures/screenshots/playback_engine.png" alt="High-Res Audio Playback Engine Controls" width="600" />
 </p>
 
-Every media source resolves cleanly through `AudioSource<T>`—supporting native file paths, `file://` URIs, **automatic Web OPFS resolution for relative/absolute paths** (`O(1)` RAM streaming & seek; optional `opfs://` prefix is stripped with an `[INFO]` log), Flutter `asset://` / `package:` bundles, `Uint8List` / `data:` / `blob:` URIs, HTTP/HTTPS byte-range streaming, ICY live radio, and HLS `.m3u8` (including encrypted AES-128-CBC segments):
+Every media source resolves cleanly through `AudioSource<T>`—supporting native file paths, `file://` URIs, **automatic Web OPFS resolution for relative/absolute paths** (`O(1)` RAM streaming & seek; optional `opfs://` prefix is stripped with an `[INFO]` log), Flutter `asset://` / `package:` bundles (resolved **directly on disk** on Linux/Windows/macOS/iOS or via **NDK `AAssetManager`** on Android for zero-copy $O(1)$ RAM, falling back to `rootBundle.load` only when unbundled such as in `flutter test` or DevFS hot reload, and streamed over HTTP on Web), `Uint8List` / `data:` / `blob:` URIs, Android `content://` (including progressive non-seekable streams) & `android.resource://`, HTTP/HTTPS byte-range streaming, ICY live radio, and HLS `.m3u8` (including encrypted AES-128-CBC segments):
 
 > **Web path rules:** On Web, relative and absolute paths without a URI scheme (e.g. `'/temporal/sistema/test/1.wav'`, `'temporal/sistema/test/1.wav'`, or `'1.wav'`) resolve automatically to OPFS (`'/temporal/sistema/test/1.wav'` and `'temporal/sistema/test/1.wav'` point to the same file, distinct from `'1.wav'`). Bundled Flutter assets must always use `asset://` or `package:`. Playback/analysis validates OPFS segment names strictly (`MapResult.errorInvalidArgs` on invalid names) and throws `MiniaudioPlayerException` (`MapResult.errorUnsupported`) if OPFS is unavailable in the browser context.
 
@@ -291,7 +291,7 @@ await player.action.setQueue([
   // 1. Local file path (Native) OR OPFS file path (Web, e.g. 'temporal/sistema/test/1.wav' / '/1.wav')
   AudioSource('/path/to/song.flac', data: 'Local Hi-Res'),
 
-  // 2. Flutter asset bundle (zero temporary copies)
+  // 2. Flutter asset bundle (disk / NDK AAssetManager fast-path first, rootBundle.load fallback)
   AudioSource('asset://assets/music/theme.wav', data: 'Bundle Asset'),
 
   // 3. In-memory bytes (ownership transfers directly to Rust)

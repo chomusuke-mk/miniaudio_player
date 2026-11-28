@@ -93,19 +93,16 @@ pub fn is_android_native_uri(source: &str) -> bool {
 /// Extracts the relative Flutter asset key (e.g. `assets/audio/song.mp3` or
 /// `packages/foo/bar.wav`) from an `asset://` or `asset:///` URI.
 ///
-/// Query parameters and URL fragments are stripped so NDK `AAssetManager_open`
-/// receives the bare bundle key.
+/// Preserves literal `#`, spaces, and Unicode/CJK filename characters (such as
+/// `assets/music/#BrooklynBloodPop!-SyKo.opus` or `assets/音楽/桜.mp3`), matching
+/// Dart's `extractRelativeAssetKey`.
 pub fn extract_flutter_asset_key(source: &str) -> Option<String> {
     let trimmed = source.trim();
     let prefix = trimmed.get(..8)?;
     if !prefix.eq_ignore_ascii_case("asset://") {
         return None;
     }
-    let after_scheme = &trimmed[8..];
-    let no_slashes = after_scheme.trim_start_matches('/');
-    let without_fragment = no_slashes.split('#').next().unwrap_or("");
-    let without_query = without_fragment.split('?').next().unwrap_or("");
-    let key = without_query.trim();
+    let key = trimmed[8..].trim_start_matches('/').trim();
     if key.is_empty() {
         None
     } else {
@@ -1455,14 +1452,19 @@ mod tests {
     }
 
     #[test]
-    fn extract_flutter_asset_key_strips_scheme_slashes_and_query() {
+    fn extract_flutter_asset_key_preserves_hash_and_unicode_keys() {
         assert_eq!(
             extract_flutter_asset_key("asset:///assets/music/song.mp3").as_deref(),
             Some("assets/music/song.mp3")
         );
         assert_eq!(
-            extract_flutter_asset_key("ASSET://packages/pkg_a/sound.wav?v=1#frag").as_deref(),
-            Some("packages/pkg_a/sound.wav")
+            extract_flutter_asset_key("ASSET://assets/music/#BrooklynBloodPop!-SyKo.opus")
+                .as_deref(),
+            Some("assets/music/#BrooklynBloodPop!-SyKo.opus")
+        );
+        assert_eq!(
+            extract_flutter_asset_key("asset:///assets/音楽/桜.mp3").as_deref(),
+            Some("assets/音楽/桜.mp3")
         );
         assert_eq!(extract_flutter_asset_key("asset:///"), None);
         assert_eq!(extract_flutter_asset_key("https://example.com/a.mp3"), None);
