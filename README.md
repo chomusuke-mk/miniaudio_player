@@ -181,7 +181,7 @@ _The bundled [**Studio Master Console**](https://github.com/chomusuke-mk/miniaud
 | **11-Format Recording (Disk / `RecordingByteBuffer`)**     | ✅ (incl. `content://`) |      ✅      |              ✅              |    ✅     |    ✅     |              ✅ (OPFS paths / Memory)              |
 | **Single-Pass Analyzer (`BS.1770-4`, Lofty, Chromaprint)** |           ✅            |      ✅      |              ✅              |    ✅     |    ✅     |                         ✅                         |
 
-[^1]: **Android**: C11 hardware bridge + Rust JNI/NDK integration with `ANDROID_STL=c++_shared`, 16 KB page alignment support, and AAudio state-change wait guard. `AudioManager` device enumeration, `content://` (seekable FDs, progressive non-seekable pipes/SAF streams, and writable FDs for recording), `android.resource://`, and APK `asset://` (`AAssetManager`, falling back to `rootBundle.load` only if missing from the APK) all resolve natively in Rust without needing a Kotlin plugin or `RootIsolateToken`.
+[^1]: **Android**: C11 hardware bridge + Rust JNI/NDK integration with `ANDROID_STL=c++_shared`, 16 KB page alignment support, and AAudio state-change wait guard. `AudioManager` device enumeration, `content://` (seekable FDs, progressive non-seekable pipes/SAF streams, and writable FDs for recording), `android.resource://`, and APK `asset://` (`AAssetManager`, falling back to `rootBundle.load` only if missing from the APK) all resolve natively in Rust without needing a Kotlin plugin. Microphone input capture (`setInputs` / `addInput`) requires declaring `android.permission.RECORD_AUDIO` and granting runtime microphone permission.
 
 [^2]: **Windows**: Uses WASAPI low-latency shared endpoints via `miniaudio.h`.
 
@@ -472,6 +472,8 @@ await voice.setEmitter(const SpatialEmitter(
 </p>
 
 Route concurrent playback endpoints across any of 5 independent audio buses (`all`, `musicMix`, `activeTrack`, `standbyTrack` for DJ CUE pre-listening, and `voiceOnly`), mix multiple microphone inputs with live-edge latency capping & RMS sidechain auto-ducking, and enable zero-leak hardware switching:
+
+> **Android microphone permission:** Using live microphone capture (`setInputs` / `addInput`) on Android requires declaring `<uses-permission android:name="android.permission.RECORD_AUDIO" />` in `AndroidManifest.xml` and granting runtime microphone permission (e.g. via [`permission_handler`](https://pub.dev/packages/permission_handler)) before activating an input device.
 
 ```dart
 final outputs = await MiniaudioPlayer.getOutputDevices();

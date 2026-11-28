@@ -4,6 +4,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:miniaudio_player/miniaudio_player.dart';
 import 'package:open_file/open_file.dart';
+import 'package:permission_handler/permission_handler.dart';
 
 import '../../../core/models/audio_track.dart';
 import '../../../core/models/mock_data.dart';
@@ -25,9 +26,14 @@ class _DomainNotifier extends ChangeNotifier {
 class AudioEngineController extends ChangeNotifier {
   /// Creates an [AudioEngineController].
   ///
-  /// Optional [fileOpener] and [recordingDownloader] overrides may be supplied
-  /// to intercept native file opening or Web recording downloads in tests.
-  AudioEngineController({this.fileOpener, this.recordingDownloader});
+  /// Optional [fileOpener], [recordingDownloader], and
+  /// [microphonePermissionRequester] overrides may be supplied to intercept
+  /// native file opening, Web downloads, or runtime permission prompts in tests.
+  AudioEngineController({
+    this.fileOpener,
+    this.recordingDownloader,
+    this.microphonePermissionRequester,
+  });
 
   /// Optional override used to open the last recording on native targets in
   /// tests.
@@ -40,6 +46,10 @@ class AudioEngineController extends ChangeNotifier {
   /// Receives the completed [result] and optional target [fileName].
   final Future<bool> Function(RecordingResult result, {String? fileName})?
   recordingDownloader;
+
+  /// Optional override used in tests to simulate runtime microphone
+  /// permission checks without invoking platform channels.
+  final Future<PermissionStatus> Function()? microphonePermissionRequester;
 
   /// Underlying [MiniaudioPlayer] instance driving audio playback, DSP,
   /// routing, and recording.
@@ -1363,6 +1373,19 @@ class AudioEngineController extends ChangeNotifier {
     _notifyDomain(_routingNotifier);
   }
 
+  /// Requests Android `RECORD_AUDIO` runtime permission before activating a
+  /// microphone endpoint when running on Android.
+  Future<PermissionStatus> _requestMicrophonePermissionIfNeeded() async {
+    if (microphonePermissionRequester != null) {
+      return microphonePermissionRequester!();
+    }
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      final current = await Permission.microphone.status;
+      return current.isGranted ? current : Permission.microphone.request();
+    }
+    return PermissionStatus.granted;
+  }
+
   /// Toggles an audio capture input endpoint for [device] on or off.
   Future<void> toggleInput(AudioDevice device) async {
     final curInputs = Set<AudioInput>.of(engine.state.inputs);
@@ -1374,6 +1397,21 @@ class AudioEngineController extends ChangeNotifier {
     if (exists) {
       curInputs.removeWhere((i) => i.deviceId == device.id);
     } else {
+      final status = await _requestMicrophonePermissionIfNeeded();
+      if (!status.isGranted) {
+        MapLogger.warn(
+          '[ROUTING:INPUT] Microphone permission denied ($status) for '
+          '"${device.name}" (${device.id})',
+        );
+        final msg = status.isPermanentlyDenied
+            ? 'Microphone permission permanently denied. Enable it in system Settings.'
+            : 'Microphone permission denied (${status.name}). Grant microphone '
+                'access to activate input capture.';
+        throw MiniaudioPlayerException(
+          msg,
+          errorCode: MapResult.errorAccessDenied,
+        );
+      }
       final config = getInputConfig(device.id);
       curInputs.add(AudioInput(deviceId: device.id, config: config));
     }

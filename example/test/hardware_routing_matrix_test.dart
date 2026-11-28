@@ -1,8 +1,10 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:miniaudio_player/miniaudio_player.dart';
+import 'package:miniaudio_player_example/features/console/controllers/audio_engine_controller.dart';
 import 'package:miniaudio_player_example/features/routing/widgets/hardware_routing_card.dart';
 import 'package:miniaudio_player_example/main.dart';
+import 'package:permission_handler/permission_handler.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -74,6 +76,110 @@ void main() {
         expect(find.text('1 OUT'), findsOneWidget);
         final restoredBox = tester.widget<Checkbox>(checkboxes.first);
         expect(restoredBox.value, isTrue);
+      },
+    );
+
+    test(
+      'toggleInput blocks activation and skips setInputs when microphone permission is denied',
+      () async {
+        var calls = 0;
+        final controller = AudioEngineController(
+          microphonePermissionRequester: () async {
+            calls++;
+            return PermissionStatus.denied;
+          },
+        );
+        addTearDown(controller.dispose);
+
+        await expectLater(
+          controller.toggleInput(
+            const AudioDevice(
+              id: 'auto',
+              name: 'SYSTEM DEFAULT',
+              isAuto: true,
+            ),
+          ),
+          throwsA(
+            isA<MiniaudioPlayerException>().having(
+              (e) => e.errorCode,
+              'errorCode',
+              MapResult.errorAccessDenied,
+            ),
+          ),
+        );
+
+        expect(calls, equals(1));
+        expect(controller.engine.state.inputs, isEmpty);
+      },
+    );
+
+    test(
+      'toggleInput reports system Settings guidance when microphone permission is permanently denied',
+      () async {
+        final controller = AudioEngineController(
+          microphonePermissionRequester: () async =>
+              PermissionStatus.permanentlyDenied,
+        );
+        addTearDown(controller.dispose);
+
+        await expectLater(
+          controller.toggleInput(
+            const AudioDevice(
+              id: 'auto',
+              name: 'SYSTEM DEFAULT',
+              isAuto: true,
+            ),
+          ),
+          throwsA(
+            isA<MiniaudioPlayerException>()
+                .having((e) => e.errorCode, 'errorCode', MapResult.errorAccessDenied)
+                .having((e) => e.message, 'message', contains('Settings')),
+          ),
+        );
+
+        expect(controller.engine.state.inputs, isEmpty);
+      },
+    );
+
+    test(
+      'toggleInput activates input when granted and does not re-prompt when removing input',
+      () async {
+        var calls = 0;
+        final controller = AudioEngineController(
+          microphonePermissionRequester: () async {
+            calls++;
+            return PermissionStatus.granted;
+          },
+        );
+        addTearDown(controller.dispose);
+
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        final device = controller.engine.state.globalInputDevices.isNotEmpty
+            ? controller.engine.state.globalInputDevices.first
+            : const AudioDevice(
+                id: 'auto',
+                name: 'SYSTEM DEFAULT',
+                isAuto: true,
+              );
+
+        try {
+          await controller.toggleInput(device);
+          await Future<void>.delayed(const Duration(milliseconds: 250));
+        } on MiniaudioPlayerException {
+          // Capture hardware may be unavailable in headless test environments.
+        }
+
+        expect(calls, equals(1));
+
+        if (controller.engine.state.inputs.any((i) => i.deviceId == device.id)) {
+          await controller.toggleInput(device);
+          await Future<void>.delayed(const Duration(milliseconds: 250));
+          expect(calls, equals(1));
+          expect(
+            controller.engine.state.inputs.any((i) => i.deviceId == device.id),
+            isFalse,
+          );
+        }
       },
     );
   });

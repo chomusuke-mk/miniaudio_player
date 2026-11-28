@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:miniaudio_player/miniaudio_player.dart';
+import 'package:permission_handler/permission_handler.dart' show openAppSettings;
 
 import '../../../core/theme/studio_colors.dart';
 import '../../../shared/widgets/studio_badge.dart';
@@ -35,6 +36,38 @@ class HardwareRoutingCard extends StatelessWidget {
         },
       ),
     );
+  }
+
+  /// Toggles capture input [device], displaying an error snackbar (with a
+  /// Settings shortcut if permanently denied) when microphone access fails.
+  Future<void> _toggleInput(BuildContext context, AudioDevice device) async {
+    try {
+      await controller.toggleInput(device);
+    } catch (e) {
+      MapLogger.error('[ROUTING:UI] Failed toggling input "${device.displayName}": $e');
+      if (!context.mounted) return;
+      final message = e is MiniaudioPlayerException ? e.message : '$e';
+      final isPermanent = message.toLowerCase().contains('settings');
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: const Color(0xFF2D0B14),
+          content: Text(
+            message,
+            style: const TextStyle(color: StudioColors.accentRose),
+          ),
+          action: isPermanent
+              ? SnackBarAction(
+                  label: 'SETTINGS',
+                  textColor: StudioColors.accentAmber,
+                  onPressed: () {
+                    openAppSettings();
+                  },
+                )
+              : null,
+          duration: const Duration(seconds: 4),
+        ),
+      );
+    }
   }
 
   @override
@@ -112,7 +145,9 @@ class HardwareRoutingCard extends StatelessWidget {
                                     controller.engine.stream.micRmsLevel,
                                 initialMicRmsLevel:
                                     controller.engine.state.micRmsLevel,
-                                onToggleInput: controller.toggleInput,
+                                onToggleInput: (device) {
+                                  _toggleInput(context, device);
+                                },
                                 onConfigureInput: (device) =>
                                     _openInputConfigDialog(context, device),
                               ),
