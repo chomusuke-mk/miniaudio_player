@@ -401,7 +401,9 @@ impl OutputManager {
         });
         let renderer_ptr = Box::into_raw(renderer);
 
-        let dev_c = if target_resolved_id == "AUTO" {
+        let dev_c = if target_resolved_id == "AUTO"
+            || (cfg!(target_os = "android") && cfg.device_id == "AUTO")
+        {
             None
         } else {
             CString::new(target_resolved_id).ok()

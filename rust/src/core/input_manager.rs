@@ -282,7 +282,9 @@ impl InputManager {
             target_resolved_id,
             sample_rate
         );
-        let c_dev = if target_resolved_id == "AUTO" {
+        let c_dev = if target_resolved_id == "AUTO"
+            || (cfg!(target_os = "android") && inp.device_id == "AUTO")
+        {
             None
         } else {
             CString::new(target_resolved_id).ok()

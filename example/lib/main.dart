@@ -14,7 +14,7 @@ void main() async {
   await MiniaudioPlayer.ensureInitialized();
   MiniaudioPlayer.config(
     defaultBufferSize: 0,
-    logLevel: MiniaudioLogLevel.debug,
+    logLevel: MiniaudioLogLevel.verbose,
   );
   MapLogger.info('[MAIN] Launching MiniaudioPlayerExampleApp');
 

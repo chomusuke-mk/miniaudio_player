@@ -164,23 +164,26 @@ static void test_playback_lifecycle_and_callback_bridge(void) {
     assert(map_device_stop(ctx) == 0);
     assert(map_device_destroy(ctx) == 0);
 
-    /* Explicit "auto" create/start/stop/destroy cycle */
-    bridge_test_state_t state2 = {0};
-    int32_t out_result2 = -1;
-    map_device_context_t* ctx2 = map_device_create(
-        44100,
-        2,
-        512,
-        "auto",
-        &state2,
-        &out_result2
-    );
-    assert(ctx2 != NULL);
-    assert(out_result2 == 0);
-    assert(map_device_start(ctx2) == 0);
-    sleep_ms(20);
-    assert(map_device_stop(ctx2) == 0);
-    assert(map_device_destroy(ctx2) == 0);
+    /* Explicit "auto" create/start/stop/destroy cycle + alias checks */
+    static const char* default_aliases[] = { "auto", "AUTO", "default" };
+    for (size_t i = 0; i < sizeof(default_aliases) / sizeof(default_aliases[0]); ++i) {
+        bridge_test_state_t alias_state = {0};
+        int32_t alias_result = -1;
+        map_device_context_t* alias_ctx = map_device_create(
+            44100,
+            2,
+            512,
+            default_aliases[i],
+            &alias_state,
+            &alias_result
+        );
+        assert(alias_ctx != NULL);
+        assert(alias_result == 0);
+        assert(map_device_start(alias_ctx) == 0);
+        sleep_ms(20);
+        assert(map_device_stop(alias_ctx) == 0);
+        assert(map_device_destroy(alias_ctx) == 0);
+    }
 }
 
 static void test_capture_lifecycle_smoke(void) {
