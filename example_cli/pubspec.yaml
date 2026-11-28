@@ -1,0 +1,23 @@
+name: miniaudio_player_cli
+description: Command-line utility and full interactive terminal studio for miniaudio_player.
+version: 1.0.0
+publish_to: none
+
+environment:
+  sdk: ">=3.6.0 <4.0.0"
+
+executables:
+  miniaudio_cli: miniaudio_cli
+
+dependencies:
+  args: ^2.7.0
+  async: ^2.13.1
+  io: ^1.1.0
+  miniaudio_player:
+    path: ../
+  path: ^1.9.0
+  stack_trace: ^1.12.2
+
+dev_dependencies:
+  lints: ^6.0.0
+  test: ^1.25.0

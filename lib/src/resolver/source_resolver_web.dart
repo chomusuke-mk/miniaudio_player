@@ -1,13 +1,21 @@
 /// Web platform source normalization and deferred URI resolver.
 library;
 
-import 'package:flutter/foundation.dart' show kDebugMode;
-import 'package:flutter/services.dart' show RootIsolateToken;
-
 import '../api/logger.dart';
 import '../api/player_exception.dart';
+import 'isolate_token.dart';
 import 'source_resolver_common.dart';
 import 'ws_stream_provider.dart';
+
+/// Returns whether assertions (debug mode) are enabled on this isolate.
+bool _detectDebugMode() {
+  var debug = false;
+  assert(() {
+    debug = true;
+    return true;
+  }());
+  return debug;
+}
 
 /// Registers [token] for background-isolate messaging.
 ///
@@ -23,14 +31,14 @@ void registerSourceResolverIsolateToken(RootIsolateToken? token) {
 /// Synchronously normalizes [rawUri] for Flutter Web targets.
 ///
 /// Delegates to [normalizeAudioSourceUri] with Web flags enabled and the
-/// active [kDebugMode] flag.
+/// active assertion debug mode flag.
 NormalizedAudioSource normalizePlatformAudioSourceUri(String rawUri) {
   return normalizeAudioSourceUri(
     rawUri,
     isWeb: true,
     isWindows: false,
     isAndroid: false,
-    isDebug: kDebugMode,
+    isDebug: _detectDebugMode(),
   );
 }
 

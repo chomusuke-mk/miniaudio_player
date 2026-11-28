@@ -73,10 +73,12 @@ static void map_device_id_to_string(const ma_device_id *pID, char *out_str, size
         out_str[0] = '\0';
         return;
     }
+    static const char hex_digits[] = "0123456789abcdef";
     const unsigned char *bytes = (const unsigned char *)pID;
     for (size_t i = 0; i < sizeof(ma_device_id); i++)
     {
-        sprintf(out_str + (i * 2), "%02x", bytes[i]);
+        out_str[i * 2] = hex_digits[bytes[i] >> 4];
+        out_str[i * 2 + 1] = hex_digits[bytes[i] & 0x0F];
     }
     out_str[sizeof(ma_device_id) * 2] = '\0';
 }

@@ -1,10 +1,9 @@
 import 'dart:async';
 import 'dart:typed_data' show ByteData, BytesBuilder, Endian;
 
-import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
-import 'package:flutter/services.dart' show RootIsolateToken;
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
     show Float32List, Int64List, PlatformInt64Util, Uint8List;
+import 'package:meta/meta.dart' show visibleForTesting;
 
 import '../crossfeed.dart';
 import '../equalizer.dart';
@@ -39,6 +38,9 @@ part 'player_state.dart';
 part 'player_stream.dart';
 part 'recording_session.dart';
 part 'voice.dart';
+
+/// Pure-Dart equivalent of Flutter's `kIsWeb` compile-time constant.
+const bool _kIsWeb = bool.fromEnvironment('dart.library.js_interop');
 
 /// Cached in-flight future for idempotent Flutter Rust Bridge runtime initialization.
 Future<void>? _rustInitFuture;
@@ -418,7 +420,8 @@ class MiniaudioPlayer<T> {
         '${audioSource._directErrorMessage}',
       );
       throw MiniaudioPlayerException(
-        audioSource._directErrorMessage ?? 'Unsupported or invalid audio source.',
+        audioSource._directErrorMessage ??
+            'Unsupported or invalid audio source.',
         errorCode: audioSource._directErrorCode,
       );
     }
@@ -508,8 +511,10 @@ class MiniaudioPlayer<T> {
     DartResolvedSourceResult resolved,
   ) {
     return switch (resolved) {
-      DartResolvedPath(:final path) => rust_types.RustResolvedSource.path(path: path),
-      DartResolvedUrl(:final url) => rust_types.RustResolvedSource.url(url: url),
+      DartResolvedPath(:final path) =>
+        rust_types.RustResolvedSource.path(path: path),
+      DartResolvedUrl(:final url) =>
+        rust_types.RustResolvedSource.url(url: url),
       DartResolvedFd(
         :final fd,
         :final offset,
@@ -573,7 +578,8 @@ class MiniaudioPlayer<T> {
         '${audioSource._directErrorMessage}',
       );
       throw MiniaudioPlayerException(
-        audioSource._directErrorMessage ?? 'Unsupported or invalid audio source.',
+        audioSource._directErrorMessage ??
+            'Unsupported or invalid audio source.',
         errorCode: audioSource._directErrorCode,
       );
     }
@@ -598,7 +604,7 @@ class MiniaudioPlayer<T> {
         errorCode: MapResult.errorUnsupported,
       );
     }
-    if (kIsWeb &&
+    if (_kIsWeb &&
         !audioSource.isMemory &&
         extractUriScheme(rustSource.source) == null) {
       throw MiniaudioPlayerException(
@@ -703,7 +709,8 @@ class MiniaudioPlayer<T> {
       await completer.future.timeout(const Duration(seconds: 2));
     } catch (e) {
       _queueEventWaiters.remove(entry);
-      MapLogger.warn('Timed out waiting for queue event after seq $seqBefore: $e');
+      MapLogger.warn(
+          'Timed out waiting for queue event after seq $seqBefore: $e');
     }
   }
 
@@ -937,7 +944,8 @@ class MiniaudioPlayer<T> {
         }
       case rust_types.RustPlayerEvent_IsPlaying(:final field0):
         final playingChanged = state._isPlaying != field0;
-        final needsStateSync = field0 && state._playbackState != PlaybackState.playing;
+        final needsStateSync =
+            field0 && state._playbackState != PlaybackState.playing;
         state._isPlaying = field0;
         if (needsStateSync) {
           state._playbackState = PlaybackState.playing;
@@ -1261,8 +1269,7 @@ class MiniaudioPlayer<T> {
         state._bufferSize = field0;
         stream._bufferSizeController.add(field0);
       case rust_types.RustPlayerEvent_CurrentIndex(:final field0):
-        final idx =
-            field0 >= 0 && field0 < state.queue.length ? field0 : null;
+        final idx = field0 >= 0 && field0 < state.queue.length ? field0 : null;
         final indexChanged = state._currentIndex != idx;
         state._currentIndex = idx;
         MapLogger.debug('[EVENT:CURRENT_INDEX] currentIndex -> $idx');
@@ -1551,7 +1558,9 @@ class MiniaudioPlayer<T> {
 
     entry.nativeSub = nativeStream.listen(
       (raw) {
-        if (_isDisposed || gen != entry.generation || entry.controller.isClosed) {
+        if (_isDisposed ||
+            gen != entry.generation ||
+            entry.controller.isClosed) {
           return;
         }
         entry.controller.add(
@@ -1570,7 +1579,9 @@ class MiniaudioPlayer<T> {
         MapLogger.error(
           'Push audio tap stream error (clientKey=$clientKey): $error',
         );
-        if (_isDisposed || gen != entry.generation || entry.controller.isClosed) {
+        if (_isDisposed ||
+            gen != entry.generation ||
+            entry.controller.isClosed) {
           return;
         }
         entry.controller.addError(error, st);
@@ -1644,7 +1655,8 @@ class MiniaudioPlayer<T> {
           'Failed closing pull AudioTapBuffer ${info.tapId} during disposal: $e',
         );
       }
-      throw StateError('MiniaudioPlayer was disposed while opening AudioTapBuffer');
+      throw StateError(
+          'MiniaudioPlayer was disposed while opening AudioTapBuffer');
     }
 
     final buf = AudioTapBuffer(

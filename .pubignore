@@ -35,6 +35,9 @@ migrate_working_dir/
 /example/.dart_tool/
 /coverage/
 /temp/
+/example_cli/.dart_tool/
+/example_cli/build/
+/example_cli/pubspec.lock
 /docs/
 /.agents/
 /.github/

@@ -982,7 +982,7 @@ impl StreamClassifier {
         None
     }
 
-    /// Samples ADTS frame lengths across multiple interior offsets (`5%..94%`) of a seekable
+    /// Samples ADTS frame lengths across multiple interior offsets (`5%..95%`) of a seekable
     /// `reader` with total length `total_bytes` to estimate `(sample_rate, channels, duration_ms)`
     /// for VBR ADTS streams without scanning every frame over the network.
     pub fn sample_adts_duration_ms<R: Read + Seek>(reader: &mut R, total_bytes: u64) -> Option<(u32, u32, u64)> {
@@ -1046,15 +1046,8 @@ impl StreamClassifier {
         let mut total_frame_bytes = 0u64;
         let mut total_samples = 0u64;
 
-        let quarter = audio_len / 4;
-        let probe_offsets = [
-            first_frame_pos + (audio_len * 10) / 100,
-            first_frame_pos + quarter,
-            first_frame_pos + quarter * 2,
-            first_frame_pos + quarter * 3,
-            first_frame_pos + (audio_len * 90) / 100,
-        ];
-        for probe_off in probe_offsets {
+        for pct in [5u64, 25, 50, 75, 95] {
+            let probe_off = first_frame_pos + (audio_len * pct) / 100;
             if probe_off + 1024 >= total_bytes {
                 continue;
             }

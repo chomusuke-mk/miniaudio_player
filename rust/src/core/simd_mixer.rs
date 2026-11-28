@@ -45,10 +45,10 @@ impl SimdMixer {
         {
             unsafe {
                 Self::mix_add_neon(dst_slice, src_slice, gain);
-                return;
             }
         }
 
+        #[cfg(not(target_arch = "aarch64"))]
         Self::mix_add_scalar(dst_slice, src_slice, gain);
     }
 

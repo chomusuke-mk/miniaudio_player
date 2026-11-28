@@ -110,7 +110,15 @@ List<String> _nativeAssetCandidatePaths(String libName) {
   }
 
   final dartToolLib = p.join('.dart_tool', 'lib', libName);
+  final parentDartToolLib = p.join('..', '.dart_tool', 'lib', libName);
   final flutterNativeAssetsLib = p.join(
+    'build',
+    'native_assets',
+    Platform.operatingSystem,
+    libName,
+  );
+  final parentFlutterNativeAssetsLib = p.join(
+    '..',
     'build',
     'native_assets',
     Platform.operatingSystem,
@@ -121,10 +129,14 @@ List<String> _nativeAssetCandidatePaths(String libName) {
   // (`flutter_tester` writes `build/native_assets/<os>/`; `dart` writes `.dart_tool/lib/`).
   if (isFlutterTester) {
     paths.add(flutterNativeAssetsLib);
+    paths.add(parentFlutterNativeAssetsLib);
     paths.add(dartToolLib);
+    paths.add(parentDartToolLib);
   } else {
     paths.add(dartToolLib);
+    paths.add(parentDartToolLib);
     paths.add(flutterNativeAssetsLib);
+    paths.add(parentFlutterNativeAssetsLib);
   }
 
   // D. Local workspace cargo target fallbacks (for direct cargo builds without hooks).

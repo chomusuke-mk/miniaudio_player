@@ -31,6 +31,8 @@ migrate_working_dir/
 /rust/target/
 /coverage/
 /temp/
+/example_cli/build/
+/example_cli/pubspec.lock
 /.agents/
 /.venv/
 

@@ -21,7 +21,7 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::io::{BufRead, BufReader, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, Once, OnceLock, Weak};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -97,11 +97,18 @@ extern "C" {
 fn cap_native_malloc_arenas() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     {
-        static ONCE: Once = Once::new();
+        static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
+            const M_TRIM_THRESHOLD: i32 = -1;
+            const M_MMAP_THRESHOLD: i32 = -3;
             const M_ARENA_MAX: i32 = -8;
             unsafe {
                 let _ = mallopt(M_ARENA_MAX, 2);
+                // Disable glibc dynamic mmap_threshold/trim_threshold growth (up to 32/64 MiB)
+                // so freed 8 MiB StreamBuffer rings are unmapped immediately instead of staying
+                // pinned inside fragmented per-thread arenas across sequential tests.
+                let _ = mallopt(M_MMAP_THRESHOLD, 128 * 1024);
+                let _ = mallopt(M_TRIM_THRESHOLD, 128 * 1024);
             }
         });
     }
@@ -116,6 +123,11 @@ fn trim_native_allocator() {
 
 /// Serializes process-wide `/proc/self/status` RSS, heap counter, and OS thread-count assertions.
 static RESOURCE_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+fn acquire_resource_test_lock() -> std::sync::MutexGuard<'static, ()> {
+    cap_native_malloc_arenas();
+    RESOURCE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 type FixtureCatalog = Vec<(String, &'static str, Arc<[u8]>)>;
 static FIXTURE_CATALOG: OnceLock<FixtureCatalog> = OnceLock::new();
@@ -421,7 +433,7 @@ fn poll_until(timeout: Duration, mut pred: impl FnMut() -> bool) -> bool {
 
 #[test]
 fn test_network_stream_session_is_freed_on_deck_reopen_and_drop() {
-    let _guard = RESOURCE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = acquire_resource_test_lock();
     let server = EmbeddedHttpServer::start();
 
     type WeakSessionEntry = (
@@ -534,7 +546,7 @@ fn test_network_stream_session_is_freed_on_deck_reopen_and_drop() {
 
 #[test]
 fn test_telemetry_dispatcher_lazy_thread_spawn_and_cleanup() {
-    let _guard = RESOURCE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = acquire_resource_test_lock();
 
     // Wait briefly for any prior test threads to settle before sampling baseline.
     let before = wait_threads_settle(usize::MAX, Duration::from_millis(50));
@@ -577,7 +589,7 @@ fn test_telemetry_dispatcher_lazy_thread_spawn_and_cleanup() {
 
 #[test]
 fn test_event_reporter_bounds_pending_queue_without_sink() {
-    let _guard = RESOURCE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = acquire_resource_test_lock();
     let reporter = EventReporter::new();
 
     let make_meta = |i: usize| RustAudioMetadata {
@@ -628,8 +640,7 @@ fn test_event_reporter_bounds_pending_queue_without_sink() {
 
 #[test]
 fn test_native_http_and_local_track_switches_and_analysis_stabilize_memory_and_threads() {
-    let _guard = RESOURCE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    cap_native_malloc_arenas();
+    let _guard = acquire_resource_test_lock();
     let server = EmbeddedHttpServer::start();
 
     let player = RustMiniaudioPlayer::new(
@@ -829,8 +840,7 @@ fn test_native_http_and_local_track_switches_and_analysis_stabilize_memory_and_t
 
 #[test]
 fn test_player_create_and_dispose_cycles_release_threads_and_memory() {
-    let _guard = RESOURCE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    cap_native_malloc_arenas();
+    let _guard = acquire_resource_test_lock();
     let server = EmbeddedHttpServer::start();
     let wav_path = FixtureResolver::resolve_str("17_Running_To_Meet_The_Sun.wav");
     let range_mp3 = server.range_url("01_Apex_Momentum.mp3");
@@ -931,6 +941,7 @@ fn test_player_create_and_dispose_cycles_release_threads_and_memory() {
 
 #[test]
 fn test_wasm_ureq_protocol_shared_buffer_drop_and_ring_math() {
+    let _guard = acquire_resource_test_lock();
     let weak = {
         let shared = Arc::new(WasmStreamShared::new(42));
         assert_eq!(shared.id, 42);

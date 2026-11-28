@@ -161,6 +161,7 @@ words:
   - demuxed
   - demuxer
   - demuxers
+  - demuxes
   - Demuxes
   - demuxing
   - denormal
@@ -226,6 +227,7 @@ words:
   - emsdk
   - encoderctls
   - encstate
+  - ENDLIST
   - ener
   - ENOSEEK
   - ENOTAUDIO
@@ -243,6 +245,7 @@ words:
   - externref
   - Externref
   - externrefs
+  - extinf
   - EXTM
   - fabs
   - fabsf
@@ -420,6 +423,7 @@ words:
   - mathbf
   - mathcal
   - Mathisen
+  - matroska
   - Matroska
   - mavx
   - maxabs
@@ -574,6 +578,9 @@ words:
   - Raphson
   - Ravier
   - readelf
+  - reanchor
+  - reanchored
+  - rebuffer
   - recálculo
   - recepient
   - reconexión
@@ -599,6 +606,7 @@ words:
   - renderizar
   - renormalise
   - Renormalising
+  - reopenable
   - reordenamiento
   - repacketization
   - repacketized
@@ -647,11 +655,13 @@ words:
   - seekbars
   - seeked
   - seektable
+  - segs
   - selcost
   - seqlock
   - Seqlock
   - seqlocks
   - serialnos
+  - sess
   - shoutcast
   - Shoutcast
   - shuf
@@ -782,12 +792,14 @@ words:
   - vbri
   - vcvarsall
   - vcvarsarm
+  - vdelta
   - Vectorización
   - Vectorizar
   - ventanado
   - venv
   - Verschelde
   - vfpv
+  - vhead
   - videoconference
   - Vinen
   - Viterbi

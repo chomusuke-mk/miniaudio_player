@@ -3396,6 +3396,44 @@ impl StreamSession {
         Some(Ok(to_copy))
     }
 
+    /// Reads up to `out.len()` bytes starting at `offset` via [`Self::read_via_probe_cache`],
+    /// looping across partial cached tails in `ProbePageCache` so window-scanning seekers never
+    /// stall on short suffix reads when advancing past a previously probed page.
+    pub fn read_probe_window(
+        &self,
+        offset: u64,
+        out: &mut [u8],
+    ) -> Option<Result<usize, BufferError>> {
+        if out.is_empty() {
+            return Some(Ok(0));
+        }
+        let mut got = 0usize;
+        for _ in 0..4 {
+            if got >= out.len() {
+                break;
+            }
+            match self.read_via_probe_cache(offset.saturating_add(got as u64), &mut out[got..]) {
+                Some(Ok(0)) => break,
+                Some(Ok(n)) => got += n,
+                Some(Err(e)) => {
+                    if got > 0
+                        && !matches!(e, BufferError::Aborted | BufferError::SeekInterrupted)
+                    {
+                        break;
+                    }
+                    return Some(Err(e));
+                }
+                None => {
+                    if got > 0 {
+                        break;
+                    }
+                    return None;
+                }
+            }
+        }
+        Some(Ok(got))
+    }
+
     /// Returns a linear copy of the pinned `Head` container bytes (`0..head.linear_len()`).
     pub fn head_bytes_copy(&self) -> Vec<u8> {
         let len = self.head.linear_len();
@@ -3580,7 +3618,18 @@ impl StreamSession {
 
         if !is_eof {
             match boundary_kind {
-                BufferedBoundaryKind::None => {}
+                BufferedBoundaryKind::None => {
+                    let map = read_unpoisoned(&self.byte_time_map);
+                    let cur_end = map.byte_to_ms(r_end, false);
+                    let cur_start =
+                        override_start.unwrap_or_else(|| map.byte_to_ms(r_start, true));
+                    let span = cur_end.saturating_sub(cur_start);
+                    if span > 1_500 {
+                        override_end = Some(cur_end.saturating_sub(600).max(cur_start));
+                    } else if span > 800 {
+                        override_end = Some(cur_end.saturating_sub(250).max(cur_start));
+                    }
+                }
                 BufferedBoundaryKind::Mp3Xing => {
                     let cur_end = read_unpoisoned(&self.byte_time_map).byte_to_ms(r_end, false);
                     let cur_start = override_start
@@ -3683,8 +3732,8 @@ impl StreamSession {
                     min_bs,
                     max_bs,
                 } => {
-                    let tail_off = r_end.saturating_sub(64 * 1024).max(r_start);
-                    let tail_len = (r_end - tail_off).min(64 * 1024) as usize;
+                    let tail_off = r_end.saturating_sub(192 * 1024).max(r_start);
+                    let tail_len = (r_end - tail_off).min(192 * 1024) as usize;
                     if tail_len >= 16 {
                         let mut buf = vec![0u8; tail_len];
                         let got = self.read_cached_body_at(tail_off, &mut buf);
@@ -3696,8 +3745,22 @@ impl StreamSession {
                             max_bs,
                             duration_ms,
                         );
-                        if frames.len() >= 2 {
-                            override_end = Some(frames[frames.len() - 2].2);
+                        if let Some(&(_, _, last_ms)) = frames.last() {
+                            let target_end = last_ms.saturating_sub(600);
+                            let safe_frame = frames
+                                .iter()
+                                .rev()
+                                .find(|&&(_, _, ms)| ms <= target_end)
+                                .or_else(|| {
+                                    if frames.len() >= 2 {
+                                        Some(&frames[frames.len() - 2])
+                                    } else {
+                                        None
+                                    }
+                                });
+                            if let Some(&(_, _, safe_ms)) = safe_frame {
+                                override_end = Some(safe_ms);
+                            }
                         }
                         for (off, smp, ms) in frames {
                             discovered_anchors.push((off, ms));
@@ -3730,8 +3793,9 @@ impl StreamSession {
                     }
                 }
                 BufferedBoundaryKind::WavPack { sample_rate } => {
-                    let tail_off = r_end.saturating_sub(112 * 1024).max(r_start);
-                    let tail_len = (r_end - tail_off).min(112 * 1024) as usize;
+                    let sr_u128 = sample_rate.max(1) as u128;
+                    let tail_off = r_end.saturating_sub(256 * 1024).max(r_start);
+                    let tail_len = (r_end - tail_off).min(256 * 1024) as usize;
                     if tail_len >= 32 {
                         let mut buf = vec![0u8; tail_len];
                         let got = self.read_cached_body_at(tail_off, &mut buf);
@@ -3741,23 +3805,64 @@ impl StreamSession {
                             sample_rate,
                             duration_ms,
                         );
-                        if let Some(&(off, blen, blk_idx, blk_samples)) = blocks.last() {
-                            if off + blen as u64 <= r_end {
-                                let end_smp = blk_idx.saturating_add(blk_samples as u64);
-                                let end_block_ms =
-                                    ((end_smp as u128 * 1000) / sample_rate.max(1) as u128) as i64;
-                                override_end = Some(end_block_ms);
-                                discovered_anchors.push((off + blen as u64, end_block_ms));
+                        if let Some(&(last_off, last_blen, last_idx, last_smp)) = blocks.last() {
+                            let last_end_ms = ((last_idx.saturating_add(last_smp as u64) as u128
+                                * 1000)
+                                / sr_u128) as i64;
+                            if last_off + last_blen as u64 <= r_end {
+                                discovered_anchors
+                                    .push((last_off + last_blen as u64, last_end_ms));
                             }
+                            let target_end = last_end_ms.saturating_sub(500);
+                            let safe_end = blocks
+                                .iter()
+                                .rev()
+                                .filter(|&&(off, blen, _, _)| off + blen as u64 <= r_end)
+                                .map(|&(_, _, idx, smp)| {
+                                    ((idx.saturating_add(smp as u64) as u128 * 1000) / sr_u128)
+                                        as i64
+                                })
+                                .find(|&end_ms| end_ms <= target_end)
+                                .or_else(|| {
+                                    if blocks.len() >= 2 {
+                                        let (_, _, idx, smp) = blocks[blocks.len() - 2];
+                                        Some(
+                                            ((idx.saturating_add(smp as u64) as u128 * 1000)
+                                                / sr_u128)
+                                                as i64,
+                                        )
+                                    } else {
+                                        let start_ms = ((last_idx as u128 * 1000) / sr_u128) as i64;
+                                        if override_start.is_none_or(|os| start_ms > os) {
+                                            Some(start_ms)
+                                        } else if last_off + last_blen as u64 <= r_end {
+                                            Some(last_end_ms)
+                                        } else {
+                                            None
+                                        }
+                                    }
+                                });
+                            if safe_end.is_some() {
+                                override_end = safe_end;
+                            }
+                        } else if let Some((hdr_off, hdr_ms)) =
+                            ByteTimeMap::extract_wavpack_anchor_in_slice(
+                                &buf[..got],
+                                tail_off,
+                                sample_rate,
+                                duration_ms,
+                            )
+                        {
+                            override_end = Some(hdr_ms);
+                            discovered_anchors.push((hdr_off, hdr_ms));
                         }
                         for (off, _, blk_idx, _) in blocks {
-                            let start_block_ms =
-                                ((blk_idx as u128 * 1000) / sample_rate.max(1) as u128) as i64;
+                            let start_block_ms = ((blk_idx as u128 * 1000) / sr_u128) as i64;
                             discovered_anchors.push((off, start_block_ms));
                         }
                     }
                     if override_start.is_none() {
-                        let head_len = (r_end - r_start).min(96 * 1024) as usize;
+                        let head_len = (r_end - r_start).min(192 * 1024) as usize;
                         if head_len >= 32 {
                             let mut buf = vec![0u8; head_len];
                             let got = self.read_cached_body_at(r_start, &mut buf);
@@ -3769,16 +3874,24 @@ impl StreamSession {
                             );
                             if let Some(&(off, _, blk_idx, _)) = blocks.first() {
                                 if off >= r_start {
-                                    let sms = ((blk_idx as u128 * 1000)
-                                        / sample_rate.max(1) as u128)
-                                        as i64;
+                                    let sms = ((blk_idx as u128 * 1000) / sr_u128) as i64;
                                     override_start = Some(sms);
                                 }
+                            } else if let Some((hdr_off, hdr_ms)) =
+                                ByteTimeMap::extract_wavpack_anchor_in_slice(
+                                    &buf[..got],
+                                    r_start,
+                                    sample_rate,
+                                    duration_ms,
+                                )
+                            {
+                                if hdr_off >= r_start {
+                                    override_start = Some(hdr_ms);
+                                }
+                                discovered_anchors.push((hdr_off, hdr_ms));
                             }
                             for (off, _, blk_idx, _) in blocks {
-                                let sms = ((blk_idx as u128 * 1000)
-                                    / sample_rate.max(1) as u128)
-                                    as i64;
+                                let sms = ((blk_idx as u128 * 1000) / sr_u128) as i64;
                                 discovered_anchors.push((off, sms));
                             }
                         }

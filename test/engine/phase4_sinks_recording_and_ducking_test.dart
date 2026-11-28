@@ -1,10 +1,58 @@
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:miniaudio_player/miniaudio_player.dart';
 
 import '../helpers/concurrency_test_utils.dart';
+
+Uint8List _buildSineWavBytes({
+  int sampleRate = 48000,
+  int durationMs = 1000,
+  double freqHz = 440.0,
+}) {
+  const channels = 2;
+  const bitsPerSample = 16;
+  const bytesPerSample = bitsPerSample ~/ 8;
+  final totalFrames = (sampleRate * durationMs) ~/ 1000;
+  final dataBytes = totalFrames * channels * bytesPerSample;
+  final buffer = ByteData(44 + dataBytes);
+
+  void writeAscii(int offset, String s) {
+    for (var i = 0; i < s.length; i++) {
+      buffer.setUint8(offset + i, s.codeUnitAt(i));
+    }
+  }
+
+  writeAscii(0, 'RIFF');
+  buffer.setUint32(4, 36 + dataBytes, Endian.little);
+  writeAscii(8, 'WAVE');
+  writeAscii(12, 'fmt ');
+  buffer.setUint32(16, 16, Endian.little);
+  buffer.setUint16(20, 1, Endian.little); // PCM
+  buffer.setUint16(22, channels, Endian.little);
+  buffer.setUint32(24, sampleRate, Endian.little);
+  buffer.setUint32(28, sampleRate * channels * bytesPerSample, Endian.little);
+  buffer.setUint16(32, channels * bytesPerSample, Endian.little);
+  buffer.setUint16(34, bitsPerSample, Endian.little);
+  writeAscii(36, 'data');
+  buffer.setUint32(40, dataBytes, Endian.little);
+
+  const amplitude = 0.5 * 32767.0;
+  var outOffset = 44;
+  for (var frame = 0; frame < totalFrames; frame++) {
+    final sample =
+        (math.sin(2.0 * math.pi * freqHz * frame / sampleRate) * amplitude)
+            .round()
+            .clamp(-32768, 32767);
+    buffer.setInt16(outOffset, sample, Endian.little);
+    buffer.setInt16(outOffset + 2, sample, Endian.little);
+    outOffset += 4;
+  }
+
+  return buffer.buffer.asUint8List();
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -345,12 +393,14 @@ void main() {
           await Directory.systemTemp.createTemp('map_sfx_music_mix_test_');
       final recMusicOnlyFile = File('${tempDir.path}/rec_music_only.wav');
       final recAllMixFile = File('${tempDir.path}/rec_all_mix.wav');
+      final sfxToneFile = File('${tempDir.path}/sfx_440hz.wav')
+        ..writeAsBytesSync(_buildSineWavBytes());
 
       try {
         await engine.action.setEffects([
           AudioEffect(
             id: 'sfx_test',
-            source: AudioSource(trackA.path),
+            source: AudioSource(sfxToneFile.path),
             pinned: true,
           ),
         ]);
@@ -364,9 +414,10 @@ void main() {
           'sfx_test',
           config: const EffectConfig(volume: 1.0),
         );
+        final baseRecorded1 = engine.state.recordedDuration;
         await waitForRecordingProgress(
           engine,
-          minRecorded: const Duration(milliseconds: 80),
+          minRecorded: baseRecorded1 + const Duration(milliseconds: 120),
         );
         await voice1.stop();
         final recRes1 = await engine.action.stopRecording();
@@ -389,9 +440,10 @@ void main() {
           'sfx_test',
           config: const EffectConfig(volume: 1.0),
         );
+        final baseRecorded2 = engine.state.recordedDuration;
         await waitForRecordingProgress(
           engine,
-          minRecorded: const Duration(milliseconds: 80),
+          minRecorded: baseRecorded2 + const Duration(milliseconds: 120),
         );
         await voice2.stop();
         final recRes2 = await engine.action.stopRecording();

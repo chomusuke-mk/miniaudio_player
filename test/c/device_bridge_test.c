@@ -5,17 +5,23 @@
  * Tests exclusively the thin C hardware abstraction layer (`map_device_*`) over `miniaudio.h`
  * (with `MA_NO_DECODING`, `MA_NO_ENCODING`, `MA_NO_RESOURCE_MANAGER`, `MA_NO_NODE_GRAPH`, `MA_NO_ENGINE`):
  *   1. NULL-pointer and boundary guard contracts across all exported C functions.
- *   2. Playback and capture device enumeration and memory deallocation (`map_device_enumerate_*`).
+ *   2. Playback, capture, and combined enumeration (`map_device_enumerate_*` / `map_device_enumerate_all`).
  *   3. Playback device lifecycle (`create` -> `start` -> `rust_render_pcm_frames` callback -> `stop` -> `destroy`).
- *   4. Device selector fallback (`invalid_hex_id` -> `"auto"`) and hot-swap (`map_device_set_device`).
+ *   4. Device selector fallback (`invalid_hex_id` -> `"auto"`) and explicit `"auto"` + capture smoke lifecycle.
  *
  * Build & Run (with AddressSanitizer & UndefinedBehaviorSanitizer):
- *   cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
- *      -Irust/c_src test/c/device_bridge_test.c rust/c_src/miniaudio_device_bridge.c \
- *      -lpthread -lm -ldl -o /tmp/device_bridge_test && /tmp/device_bridge_test
+ *   Linux:
+ *     cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
+ *        -Irust/c_src test/c/device_bridge_test.c rust/c_src/miniaudio_device_bridge.c \
+ *        -lpthread -lm -ldl -o /tmp/device_bridge_test && /tmp/device_bridge_test
+ *   macOS:
+ *     clang -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
+ *        -Irust/c_src test/c/device_bridge_test.c rust/c_src/miniaudio_device_bridge.c \
+ *        -framework CoreAudio -framework AudioToolbox -framework CoreFoundation -lpthread -lm \
+ *        -o /tmp/device_bridge_test && /tmp/device_bridge_test
  */
 
-#define _DEFAULT_SOURCE
+#define _POSIX_C_SOURCE 200809L
 #include <assert.h>
 #include <stdatomic.h>
 #include <stdint.h>
@@ -70,12 +76,6 @@ static void test_null_pointer_contracts(void) {
     assert(map_device_start(NULL) == -2);
     assert(map_device_stop(NULL) == -2);
     assert(map_device_destroy(NULL) == 0);
-    assert(map_device_get_sample_rate(NULL) == 0);
-    assert(map_device_get_channels(NULL) == 0);
-    assert(map_device_set_device(NULL, "auto") == -2);
-
-    map_device_info_t info;
-    assert(map_device_get_current_device_info(NULL, &info) == -2);
 
     map_device_info_t* devices = NULL;
     uint32_t count = 0;
@@ -83,8 +83,10 @@ static void test_null_pointer_contracts(void) {
     assert(map_device_enumerate_devices(&devices, NULL) == -2);
     assert(map_device_enumerate_capture_devices(NULL, &count) == -2);
     assert(map_device_enumerate_capture_devices(&devices, NULL) == -2);
+    assert(map_device_enumerate_all(NULL) == -2);
 
     map_device_free_devices(NULL);
+    map_device_free_all(NULL);
 }
 
 static void test_device_enumeration(void) {
@@ -104,6 +106,24 @@ static void test_device_enumeration(void) {
     int32_t cap_res = map_device_enumerate_capture_devices(&capture_devs, &capture_count);
     assert(cap_res == 0);
     map_device_free_devices(capture_devs);
+
+    map_all_devices_t all;
+    memset(&all, 0, sizeof(all));
+    assert(map_device_enumerate_all(&all) == 0);
+    if (all.playback_count > 0) {
+        assert(all.playback_devices != NULL);
+        assert(strlen(all.playback_devices[0].name) > 0);
+        assert(strlen(all.playback_devices[0].id) > 0);
+        assert(strlen(all.playback_devices[0].effective_id) > 0);
+    }
+    if (all.capture_count > 0) {
+        assert(all.capture_devices != NULL);
+        assert(strlen(all.capture_devices[0].name) > 0);
+        assert(strlen(all.capture_devices[0].id) > 0);
+    }
+    map_device_free_all(&all);
+    assert(all.playback_devices == NULL && all.playback_count == 0 &&
+           all.capture_devices == NULL && all.capture_count == 0);
 }
 
 static void test_playback_lifecycle_and_callback_bridge(void) {
@@ -127,28 +147,63 @@ static void test_playback_lifecycle_and_callback_bridge(void) {
     }
 
     assert(out_result == 0);
-    assert(map_device_get_sample_rate(ctx) > 0);
-    assert(map_device_get_channels(ctx) == 2);
-
-    map_device_info_t info;
-    memset(&info, 0, sizeof(info));
-    assert(map_device_get_current_device_info(ctx, &info) == 0);
-    assert(strcmp(info.id, "auto") == 0);
-    assert(info.is_auto == 1);
-    assert(info.is_default == 1);
-
     assert(map_device_start(ctx) == 0);
-    sleep_ms(60);
+
+    for (int i = 0; i < 50; ++i) {
+        if (atomic_load_explicit(&state.render_calls, memory_order_relaxed) > 0) {
+            break;
+        }
+        sleep_ms(10);
+    }
 
     unsigned int calls = atomic_load_explicit(&state.render_calls, memory_order_relaxed);
     unsigned int frames = atomic_load_explicit(&state.frames_rendered, memory_order_relaxed);
     assert(calls > 0);
     assert(frames > 0);
 
-    /* Hot-switch device back to "auto" while running */
-    assert(map_device_set_device(ctx, "auto") == 0);
-    sleep_ms(30);
+    assert(map_device_stop(ctx) == 0);
+    assert(map_device_destroy(ctx) == 0);
 
+    /* Explicit "auto" create/start/stop/destroy cycle */
+    bridge_test_state_t state2 = {0};
+    int32_t out_result2 = -1;
+    map_device_context_t* ctx2 = map_device_create(
+        44100,
+        2,
+        512,
+        "auto",
+        &state2,
+        &out_result2
+    );
+    assert(ctx2 != NULL);
+    assert(out_result2 == 0);
+    assert(map_device_start(ctx2) == 0);
+    sleep_ms(20);
+    assert(map_device_stop(ctx2) == 0);
+    assert(map_device_destroy(ctx2) == 0);
+}
+
+static void test_capture_lifecycle_smoke(void) {
+    bridge_test_state_t state = {0};
+    int32_t out_result = -1;
+
+    map_device_context_t* ctx = map_capture_device_create(
+        48000,
+        1,
+        512,
+        "auto",
+        &state,
+        &out_result
+    );
+
+    if (ctx == NULL) {
+        printf("[SKIP] No audio capture backend available on this host (result=%d)\n", out_result);
+        return;
+    }
+
+    assert(out_result == 0);
+    assert(map_device_start(ctx) == 0);
+    sleep_ms(30);
     assert(map_device_stop(ctx) == 0);
     assert(map_device_destroy(ctx) == 0);
 }
@@ -158,6 +213,7 @@ int main(void) {
     test_null_pointer_contracts();
     test_device_enumeration();
     test_playback_lifecycle_and_callback_bridge();
+    test_capture_lifecycle_smoke();
     printf("All C hardware bridge tests passed!\n");
     return 0;
 }

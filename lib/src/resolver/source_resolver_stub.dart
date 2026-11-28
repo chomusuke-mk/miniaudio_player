@@ -1,7 +1,7 @@
 /// Fallback stub implementation for platform source resolution.
 library;
 
-import 'package:flutter/services.dart' show RootIsolateToken;
+import 'isolate_token.dart';
 
 import '../api/logger.dart';
 import '../api/player_exception.dart';

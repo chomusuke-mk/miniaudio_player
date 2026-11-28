@@ -3067,14 +3067,23 @@ impl DecoderWorker {
                 .unwrap_or(audio_start)
                 .max(audio_start)
                 .min(audio_end.saturating_sub(64));
+            let mut lower_bound = audio_start;
+            let mut prev_win_start: Option<u64> = None;
             for _hop in 0..6 {
                 if is_superseded() {
                     return None;
                 }
-                let win_start = guess.saturating_sub(24 * 1024).max(audio_start);
+                let mut win_start = guess.saturating_sub(24 * 1024).max(lower_bound);
+                if prev_win_start == Some(win_start) {
+                    win_start = guess.max(lower_bound);
+                }
+                if prev_win_start == Some(win_start) {
+                    break;
+                }
+                prev_win_start = Some(win_start);
                 let req_len = 64 * 1024;
                 let mut buf = vec![0u8; req_len];
-                let got = match session.read_via_probe_cache(win_start, &mut buf) {
+                let got = match session.read_probe_window(win_start, &mut buf) {
                     Some(Ok(n)) if n >= 28 => n,
                     _ => break,
                 };
@@ -3102,21 +3111,28 @@ impl DecoderWorker {
                 let first = pages[0];
                 let last = *pages.last().unwrap();
                 if last.end_ms <= target_seek && !last.is_eos {
+                    let next_off = last.offset.saturating_add(last.len as u64);
+                    // Keep `last` as the leading boundary page when it fits comfortably in the
+                    // next window so the immediately following page gets an exact `start_ms`.
+                    lower_bound = lower_bound.max(if last.len <= 32 * 1024 {
+                        last.offset
+                    } else {
+                        next_off
+                    });
                     let est = session
                         .estimate_byte_for_ms(target_seek)
-                        .unwrap_or(last.offset.saturating_add(last.len as u64));
-                    let next_off = last.offset.saturating_add(last.len as u64);
+                        .unwrap_or(next_off);
                     guess = est.max(next_off);
-                } else if first.start_ms > target_seek && win_start > audio_start {
+                } else if first.start_ms > target_seek && win_start > lower_bound {
                     let est = session
                         .estimate_byte_for_ms(target_seek)
                         .unwrap_or_else(|| first.offset.saturating_sub(40 * 1024));
-                    guess = est.min(first.offset.saturating_sub(40 * 1024)).max(audio_start);
+                    guess = est.min(first.offset.saturating_sub(40 * 1024)).max(lower_bound);
                 } else {
                     let est = session
                         .estimate_byte_for_ms(target_seek)
                         .unwrap_or(guess.saturating_sub(32 * 1024));
-                    guess = est.max(audio_start);
+                    guess = est.max(lower_bound);
                 }
             }
         } else if chosen.is_none() && !session.has_probe_fetcher() && !session.supports_range() {
@@ -3291,7 +3307,7 @@ impl DecoderWorker {
                 }
                 let win_start = guess.saturating_sub(80 * 1024).max(first_cluster);
                 let mut buf = vec![0u8; 160 * 1024];
-                let got = match session.read_via_probe_cache(win_start, &mut buf) {
+                let got = match session.read_probe_window(win_start, &mut buf) {
                     Some(Ok(n)) if n >= 32 => n,
                     _ => break,
                 };
@@ -3456,7 +3472,7 @@ impl DecoderWorker {
             session.read_cached_body_at(scan_base, &mut buf[..max_len])
         } else if session.has_probe_fetcher() {
             let max_len = ((audio_end - scan_base) as usize).min(buf.len());
-            match session.read_via_probe_cache(scan_base, &mut buf[..max_len]) {
+            match session.read_probe_window(scan_base, &mut buf[..max_len]) {
                 Some(Ok(n)) => n,
                 _ => return None,
             }
@@ -4399,13 +4415,23 @@ impl DecoderWorker {
             },
         );
 
-        // On in-RAM seeks, prime `rtrb` with up to ~120ms of post-seek PCM BEFORE clearing `seek_req = -1`
-        // so `AudioRenderer::render_pcm` never sees an empty ring or flips `is_buffering = true`.
+        // On in-RAM seeks, wait for the RT audio thread to acknowledge the ring flush (even on
+        // 23–46ms OS audio periods) and prime `rtrb` with up to ~200ms of post-seek PCM BEFORE
+        // clearing `seek_req = -1` so `AudioRenderer::render_pcm` never sees an empty ring or
+        // spuriously flips `is_buffering = true`.
         if !seek_required_network && !is_superseded() {
             let cur_flush = self.flush_generation.load(Ordering::Acquire);
+            let max_flush_wait =
+                if PlaybackState::from_i32(self.state.load(Ordering::Relaxed))
+                    == PlaybackState::Playing
+                {
+                    Duration::from_millis(100)
+                } else {
+                    Duration::from_millis(20)
+                };
             let flush_wait = MonotonicInstant::now();
             while self.flush_acknowledged.load(Ordering::Acquire) < cur_flush
-                && flush_wait.elapsed() < Duration::from_millis(20)
+                && flush_wait.elapsed() < max_flush_wait
             {
                 if is_superseded() {
                     return true;
@@ -4414,8 +4440,8 @@ impl DecoderWorker {
             }
             if self.flush_acknowledged.load(Ordering::Acquire) >= cur_flush {
                 let dev_ch = (self.dev_ch_arc.load(Ordering::Relaxed) as usize).clamp(1, 16);
-                let target_cushion = ((cur_dev_sr as usize) * dev_ch * 120) / 1000;
-                for frame_step in 0..14 {
+                let target_cushion = ((cur_dev_sr as usize) * dev_ch * 200) / 1000;
+                for frame_step in 0..24 {
                     if is_superseded() {
                         return true;
                     }
@@ -4515,7 +4541,7 @@ impl DecoderWorker {
         let got = if cached_only {
             session.read_cached_body_at(offset, &mut buf)
         } else {
-            match session.read_via_probe_cache(offset, &mut buf) {
+            match session.read_probe_window(offset, &mut buf) {
                 Some(Ok(n)) => n,
                 _ => 0,
             }
@@ -4913,8 +4939,9 @@ impl DecoderWorker {
                     .unwrap_or(true);
 
                 if !is_buf_eof {
-                    if PlaybackState::from_i32(self.state.load(Ordering::Relaxed))
-                        == PlaybackState::Playing
+                    if self.is_producer_empty()
+                        && PlaybackState::from_i32(self.state.load(Ordering::Relaxed))
+                            == PlaybackState::Playing
                     {
                         self.set_buffering(true);
                     }

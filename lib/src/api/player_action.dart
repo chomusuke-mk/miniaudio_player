@@ -1122,7 +1122,7 @@ class PlayerAction<T> {
         );
       }
 
-      if (kIsWeb) {
+      if (_kIsWeb) {
         final parsed = sanitizeOpfsRecordingPath(trimmedPath);
         if (parsed.hadOpfsPrefix &&
             parsed.errorCode != MapResult.errorUnsupported) {
