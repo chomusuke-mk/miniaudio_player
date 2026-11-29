@@ -1840,8 +1840,13 @@ mod tests {
 
     #[test]
     fn parse_real_mkv_webm_cues_and_wavpack_headers_if_present() {
-        let mka_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../example/assets/music/11_Mar_de_cristal.mka");
+        let fixtures_dir = std::env::var_os("MINIAUDIO_FIXTURES_DIR")
+            .filter(|v| !v.is_empty())
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| {
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../example/assets/music")
+            });
+        let mka_path = fixtures_dir.join("11_Mar_de_cristal.mka");
         if mka_path.exists() {
             let raw = std::fs::read(mka_path).unwrap();
             let head = &raw[..raw.len().min(200_000)];
@@ -1854,8 +1859,7 @@ mod tests {
             assert_eq!(cues[0].1, 0);
         }
 
-        let mkv_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../example/assets/music/14_Painting_the_Sky.mkv");
+        let mkv_path = fixtures_dir.join("14_Painting_the_Sky.mkv");
         if mkv_path.exists() {
             let raw = std::fs::read(mkv_path).unwrap();
             let head = &raw[..raw.len().min(200_000)];

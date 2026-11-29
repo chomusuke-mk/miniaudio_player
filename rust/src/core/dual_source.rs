@@ -9625,16 +9625,15 @@ impl DualSource {
                         );
                     }
                     Err((code, msg)) => {
-                        if is_native_uri
-                            || code != MAP_ERROR_FILE_NOT_FOUND
-                            || dart_resolver.is_none()
-                        {
+                        if is_native_uri || dart_resolver.is_none() {
                             return deck.mark_open_error_with_message(code, &msg);
                         }
                         crate::map_log!(
                             3,
-                            "[DUAL_SOURCE] APK asset '{}' not found in NDK AAssetManager; falling back to Dart bundle",
-                            item.source
+                            "[DUAL_SOURCE] APK asset '{}' failed native Android open (code={}: {}); falling back to Dart bundle",
+                            item.source,
+                            code,
+                            msg
                         );
                     }
                 }

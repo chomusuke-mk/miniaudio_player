@@ -399,9 +399,7 @@ pub fn decode_effect_source(
                     return decode_effect_resolved(id, resolved, source.headers.as_deref());
                 }
                 Err((code, msg)) => {
-                    if code != crate::bridge::ffi::MAP_ERROR_FILE_NOT_FOUND
-                        || dart_resolver.is_none()
-                    {
+                    if dart_resolver.is_none() {
                         let err = format!(
                             "Resolving effect '{}' failed: {} (code: {})",
                             id, msg, code
@@ -411,8 +409,10 @@ pub fn decode_effect_source(
                     }
                     crate::map_log!(
                         3,
-                        "[VOICE_POOL] APK asset '{}' not found via NDK; falling back to Dart bundle",
-                        source.source
+                        "[VOICE_POOL] APK asset '{}' failed native Android open (code={}: {}); falling back to Dart bundle",
+                        source.source,
+                        code,
+                        msg
                     );
                 }
             }

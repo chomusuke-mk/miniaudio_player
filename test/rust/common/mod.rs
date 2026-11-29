@@ -14,9 +14,19 @@ use std::path::{Path, PathBuf};
 pub struct FixtureResolver;
 
 impl FixtureResolver {
-    /// Returns the resolved path to the `example/assets/music` directory relative to `rust/Cargo.toml`.
+    /// Returns the resolved path to the `example/assets/music` directory relative to `rust/Cargo.toml`,
+    /// or `MINIAUDIO_FIXTURES_DIR` when overridden for cross-target device runs.
     pub fn fixtures_dir() -> PathBuf {
-        let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+        if let Some(override_dir) = std::env::var_os("MINIAUDIO_FIXTURES_DIR") {
+            if !override_dir.is_empty() {
+                let path = PathBuf::from(override_dir);
+                return path.canonicalize().unwrap_or(path);
+            }
+        }
+        let manifest_dir = std::env::var_os("CARGO_MANIFEST_DIR")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")));
         manifest_dir
             .join("..")
             .join("example")
@@ -63,10 +73,27 @@ impl FixtureResolver {
         results
     }
 
-    /// Returns a deterministic scratch file path inside Cargo's target directory.
+    /// Returns a deterministic scratch file path, preferring `MINIAUDIO_TEST_SCRATCH_DIR`,
+    /// then Cargo's target directory, and falling back to the OS temp directory.
     pub fn scratch_file_path(filename: &str) -> PathBuf {
-        let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
-        let scratch_dir = manifest_dir.join("target").join("test_scratch");
+        let scratch_dir = if let Some(override_dir) = std::env::var_os("MINIAUDIO_TEST_SCRATCH_DIR") {
+            if !override_dir.is_empty() {
+                PathBuf::from(override_dir)
+            } else {
+                PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                    .join("target")
+                    .join("test_scratch")
+            }
+        } else {
+            let candidate = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("target")
+                .join("test_scratch");
+            if std::fs::create_dir_all(&candidate).is_ok() {
+                candidate
+            } else {
+                std::env::temp_dir().join("miniaudio_test_scratch")
+            }
+        };
         let _ = std::fs::create_dir_all(&scratch_dir);
         scratch_dir.join(format!("{}_{}", std::process::id(), filename))
     }

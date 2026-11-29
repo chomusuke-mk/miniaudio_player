@@ -7,6 +7,8 @@
 //! - `CaptureReceiver` lock-free real-time PCM frame transfer.
 //! - `StreamSession` concurrent producer feeding and consumer reading.
 
+mod common;
+
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier};
 use std::thread;
@@ -448,12 +450,8 @@ fn test_dart_resolve_registry_success_cancellation_and_bounded_fd_slice() {
 #[test]
 fn test_open_memory_owned_with_hint_decodes_seeks_and_releases_cleanly() {
     use miniaudio_player::core::dual_source::StreamingDeck;
-    use std::path::PathBuf;
 
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .join("example/assets/music/03_Before_The_Dawn_cbr_noxing.mp3");
+    let path = common::FixtureResolver::resolve("03_Before_The_Dawn_cbr_noxing.mp3");
     let owned_bytes =
         std::fs::read(&path).expect("03_Before_The_Dawn_cbr_noxing.mp3 fixture must exist");
     assert!(!owned_bytes.is_empty());

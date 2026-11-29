@@ -887,9 +887,29 @@ fn pump_until_tone_settles(
     frame_count: usize,
     settle_blocks: usize,
 ) {
+    let wait_block_samples = |ply: &miniaudio_player::core::miniaudio_player::MiniaudioPlayer| {
+        let needed = frame_count * 2;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while std::time::Instant::now() < deadline {
+            let avail = ply
+                .music_manager
+                .inner
+                .active_deck_ref()
+                .renderer
+                .as_ref()
+                .map(|r| r.consumer.samples_available())
+                .unwrap_or(0);
+            if avail >= needed {
+                return;
+            }
+            std::thread::yield_now();
+        }
+    };
+
     let mut rendered_nonzero = false;
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
     while std::time::Instant::now() < deadline {
+        wait_block_samples(player);
         player.render_pcm(frame_count);
         let peak = player.scratch_music[..frame_count * 2]
             .iter()
@@ -902,6 +922,7 @@ fn pump_until_tone_settles(
     }
     assert!(rendered_nonzero, "Timed out waiting for decoded audio samples");
     for _ in 0..settle_blocks {
+        wait_block_samples(player);
         player.render_pcm(frame_count);
     }
 }

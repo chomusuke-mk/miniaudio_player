@@ -747,10 +747,7 @@ fn test_http_edge_formats_aiff_mkv_aac() {
         },
     ];
 
-    let music_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .join("example/assets/music");
+    let music_dir = FixtureResolver::fixtures_dir();
     let files: Arc<Vec<(String, Vec<u8>)>> = Arc::new(
         specs
             .iter()
