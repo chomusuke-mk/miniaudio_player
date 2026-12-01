@@ -9292,6 +9292,8 @@ pub struct DualSource {
 
     /// Active playlist queue (shuffled or un-shuffled).
     pub queue: Arc<RwLock<Vec<AudioSourceCore>>>,
+    /// Monotonic version bumped whenever `queue` membership or ordering changes.
+    pub queue_version: Arc<AtomicU64>,
     /// Canonical sequential order of the playlist queue.
     pub canonical_queue: Arc<RwLock<Vec<AudioSourceCore>>>,
     /// Original sequential indices mapping into the active queue.
@@ -9382,6 +9384,7 @@ impl DualSource {
             queue: Arc::new(RwLock::new(Vec::new())),
             canonical_queue: Arc::new(RwLock::new(Vec::new())),
             original_indices: Arc::new(RwLock::new(Vec::new())),
+            queue_version: Arc::new(AtomicU64::new(0)),
             current_index: Arc::new(AtomicI64::new(-1)),
             loop_mode: Arc::new(AtomicI32::new(0)),
             shuffle_enabled: Arc::new(AtomicBool::new(false)),
@@ -9406,6 +9409,12 @@ impl DualSource {
             default_replay_gain: (0.0, 1.0),
             replay_gain_mode: 1,
         })
+    }
+
+    /// Increments `queue_version` whenever the active queue changes membership or order.
+    #[inline]
+    pub fn bump_queue_version(&self) {
+        self.queue_version.fetch_add(1, Ordering::Release);
     }
 
     /// Resolves effective ReplayGain telemetry for the current foreground track
@@ -9899,6 +9908,7 @@ impl DualSource {
 
     /// Appends `items` to both `canonical_queue` and the active playback `queue`.
     pub fn append_items(&mut self, items: Vec<AudioSourceCore>) {
+        let has_items = !items.is_empty();
         crate::map_log!(4, "[DUAL_SOURCE] append_items(count={})", items.len());
         let mut can = write_unpoisoned(&self.canonical_queue);
         let start = can.len();
@@ -9907,6 +9917,9 @@ impl DualSource {
         orig_idx.extend(start..can.len());
         let mut q = write_unpoisoned(&self.queue);
         q.extend(items);
+        if has_items {
+            self.bump_queue_version();
+        }
         drop(q);
         drop(orig_idx);
         drop(can);
@@ -9926,6 +9939,7 @@ impl DualSource {
         let cur = self.current_index.load(Ordering::Relaxed);
         let insert_idx = ((cur + 1).max(0) as usize).min(q.len());
         q.insert(insert_idx, item);
+        self.bump_queue_version();
         drop(q);
         self.verify_or_abort_crossfade();
     }
@@ -9938,6 +9952,7 @@ impl DualSource {
             return None;
         }
         let removed = q.remove(index);
+        self.bump_queue_version();
         crate::map_log!(4, "[DUAL_SOURCE] remove_item_at(index={}, id={})", index, removed.id);
         {
             let mut can = write_unpoisoned(&self.canonical_queue);
@@ -10018,6 +10033,7 @@ impl DualSource {
             Self::remap_index_for_reorder(prev_auto, from, to),
             Ordering::Release,
         );
+        self.bump_queue_version();
         drop(q);
         self.verify_or_abort_crossfade();
         true
@@ -10083,6 +10099,7 @@ impl DualSource {
         remap_id(current_id, &self.current_index);
         remap_id(planned_id, &self.planned_index);
         remap_id(prev_auto_id, &self.pending_auto_advance_prev_index);
+        self.bump_queue_version();
         drop(q);
         self.verify_or_abort_crossfade();
         true
@@ -10103,10 +10120,12 @@ impl DualSource {
             write_unpoisoned(&self.canonical_queue).push(current_item);
             write_unpoisoned(&self.original_indices).push(0);
             self.current_index.store(0, Ordering::Release);
+            self.bump_queue_version();
             drop(q);
             self.verify_or_abort_crossfade();
         } else {
             q.clear();
+            self.bump_queue_version();
             drop(q);
             self.pending_open_active.store(false, Ordering::Release);
             self.pending_open_seek_ms.store(0, Ordering::Release);
@@ -10187,6 +10206,7 @@ impl DualSource {
             q.shuffle(&mut rng);
             self.current_index.store(0, Ordering::Release);
         }
+        self.bump_queue_version();
     }
 
     /// Restores the active queue from `canonical_queue` and updates `current_index` to match
@@ -10203,6 +10223,7 @@ impl DualSource {
         } else {
             *q = can.clone();
         }
+        self.bump_queue_version();
     }
 
     /// Configures automatic crossfade `duration_ms`, `manual_duration_ms`, and `curve` (`0` = equal-power, `1` = linear).

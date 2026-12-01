@@ -378,6 +378,9 @@ impl ControlCoordinator {
             );
             let epoch = self.inner.bump_epochs();
             let waiter = OpenWaiter::new();
+            if let Some(provisional_snap) = provisional_opt {
+                (self.inner.on_async_commit)(provisional_snap);
+            }
             self.inner.submit_open_spec(
                 epoch,
                 spec,
@@ -386,9 +389,6 @@ impl ControlCoordinator {
                 true,
                 Some(waiter.clone()),
             );
-            if let Some(provisional_snap) = provisional_opt {
-                (self.inner.on_async_commit)(provisional_snap);
-            }
             Some(waiter)
         };
 
@@ -544,6 +544,7 @@ impl ControlCoordinator {
                 } => {
                     let epoch = self.inner.bump_epochs();
                     let w = OpenWaiter::new();
+                    (self.inner.on_async_commit)(provisional_snap);
                     self.inner.submit_open_spec(
                         epoch,
                         spec,
@@ -552,7 +553,6 @@ impl ControlCoordinator {
                         include_replay_gain,
                         Some(w.clone()),
                     );
-                    (self.inner.on_async_commit)(provisional_snap);
                     w
                 }
             }
@@ -585,12 +585,14 @@ impl ControlCoordinator {
         );
         self.execute_planned_transition(include_meta, move |ply, has_inflight| {
             let prev_ids = snapshot_queue_ids(ply).0;
+            let prev_ver = ply.music_manager.inner.queue_version.load(Ordering::Acquire);
             let plan = ply
                 .music_manager
                 .inner
                 .plan_play(id, position, shuffled, seek_ms, has_inflight);
             let new_ids = snapshot_queue_ids(ply).0;
-            let q_changed = prev_ids != new_ids;
+            let new_ver = ply.music_manager.inner.queue_version.load(Ordering::Acquire);
+            let q_changed = prev_ids != new_ids || new_ver != prev_ver;
             match plan {
                 PlanOutcome::Immediate(Ok(())) => {
                     let mut snap = capture_track_snapshot(ply, q_changed, include_meta, true);

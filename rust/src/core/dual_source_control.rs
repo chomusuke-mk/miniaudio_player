@@ -393,6 +393,7 @@ impl DualSource {
         *write_unpoisoned(&self.canonical_queue) = items.clone();
         *write_unpoisoned(&self.original_indices) = (0..items.len()).collect();
         *write_unpoisoned(&self.queue) = items;
+        self.bump_queue_version();
 
         self.current_index.store(-1, Ordering::Release);
         self.planned_index.store(-1, Ordering::Release);
@@ -608,9 +609,17 @@ impl DualSource {
                     q.shuffle(&mut rng);
                 }
                 *write_unpoisoned(&self.queue) = q;
+                self.bump_queue_version();
                 0
             } else {
-                *write_unpoisoned(&self.queue) = can;
+                let mut q = write_unpoisoned(&self.queue);
+                let queue_differs = q.len() != can.len()
+                    || q.iter().zip(can.iter()).any(|(a, b)| a.id != b.id);
+                *q = can;
+                drop(q);
+                if queue_differs {
+                    self.bump_queue_version();
+                }
                 target_canon_idx.unwrap_or(0)
             };
 

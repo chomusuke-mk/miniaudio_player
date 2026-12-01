@@ -58,6 +58,10 @@ pub struct EngineUiSnapshots {
     has_buffered_range: AtomicBool,
     /// Current queue track index (`-1` when none is selected).
     current_index: AtomicI64,
+    /// Latest queue version published by the engine actor.
+    queue_version: AtomicU64,
+    /// Highest queue version already emitted via `RustPlayerEvent::Queue`.
+    emitted_queue_version: AtomicU64,
     /// Active deck slot index (`0 = Deck A`, `1 = Deck B`).
     active_deck: AtomicI32,
     /// Unique monotonic deck slot identifier for metadata/epoch correlation.
@@ -119,6 +123,18 @@ impl EngineUiSnapshots {
             is_buffering: AtomicBool::new(active_deck.is_buffering.load(Ordering::Relaxed)),
             has_buffered_range: AtomicBool::new(false),
             current_index: AtomicI64::new(ply.music_manager.current_index() as i64),
+            queue_version: AtomicU64::new(
+                ply.music_manager
+                    .inner
+                    .queue_version
+                    .load(Ordering::Acquire),
+            ),
+            emitted_queue_version: AtomicU64::new(
+                ply.music_manager
+                    .inner
+                    .queue_version
+                    .load(Ordering::Acquire),
+            ),
             active_deck: AtomicI32::new(
                 ply.music_manager
                     .inner
@@ -175,6 +191,46 @@ impl EngineUiSnapshots {
         }
         let (_g, _) = wait_timeout_unpoisoned(&self.telemetry_cvar, guard, timeout);
         *last_seq = self.telemetry_seq.load(Ordering::Acquire);
+    }
+
+    /// Creates a minimal snapshot container for unit tests verifying queue synchronization.
+    #[cfg(test)]
+    pub fn new_for_test(queue_version: u64, emitted_queue_version: u64) -> Self {
+        Self {
+            sample_rate: 44100,
+            pub_seq: AtomicU64::new(0),
+            playback_state: AtomicI32::new(0),
+            is_xfading: AtomicBool::new(false),
+            is_recording: AtomicBool::new(false),
+            recorded_duration_ms: AtomicU64::new(0),
+            is_ducking: AtomicBool::new(false),
+            mic_rms_bits: AtomicU32::new((-100.0f32).to_bits()),
+            position_ms: AtomicI64::new(0),
+            buffered_start_ms: AtomicI64::new(0),
+            buffered_end_ms: AtomicI64::new(0),
+            is_buffering: AtomicBool::new(false),
+            has_buffered_range: AtomicBool::new(false),
+            current_index: AtomicI64::new(-1),
+            queue_version: AtomicU64::new(queue_version),
+            emitted_queue_version: AtomicU64::new(emitted_queue_version),
+            active_deck: AtomicI32::new(0),
+            active_deck_id: AtomicUsize::new(0),
+            active_open_gen: AtomicU64::new(0),
+            meta_version: AtomicU32::new(0),
+            flush_generation: AtomicU64::new(0),
+            replay_gain_packed: AtomicU64::new(Self::pack_rg(0.0, 1.0)),
+            visualizer_enabled: AtomicBool::new(false),
+            visualizer_source: AtomicI32::new(0),
+            pause_on_device_change: AtomicBool::new(false),
+            outputs: RwLock::new(Vec::new()),
+            inputs: RwLock::new(Vec::new()),
+            audio_info: RwLock::new(RustAudioInfo::default()),
+            parsed_metadata: RwLock::new(None),
+            visualizer_seqlock: CachePaddedSeqlock::new(VisualizerData::default()),
+            telemetry_seq: AtomicU64::new(0),
+            telemetry_lock: Mutex::new(()),
+            telemetry_cvar: Condvar::new(),
+        }
     }
 
     /// Packs ReplayGain `gain_db` and linear `peak` into a single atomic `u64`.
@@ -276,6 +332,28 @@ impl EngineUiSnapshots {
     #[inline]
     pub fn current_index(&self) -> i64 {
         self.current_index.load(Ordering::Acquire)
+    }
+
+    /// Returns the latest engine queue version.
+    #[inline]
+    pub fn queue_version(&self) -> u64 {
+        self.queue_version.load(Ordering::Acquire)
+    }
+
+    /// Returns `true` when `emitted_queue_version` has caught up to `queue_version`.
+    #[inline]
+    pub fn is_queue_synced(&self) -> bool {
+        self.emitted_queue_version.load(Ordering::Acquire)
+            >= self.queue_version.load(Ordering::Acquire)
+    }
+
+    /// Records that `RustPlayerEvent::Queue` for `version` has been queued to Dart and wakes
+    /// telemetry waiters so deferred snapshot ticks resume immediately.
+    #[inline]
+    pub fn mark_queue_emitted(&self, version: u64) {
+        self.emitted_queue_version
+            .fetch_max(version, Ordering::AcqRel);
+        self.notify_telemetry_waiters();
     }
 
     /// Returns the active deck slot index (`0 = Deck A`, `1 = Deck B`).
@@ -428,6 +506,8 @@ pub struct TrackTransitionSnapshot {
     pub queue_changed: bool,
     /// Updated queue item IDs when `queue_changed` is `true`.
     pub queue_ids: Option<Vec<i64>>,
+    /// Queue version captured alongside `queue_ids` when `queue_changed` is `true`.
+    pub queue_version: Option<u64>,
     /// Whether shuffle telemetry should be emitted for this transition.
     pub emit_shuffle: bool,
     /// Current queue index (`-1` if none).
@@ -462,6 +542,16 @@ pub fn capture_track_snapshot(
 ) -> TrackTransitionSnapshot {
     let queue_ids = if queue_changed {
         Some(snapshot_queue_ids(ply).0)
+    } else {
+        None
+    };
+    let queue_version = if queue_changed {
+        Some(
+            ply.music_manager
+                .inner
+                .queue_version
+                .load(Ordering::Acquire),
+        )
     } else {
         None
     };
@@ -501,6 +591,7 @@ pub fn capture_track_snapshot(
     TrackTransitionSnapshot {
         queue_changed,
         queue_ids,
+        queue_version,
         emit_shuffle: false,
         cur_idx,
         is_shuffled,
@@ -527,6 +618,16 @@ pub fn capture_provisional_track_snapshot(
     } else {
         None
     };
+    let queue_version = if queue_changed {
+        Some(
+            ply.music_manager
+                .inner
+                .queue_version
+                .load(Ordering::Acquire),
+        )
+    } else {
+        None
+    };
     let cur_idx = ply.music_manager.current_index();
     let is_shuffled = ply.music_manager.is_shuffled();
     let playback_state = ply
@@ -550,6 +651,7 @@ pub fn capture_provisional_track_snapshot(
     TrackTransitionSnapshot {
         queue_changed,
         queue_ids,
+        queue_version,
         emit_shuffle,
         cur_idx,
         is_shuffled,
@@ -576,6 +678,17 @@ pub fn snapshot_queue_ids(ply: &MiniaudioPlayer) -> (Vec<i64>, i32) {
         .current_index
         .load(Ordering::Relaxed) as i32;
     (q, cur_idx)
+}
+
+/// Captures the current active queue IDs, current index, and monotonic queue version cleanly from `ply`.
+pub fn snapshot_queue_ids_with_version(ply: &MiniaudioPlayer) -> (Vec<i64>, i32, u64) {
+    let (q, cur_idx) = snapshot_queue_ids(ply);
+    let ver = ply
+        .music_manager
+        .inner
+        .queue_version
+        .load(Ordering::Acquire);
+    (q, cur_idx, ver)
 }
 
 /// Optional callback executed on `map-engine-clock` right after publishing snapshots for a command.
@@ -637,6 +750,13 @@ fn publish_snapshots(
 
     snap.active_deck_id.store(deck_id, Ordering::Release);
     snap.active_open_gen.store(open_gen, Ordering::Release);
+    snap.queue_version.store(
+        ply.music_manager
+            .inner
+            .queue_version
+            .load(Ordering::Acquire),
+        Ordering::Release,
+    );
 
     snap.playback_state
         .store(playback_state_val, Ordering::Release);

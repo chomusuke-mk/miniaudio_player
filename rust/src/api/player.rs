@@ -16,7 +16,7 @@ use crate::buffer::{
 use crate::core::control_coordinator::ControlCoordinator;
 use crate::core::dual_source::{AudioSourceCore, CustomSourceFactory};
 use crate::core::engine_actor::{
-    snapshot_queue_ids, EngineActorHandle, EngineUiSnapshots, RtEngineNotice,
+    snapshot_queue_ids_with_version, EngineActorHandle, EngineUiSnapshots, RtEngineNotice,
     TrackTransitionSnapshot,
 };
 use crate::core::hw_supervisor::{device_id_matches, HardwareDeviceSupervisor};
@@ -409,9 +409,24 @@ impl EventReporter {
         self.push_filtered_events(&mut state, events);
     }
 
+    /// Atomically pushes `events` (including the updated `Queue` event) under `sink_state`
+    /// and advances `snapshots.emitted_queue_version` so telemetry snapshots resume immediately.
+    pub(crate) fn emit_queue_batch<I>(
+        &self,
+        snapshots: &EngineUiSnapshots,
+        queue_version: u64,
+        events: I,
+    ) where
+        I: IntoIterator<Item = RustPlayerEvent>,
+    {
+        let mut state = lock_unpoisoned(&self.sink_state);
+        self.push_filtered_events(&mut state, events);
+        snapshots.mark_queue_emitted(queue_version);
+    }
+
     /// Emits `edge_events` unconditionally and conditionally emits level-triggered
-    /// `snapshot_events` only if `snapshots` has not been republished since `read_seq`,
-    /// eliminating TOCTOU stale overwrites against synchronous action emissions.
+    /// `snapshot_events` only if `snapshots` has not been republished since `read_seq` and
+    /// every queue mutation has already been emitted via `RustPlayerEvent::Queue`.
     pub(crate) fn emit_snapshot_tick<E, S>(
         &self,
         snapshots: &EngineUiSnapshots,
@@ -425,21 +440,27 @@ impl EventReporter {
     {
         let mut state = lock_unpoisoned(&self.sink_state);
         self.push_filtered_events(&mut state, edge_events);
-        if !snapshots.is_consistent_since(read_seq) {
+        if !snapshots.is_consistent_since(read_seq) || !snapshots.is_queue_synced() {
             return false;
         }
         self.push_filtered_events(&mut state, snapshot_events);
         true
     }
 
-    /// Atomically resets telemetry deduplication caches and emits initial baseline `events`.
-    pub(crate) fn reset_and_emit_batch<I>(&self, events: I)
-    where
+    /// Atomically resets telemetry deduplication caches, emits initial baseline `events`, and
+    /// marks `queue_version` as emitted on `snapshots`.
+    pub(crate) fn reset_and_emit_queue_batch<I>(
+        &self,
+        snapshots: &EngineUiSnapshots,
+        queue_version: u64,
+        events: I,
+    ) where
         I: IntoIterator<Item = RustPlayerEvent>,
     {
         let mut state = lock_unpoisoned(&self.sink_state);
         self.filter.reset();
         self.push_filtered_events(&mut state, events);
+        snapshots.mark_queue_emitted(queue_version);
     }
 
     /// Emits a single `event` to Dart if it passes the deduplication filter.
@@ -489,9 +510,12 @@ impl Drop for RustMiniaudioPlayer {
 /// optionally including parsed metadata when `meta_enabled` is true.
 fn emit_track_transition_core(
     reporter: &EventReporter,
+    snapshots: &EngineUiSnapshots,
     meta_enabled: bool,
     snap: TrackTransitionSnapshot,
 ) {
+    let queue_version = snap.queue_version;
+    let queue_emitted = snap.queue_changed && snap.queue_ids.is_some();
     let mut events = Vec::with_capacity(13);
     if snap.queue_changed {
         if let Some(queue_ids) = snap.queue_ids {
@@ -532,6 +556,12 @@ fn emit_track_transition_core(
     events.push(RustPlayerEvent::PlaybackState(snap.playback_state));
     events.push(RustPlayerEvent::IsPlaying(snap.is_playing));
     events.push(RustPlayerEvent::IsCrossfading(snap.is_xfading));
+    if queue_emitted {
+        if let Some(q_ver) = queue_version {
+            reporter.emit_queue_batch(snapshots, q_ver, events);
+            return;
+        }
+    }
     reporter.emit_batch(events);
 }
 
@@ -612,10 +642,12 @@ impl RustMiniaudioPlayer {
             hint_rx,
             {
                 let coord_reporter = reporter.clone();
+                let coord_snapshots = engine.snapshots().clone();
                 let coord_meta = metadata_enabled.clone();
                 Arc::new(move |snap| {
                     emit_track_transition_core(
                         &coord_reporter,
+                        &coord_snapshots,
                         coord_meta.load(Ordering::Relaxed),
                         snap,
                     );
@@ -1199,25 +1231,40 @@ impl RustMiniaudioPlayer {
 
     /// Snapshots the active queue IDs and current index and emits a `Queue` event.
     fn emit_queue(&self) {
-        if let Ok((queue, current_index)) = self.engine.exec(|ply| snapshot_queue_ids(ply)) {
-            self.emit_event(RustPlayerEvent::Queue {
-                queue,
-                current_index,
-            });
+        if let Ok((queue, current_index, queue_version)) =
+            self.engine.exec(|ply| snapshot_queue_ids_with_version(ply))
+        {
+            self.reporter.emit_queue_batch(
+                self.engine.snapshots(),
+                queue_version,
+                std::iter::once(RustPlayerEvent::Queue {
+                    queue,
+                    current_index,
+                }),
+            );
         }
     }
 
     /// Snapshots the active queue and emits it together with `trailing` events in a single atomic batch.
     fn emit_queue_and_index<const N: usize>(&self, trailing: [RustPlayerEvent; N]) {
         let mut batch = Vec::with_capacity(1 + N);
-        if let Ok((queue, current_index)) = self.engine.exec(|ply| snapshot_queue_ids(ply)) {
+        let mut queue_ver = None;
+        if let Ok((queue, current_index, ver)) =
+            self.engine.exec(|ply| snapshot_queue_ids_with_version(ply))
+        {
             batch.push(RustPlayerEvent::Queue {
                 queue,
                 current_index,
             });
+            queue_ver = Some(ver);
         }
         batch.extend(trailing);
-        self.reporter.emit_batch(batch);
+        if let Some(ver) = queue_ver {
+            self.reporter
+                .emit_queue_batch(self.engine.snapshots(), ver, batch);
+        } else {
+            self.reporter.emit_batch(batch);
+        }
     }
 
     // =========================================================================
@@ -1378,25 +1425,35 @@ impl RustMiniaudioPlayer {
                 return Err(e);
             }
         };
-        let queue_evt = self
+        let queue_snapshot = self
             .engine
-            .exec(|ply| snapshot_queue_ids(ply))
-            .ok()
-            .map(|(queue, current_index)| RustPlayerEvent::Queue {
-                queue,
-                current_index,
-            });
-        self.reporter.reset_and_emit_batch(queue_evt.into_iter().chain([
-            RustPlayerEvent::ReplayGain(RustReplayGainConfig {
-                gain_db: g,
-                peak: p,
-            }),
-            RustPlayerEvent::CurrentIndex(-1),
-            RustPlayerEvent::Position(0),
-            RustPlayerEvent::AudioInfo(RustAudioInfo::default()),
-            RustPlayerEvent::PlaybackState(0),
-            RustPlayerEvent::IsPlaying(false),
-        ]));
+            .exec(|ply| snapshot_queue_ids_with_version(ply))
+            .ok();
+        let (queue_evt, queue_ver) = match queue_snapshot {
+            Some((queue, current_index, ver)) => (
+                Some(RustPlayerEvent::Queue {
+                    queue,
+                    current_index,
+                }),
+                ver,
+            ),
+            None => (None, self.engine.snapshots().queue_version()),
+        };
+        self.reporter.reset_and_emit_queue_batch(
+            self.engine.snapshots(),
+            queue_ver,
+            queue_evt.into_iter().chain([
+                RustPlayerEvent::ReplayGain(RustReplayGainConfig {
+                    gain_db: g,
+                    peak: p,
+                }),
+                RustPlayerEvent::CurrentIndex(-1),
+                RustPlayerEvent::Position(0),
+                RustPlayerEvent::AudioInfo(RustAudioInfo::default()),
+                RustPlayerEvent::PlaybackState(0),
+                RustPlayerEvent::IsPlaying(false),
+            ]),
+        );
         Ok(())
     }
 
@@ -3032,5 +3089,49 @@ mod p0_tests {
             })),
             "Buffer event must still emit when is_buffering flips to false on unchanged range"
         );
+    }
+
+    #[test]
+    fn event_reporter_defers_snapshot_tick_until_queue_version_is_emitted() {
+        let reporter = EventReporter::new();
+        let snapshots = EngineUiSnapshots::new_for_test(1, 0);
+        let read_seq = snapshots.begin_consistent_read().unwrap();
+
+        let emitted_before_queue = reporter.emit_snapshot_tick(
+            &snapshots,
+            read_seq,
+            std::iter::empty(),
+            [RustPlayerEvent::CurrentIndex(0)],
+        );
+        assert!(
+            !emitted_before_queue,
+            "Snapshot tick must defer CurrentIndex while queue_version > emitted_queue_version"
+        );
+        {
+            let state = lock_unpoisoned(&reporter.sink_state);
+            assert!(state.pending.is_empty());
+        }
+
+        reporter.emit_queue_batch(
+            &snapshots,
+            1,
+            [RustPlayerEvent::Queue {
+                queue: vec![3, 1, 2],
+                current_index: 0,
+            }],
+        );
+        assert!(snapshots.is_queue_synced());
+
+        let emitted_after_queue = reporter.emit_snapshot_tick(
+            &snapshots,
+            read_seq,
+            std::iter::empty(),
+            [RustPlayerEvent::CurrentIndex(0)],
+        );
+        assert!(emitted_after_queue);
+        let state = lock_unpoisoned(&reporter.sink_state);
+        assert_eq!(state.pending.len(), 2);
+        assert!(matches!(state.pending[0], RustPlayerEvent::Queue { .. }));
+        assert!(matches!(state.pending[1], RustPlayerEvent::CurrentIndex(0)));
     }
 }
