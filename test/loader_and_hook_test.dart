@@ -156,7 +156,7 @@ void main() {
           p.join(dartToolDir.path, 'hooks_runner', 'miniaudio_player'),
         )..createSync(recursive: true);
 
-        final oldOutPath = r'C:\fake\old\miniaudio_player.dll';
+        final oldOutPath = p.join(tmp.path, 'fake_old', 'miniaudio_player.dll');
         final newOutPath = p.join(tmp.path, 'fake_new', 'miniaudio_player.dll');
 
         void writeOutput(String hash, String content) {
@@ -205,7 +205,7 @@ void main() {
               {
                 'encoding': {
                   'id': 'package:miniaudio_player/miniaudio_player',
-                  'file': r'C:\fake\failed\miniaudio_player.dll',
+                  'file': p.join(tmp.path, 'fake_failed', 'miniaudio_player.dll'),
                 },
               },
             ],
@@ -243,7 +243,7 @@ void main() {
               {
                 'encoding': {
                   'id': 'package:other/other',
-                  'file': r'C:\fake\other\miniaudio_player.dll',
+                  'file': p.join(tmp.path, 'fake_other', 'miniaudio_player.dll'),
                 },
               },
             ],

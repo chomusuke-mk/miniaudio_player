@@ -224,6 +224,7 @@ words:
   - EMCC
   - EMFILE
   - emption
+  - emptykey
   - emrun
   - emscripten
   - emsdk
@@ -493,6 +494,7 @@ words:
   - muxing
   - MXCSR
   - nanosegundo
+  - nbadline
   - nbuffered
   - Newtypes
   - nlacing
@@ -702,6 +704,7 @@ words:
   - Speex
   - spetral
   - spinlocks
+  - spsc
   - SPSC
   - srate
   - SROUND

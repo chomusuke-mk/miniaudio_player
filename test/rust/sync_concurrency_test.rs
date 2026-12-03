@@ -403,6 +403,8 @@ fn test_dart_resolve_registry_success_cancellation_and_bounded_fd_slice() {
     // 3. Unix: cancelling a pending resolve before Dart replies with `Fd` must close the late FD.
     #[cfg(unix)]
     {
+        use miniaudio_player::core::dual_source::MAP_ERROR_ABORTED;
+        use miniaudio_player::sync::CancelToken;
         use std::os::unix::io::IntoRawFd;
         let cancel = CancelToken::new();
         let reg_cancel = registry.clone();
