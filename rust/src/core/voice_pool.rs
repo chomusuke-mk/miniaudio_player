@@ -169,7 +169,7 @@ impl EffectSourceType {
     }
 }
 
-/// Declarative sound effect descriptor passed to [`VoicePool::set_effects`].
+/// Declarative sound effect descriptor passed to `VoicePool::set_effects`.
 #[derive(Debug, Clone)]
 pub struct EffectCatalogItem {
     /// Unique identifier for the sound effect.
@@ -186,9 +186,10 @@ pub struct EffectCatalogItem {
 pub const MAX_VOICES: usize = 64;
 
 /// DSP routing policies for polyphonic sound effect voices.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum DspRouting {
     /// Voice is mixed with the music bus and shares the master music DSP chain (default).
+    #[default]
     Inherit = 0,
     /// Voice undergoes isolated dedicated DSP processing without affecting music.
     Isolate = 1,
@@ -885,12 +886,6 @@ pub struct RtVoiceSlot {
     pub total_fade_samples: usize,
     /// Age of this voice in rendered output frames.
     pub age_frames: u64,
-}
-
-impl Default for DspRouting {
-    fn default() -> Self {
-        DspRouting::Inherit
-    }
 }
 
 /// Callback type for deferring off-thread deallocation of retired [`SoundBuffer`] instances.

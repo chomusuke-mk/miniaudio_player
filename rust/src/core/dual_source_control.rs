@@ -129,7 +129,7 @@ pub enum PlanOutcome {
     /// Standby deck already held the target and was committed immediately; trigger next prewarm.
     CommittedStandby,
     /// Target must be opened asynchronously on `IoWorkerPool`.
-    NeedOpen(PlannedOpenSpec),
+    NeedOpen(Box<PlannedOpenSpec>),
 }
 
 /// Strategy used when committing a prepared `Box<StreamingDeck>` or standby hit on RT clock.
@@ -221,7 +221,7 @@ impl StreamingDeck {
         let mut guard = lock_unpoisoned(&self.cmd_producer);
         if let Some(ref mut prod) = *guard {
             for cmd in cmds {
-                if prod.push(cmd.clone()).is_err() {
+                if prod.push(*cmd).is_err() {
                     crate::map_log!(
                         2,
                         "[DualSourceControl] DSP command ringbuffer full while applying deck configuration"
@@ -261,7 +261,7 @@ impl StreamingDeck {
             self.queue_item_id = None;
             self.track_replay_gain = (None, None);
         }
-        self.eq_params = tpl.eq_params.clone();
+        self.eq_params = tpl.eq_params;
         self.replay_gain = rg;
         self.crossfeed_config = tpl.crossfeed_config;
         self.reverb_config = tpl.reverb_config;
@@ -270,7 +270,7 @@ impl StreamingDeck {
         self.push_dsp_commands(&[
             DspCommand::SetSampleRate(tpl.sample_rate),
             DspCommand::SetVolume(tpl.volume),
-            DspCommand::SetEqualizerParams(tpl.eq_params.clone()),
+            DspCommand::SetEqualizerParams(tpl.eq_params),
             DspCommand::SetPreamp(tpl.preamp_db),
             DspCommand::SetReplayGain(rg),
             DspCommand::SetBalance(tpl.balance),
@@ -416,7 +416,7 @@ impl DualSource {
 
     /// Resolves the next pre-warm candidate `(next_idx, item)` from `current_index` and `loop_mode`.
     pub fn expected_prewarm_target(&self) -> Option<(usize, AudioSourceCore)> {
-        if self.crossfade.is_active() {
+        if self.crossfade.is_active() || self.pending_open_active.load(Ordering::Acquire) {
             return None;
         }
         let q = read_unpoisoned(&self.queue);
@@ -635,7 +635,7 @@ impl DualSource {
                 effective_shuffled
             );
 
-            return PlanOutcome::NeedOpen(PlannedOpenSpec {
+            return PlanOutcome::NeedOpen(Box::new(PlannedOpenSpec {
                 item: start_item,
                 template: self.capture_dsp_template(),
                 custom_factory: self.custom_source_factory.clone(),
@@ -643,7 +643,7 @@ impl DualSource {
                 seek_ms,
                 manual_crossfade_ms: Some(0),
                 force_play: true,
-            });
+            }));
         }
 
         // Case 2a: Resume / play-in-place when no track selector is passed.
@@ -672,7 +672,7 @@ impl DualSource {
                             item.id,
                             effective_idx
                         );
-                        return PlanOutcome::NeedOpen(PlannedOpenSpec {
+                        return PlanOutcome::NeedOpen(Box::new(PlannedOpenSpec {
                             item,
                             template: self.capture_dsp_template(),
                             custom_factory: self.custom_source_factory.clone(),
@@ -680,7 +680,7 @@ impl DualSource {
                             seek_ms: Some(seek_ms.unwrap_or(0)),
                             manual_crossfade_ms: Some(0),
                             force_play: true,
-                        });
+                        }));
                     }
                 }
             }
@@ -796,7 +796,7 @@ impl DualSource {
             target_item.id,
             target_idx
         );
-        PlanOutcome::NeedOpen(PlannedOpenSpec {
+        PlanOutcome::NeedOpen(Box::new(PlannedOpenSpec {
             item: target_item,
             template: self.capture_dsp_template(),
             custom_factory: self.custom_source_factory.clone(),
@@ -804,7 +804,7 @@ impl DualSource {
             seek_ms,
             manual_crossfade_ms: None,
             force_play: true,
-        })
+        }))
     }
 
     /// Plans `next()` without performing blocking I/O. Advances `planned_index` synchronously
@@ -903,7 +903,7 @@ impl DualSource {
             item.id,
             target_idx
         );
-        PlanOutcome::NeedOpen(PlannedOpenSpec {
+        PlanOutcome::NeedOpen(Box::new(PlannedOpenSpec {
             item,
             template: self.capture_dsp_template(),
             custom_factory: self.custom_source_factory.clone(),
@@ -911,7 +911,7 @@ impl DualSource {
             seek_ms: None,
             manual_crossfade_ms,
             force_play: false,
-        })
+        }))
     }
 
     /// Plans `previous()` without performing blocking I/O.
@@ -982,7 +982,7 @@ impl DualSource {
             item.id,
             target_idx
         );
-        PlanOutcome::NeedOpen(PlannedOpenSpec {
+        PlanOutcome::NeedOpen(Box::new(PlannedOpenSpec {
             item,
             template: self.capture_dsp_template(),
             custom_factory: self.custom_source_factory.clone(),
@@ -990,7 +990,7 @@ impl DualSource {
             seek_ms: None,
             manual_crossfade_ms: None,
             force_play: false,
-        })
+        }))
     }
 
     /// Installs a newly `prepared` standby deck if `item` still matches the expected next track.

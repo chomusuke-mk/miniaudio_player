@@ -297,7 +297,7 @@ impl ByteTimeMap {
         let dt = (t1 - t0) as u128;
         let num = (b - b0) as u128 * dt;
         let delta = if ceil_round {
-            (num + db - 1) / db
+            num.div_ceil(db)
         } else {
             num / db
         };
@@ -602,7 +602,7 @@ impl ByteTimeMap {
                     break;
                 };
 
-                if sample_idx == 0 || sample_idx % stride == 0 {
+                if sample_idx == 0 || sample_idx.is_multiple_of(stride) {
                     let ms = ((pts_ticks * 1000) / timescale as u128) as i64;
                     raw_points.push((byte_pos, ms));
                 }
@@ -673,7 +673,7 @@ impl ByteTimeMap {
                 sample_rate = sr;
                 total_samples = ts;
             } else if btype == 3 && sample_rate > 0 {
-                for entry in block.chunks_exact(18) {
+                for entry in block.as_chunks::<18>().0 {
                     let smp = u64::from_be_bytes(entry[0..8].try_into().ok()?);
                     let off = u64::from_be_bytes(entry[8..16].try_into().ok()?);
                     if smp != u64::MAX {

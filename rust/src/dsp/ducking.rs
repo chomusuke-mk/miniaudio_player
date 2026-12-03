@@ -153,9 +153,9 @@ impl AutoDucker {
         let alpha = 1.0 - (-1.0 / tau_samples).exp();
 
         // 4. Fill envelope_out
-        for k in 0..frame_count {
+        for out_gain in envelope_out.iter_mut().take(frame_count) {
             self.current_gain += alpha * (self.target_gain - self.current_gain);
-            envelope_out[k] = self.current_gain;
+            *out_gain = self.current_gain;
         }
     }
 }

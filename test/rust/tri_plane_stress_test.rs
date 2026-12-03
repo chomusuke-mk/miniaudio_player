@@ -24,7 +24,9 @@ use miniaudio_player::api::types::{AudioOutputSource, RustAudioOutput};
 use miniaudio_player::buffer::{CustomDartByteSource, CustomSourceRegistry, StreamSession};
 use miniaudio_player::core::capture::DeviceCaptureNode;
 use miniaudio_player::core::control_coordinator::ControlCoordinator;
-use miniaudio_player::core::dual_source::{AudioSourceCore, CustomSourceFactory, STATE_PLAYING};
+use miniaudio_player::core::dual_source::{
+    AudioSourceCore, CustomSourceFactory, StreamingDeck, STATE_PAUSED, STATE_PLAYING, STATE_STOPPED,
+};
 use miniaudio_player::core::effects_manager::EffectsControl;
 use miniaudio_player::core::engine_actor::EngineActorHandle;
 use miniaudio_player::core::hw_supervisor::HardwareDeviceSupervisor;
@@ -136,6 +138,7 @@ impl MockHttpServer {
                 while !stop_c.load(Ordering::Acquire) {
                     match listener.accept() {
                         Ok((stream, _)) => {
+                            let _ = stream.set_nonblocking(false);
                             let wav = fast_wav.clone();
                             let hits = hits_c.clone();
                             let s = stop_c.clone();
@@ -1092,5 +1095,431 @@ fn scenario_9_e5_seek_near_end_then_away_and_pause_concurrency_matrix() {
             assert_ne!(a_st, STATE_PLAYING, "cycle {} deck_a active while paused", cycle);
             assert_ne!(b_st, STATE_PLAYING, "cycle {} deck_b active while paused", cycle);
         }
+    }
+}
+
+#[test]
+fn scenario_10_rapid_next_burst_during_active_crossfade_never_reverts_cursor() {
+    // Phase 1: Exact rapid-next + ManualCrossfade completion race.
+    {
+        let wav_2s = SignalGenerator::pcm16_wav_bytes(96_000, 48_000, 2);
+        let server = MockHttpServer::start(wav_2s.clone(), Duration::from_secs(4));
+        let harness = TriPlaneHarness::spawn();
+
+        harness
+            .engine
+            .exec(|ply| {
+                ply.music_manager.set_crossfade(300, 300, 0);
+            })
+            .expect("set_crossfade failed");
+
+        let item_0 = mem_source(100, wav_2s.clone());
+        let item_1 = mem_source(101, wav_2s.clone());
+        let mut queue = vec![item_0, item_1.clone()];
+        for idx in 2..=7 {
+            queue.push(url_source(
+                100 + idx as i64,
+                format!("http://127.0.0.1:{}/delayed.wav?t={}", server.port, idx),
+            ));
+        }
+
+        harness
+            .coordinator
+            .set_queue(queue, harness.dummy_custom_factory())
+            .expect("set_queue failed");
+        harness
+            .coordinator
+            .play(None, Some(0), None, None, false)
+            .expect("Initial play failed");
+
+        assert!(
+            wait_until(Duration::from_secs(2), || {
+                harness
+                    .engine
+                    .exec({
+                        let id1 = item_1.id;
+                        let src1 = item_1.source.clone();
+                        move |ply| {
+                            ply.music_manager.inner.standby_ready_id.load(Ordering::Acquire)
+                                == id1
+                                && read_unpoisoned(&ply.music_manager.inner.standby_ready_source)
+                                    .as_deref()
+                                    == Some(src1.as_str())
+                        }
+                    })
+                    .unwrap_or(false)
+            }),
+            "Standby prewarm did not prepare track 1"
+        );
+
+        // Standby hit starts 300ms ManualCrossfade 0 -> 1.
+        harness
+            .coordinator
+            .next(None, false)
+            .expect("standby next failed");
+        assert!(
+            harness.engine.snapshots().is_xfading(),
+            "Expected ManualCrossfade to be active after standby hit"
+        );
+        assert_eq!(harness.engine.snapshots().current_index(), 1);
+
+        // Fire 5 rapid next() calls sequentially: 1 -> 2 -> 3 -> 4 -> 5 -> 6.
+        let mut handles = Vec::new();
+        for expected_idx in 2..=6i64 {
+            let coord = harness.coordinator.clone();
+            handles.push(thread::spawn(move || {
+                let _ = coord.next(None, false);
+            }));
+            assert!(
+                wait_until(Duration::from_secs(2), || {
+                    harness.engine.snapshots().current_index() == expected_idx
+                }),
+                "Cursor did not reach optimistic index {}",
+                expected_idx
+            );
+        }
+
+        // Wait until the 300ms 0 -> 1 crossfade completes while track 6 is still opening;
+        // cursor must never revert back to 1.
+        let xfade_deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < xfade_deadline {
+            let cur = harness.engine.snapshots().current_index();
+            assert_eq!(
+                cur, 6,
+                "Crossfade completion reverted current_index to {} instead of staying at 6",
+                cur
+            );
+            if !harness.engine.snapshots().is_xfading() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(2));
+        }
+        assert!(
+            !harness.engine.snapshots().is_xfading(),
+            "ManualCrossfade 0 -> 1 did not finish within timeout"
+        );
+
+        let (cur_idx, planned_idx, pending_open, xf_target_id, active_item_id) = harness
+            .engine
+            .exec(|ply| {
+                (
+                    ply.music_manager.current_index(),
+                    ply.music_manager
+                        .inner
+                        .planned_index
+                        .load(Ordering::Acquire),
+                    ply.music_manager
+                        .inner
+                        .pending_open_active
+                        .load(Ordering::Acquire),
+                    ply.music_manager
+                        .inner
+                        .crossfade_target_id
+                        .load(Ordering::Acquire),
+                    ply.music_manager.active_deck_ref().queue_item_id,
+                )
+            })
+            .expect("inspect failed");
+        assert_eq!(cur_idx, 6);
+        assert_eq!(planned_idx, 6);
+        assert!(pending_open);
+        assert_eq!(xf_target_id, -1);
+        assert_eq!(active_item_id, Some(101));
+
+        // 6th rapid next() must advance to index 7, NOT regress to index 2.
+        let coord6 = harness.coordinator.clone();
+        handles.push(thread::spawn(move || {
+            let _ = coord6.next(None, false);
+        }));
+        assert!(
+            wait_until(Duration::from_secs(2), || {
+                harness.engine.snapshots().current_index() == 7
+            }),
+            "6th next() did not advance to index 7 (got {})",
+            harness.engine.snapshots().current_index()
+        );
+        let planned_after_6 = harness
+            .engine
+            .exec(|ply| ply.music_manager.inner.planned_index.load(Ordering::Acquire))
+            .expect("inspect planned_index failed");
+        assert_eq!(planned_after_6, 7);
+
+        // Release HTTP tarpit and verify track 7 commits cleanly.
+        server.release_tarpit.store(true, Ordering::Release);
+        for jh in handles {
+            let _ = jh.join();
+        }
+        assert!(
+            wait_until(Duration::from_secs(3), || {
+                harness
+                    .engine
+                    .exec(|ply| {
+                        !ply.music_manager
+                            .inner
+                            .pending_open_active
+                            .load(Ordering::Acquire)
+                            && ply.music_manager.active_deck_ref().queue_item_id == Some(107)
+                    })
+                    .unwrap_or(false)
+            }),
+            "Track 7 did not commit after releasing tarpit"
+        );
+        let (final_cur, final_planned, final_state, final_item_id) = harness
+            .engine
+            .exec(|ply| {
+                (
+                    ply.music_manager.current_index(),
+                    ply.music_manager
+                        .inner
+                        .planned_index
+                        .load(Ordering::Acquire),
+                    PlaybackState::from_i32(
+                        ply.music_manager
+                            .inner
+                            .playback_state
+                            .load(Ordering::Relaxed),
+                    ),
+                    ply.music_manager.active_deck_ref().queue_item_id,
+                )
+            })
+            .expect("final inspect failed");
+        assert_eq!(final_cur, 7);
+        assert_eq!(final_planned, 7);
+        assert_eq!(final_state, PlaybackState::Playing);
+        assert_eq!(final_item_id, Some(107));
+    }
+
+    // Phase 2: AutoCrossfade completing while manual play(pos=5) is pending.
+    {
+        let wav_3s = SignalGenerator::pcm16_wav_bytes(144_000, 48_000, 2);
+        let server = MockHttpServer::start(wav_3s.clone(), Duration::from_secs(4));
+        let harness = TriPlaneHarness::spawn();
+
+        harness
+            .engine
+            .exec(|ply| {
+                ply.music_manager.set_crossfade(800, 400, 0);
+            })
+            .expect("set_crossfade failed");
+
+        let mut queue = vec![mem_source(200, wav_3s.clone()), mem_source(201, wav_3s)];
+        for idx in 2..=5 {
+            queue.push(url_source(
+                200 + idx as i64,
+                format!("http://127.0.0.1:{}/delayed.wav?t={}", server.port, idx),
+            ));
+        }
+
+        harness
+            .coordinator
+            .set_queue(queue, harness.dummy_custom_factory())
+            .expect("set_queue failed");
+        harness
+            .coordinator
+            .play(None, Some(0), None, Some(2300), false)
+            .expect("Initial seeked play failed");
+
+        assert!(
+            wait_until(Duration::from_secs(2), || {
+                harness.engine.snapshots().is_xfading()
+            }),
+            "AutoCrossfade 0 -> 1 did not engage near end of track 0"
+        );
+
+        let coord = harness.coordinator.clone();
+        let play_jh = thread::spawn(move || coord.play(None, Some(5), None, None, false));
+        assert!(
+            wait_until(Duration::from_secs(2), || {
+                harness.engine.snapshots().current_index() == 5
+            }),
+            "play(pos=5) did not optimistically select index 5"
+        );
+
+        let xfade_deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < xfade_deadline {
+            let cur = harness.engine.snapshots().current_index();
+            assert_eq!(
+                cur, 5,
+                "AutoCrossfade completion reverted current_index to {} instead of 5",
+                cur
+            );
+            if !harness.engine.snapshots().is_xfading() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(2));
+        }
+        assert!(
+            !harness.engine.snapshots().is_xfading(),
+            "AutoCrossfade did not complete within timeout"
+        );
+
+        let (cur_idx, planned_idx) = harness
+            .engine
+            .exec(|ply| {
+                (
+                    ply.music_manager.current_index(),
+                    ply.music_manager
+                        .inner
+                        .planned_index
+                        .load(Ordering::Acquire),
+                )
+            })
+            .expect("inspect failed");
+        assert_eq!(cur_idx, 5);
+        assert_eq!(planned_idx, 5);
+
+        server.release_tarpit.store(true, Ordering::Release);
+        let _ = play_jh.join();
+
+        assert!(
+            wait_until(Duration::from_secs(3), || {
+                harness
+                    .engine
+                    .exec(|ply| {
+                        !ply.music_manager
+                            .inner
+                            .pending_open_active
+                            .load(Ordering::Acquire)
+                            && ply.music_manager.active_deck_ref().queue_item_id == Some(205)
+                    })
+                    .unwrap_or(false)
+            }),
+            "Track 5 did not commit cleanly after releasing tarpit"
+        );
+    }
+
+    // Phase 3: pause() during pending open with active ManualCrossfade aborts superseded crossfade.
+    {
+        let wav_2s = SignalGenerator::pcm16_wav_bytes(96_000, 48_000, 2);
+        let server = MockHttpServer::start(wav_2s.clone(), Duration::from_secs(4));
+        let harness = TriPlaneHarness::spawn();
+
+        harness
+            .engine
+            .exec(|ply| {
+                ply.music_manager.set_crossfade(400, 400, 0);
+            })
+            .expect("set_crossfade failed");
+
+        let item_0 = mem_source(300, wav_2s.clone());
+        let item_1 = mem_source(301, wav_2s);
+        let item_2 = url_source(
+            302,
+            format!("http://127.0.0.1:{}/delayed.wav?t=2", server.port),
+        );
+
+        harness
+            .coordinator
+            .set_queue(vec![item_0, item_1.clone(), item_2], harness.dummy_custom_factory())
+            .expect("set_queue failed");
+        harness
+            .coordinator
+            .play(None, Some(0), None, None, false)
+            .expect("Initial play failed");
+
+        assert!(
+            wait_until(Duration::from_secs(2), || {
+                harness
+                    .engine
+                    .exec({
+                        let id1 = item_1.id;
+                        let src1 = item_1.source.clone();
+                        move |ply| {
+                            ply.music_manager.inner.standby_ready_id.load(Ordering::Acquire)
+                                == id1
+                                && read_unpoisoned(&ply.music_manager.inner.standby_ready_source)
+                                    .as_deref()
+                                    == Some(src1.as_str())
+                        }
+                    })
+                    .unwrap_or(false)
+            }),
+            "Standby prewarm did not prepare track 1"
+        );
+
+        harness
+            .coordinator
+            .next(None, false)
+            .expect("standby next failed");
+        assert!(harness.engine.snapshots().is_xfading());
+
+        let coord = harness.coordinator.clone();
+        let next_jh = thread::spawn(move || coord.next(None, false));
+        assert!(
+            wait_until(Duration::from_secs(2), || {
+                harness
+                    .engine
+                    .exec(|ply| {
+                        ply.music_manager.current_index() == 2
+                            && ply
+                                .music_manager
+                                .inner
+                                .pending_open_active
+                                .load(Ordering::Acquire)
+                    })
+                    .unwrap_or(false)
+            }),
+            "Delayed track 2 did not enter pending open state"
+        );
+
+        harness.coordinator.pause().expect("pause failed");
+        thread::sleep(Duration::from_millis(450));
+
+        let (is_xf, xf_target_id, cur_idx, planned_idx, pb_state) = harness
+            .engine
+            .exec(|ply| {
+                (
+                    ply.music_manager.inner.crossfade.is_active(),
+                    ply.music_manager
+                        .inner
+                        .crossfade_target_id
+                        .load(Ordering::Acquire),
+                    ply.music_manager.current_index(),
+                    ply.music_manager
+                        .inner
+                        .planned_index
+                        .load(Ordering::Acquire),
+                    PlaybackState::from_i32(
+                        ply.music_manager
+                            .inner
+                            .playback_state
+                            .load(Ordering::Relaxed),
+                    ),
+                )
+            })
+            .expect("inspect failed");
+        assert!(!is_xf, "Superseded ManualCrossfade remained active after pause");
+        assert_eq!(xf_target_id, -1);
+        assert_eq!(cur_idx, 2);
+        assert_eq!(planned_idx, 2);
+        assert_eq!(pb_state, PlaybackState::Paused);
+
+        server.release_tarpit.store(true, Ordering::Release);
+        let _ = next_jh.join();
+    }
+
+    // Phase 4: wait_for_initial_pcm arms STATE_PAUSED so prebuffering completes without 180ms stall.
+    {
+        let wav_1s = SignalGenerator::pcm16_wav_bytes(48_000, 48_000, 2);
+        let mut deck = StreamingDeck::new_deck(48_000, 2, 512).expect("new_deck failed");
+        assert_eq!(deck.open_memory_with_hint(&wav_1s, Some("wav")), 0);
+        assert_eq!(deck.state.load(Ordering::Acquire), STATE_STOPPED);
+
+        let t0 = Instant::now();
+        deck.wait_for_initial_pcm(4096, Duration::from_millis(180), None);
+        let elapsed = t0.elapsed();
+
+        assert!(
+            elapsed < Duration::from_millis(120),
+            "wait_for_initial_pcm stalled instead of prebuffering immediately: {:?}",
+            elapsed
+        );
+        assert!(
+            deck.buffered_audio_frames() >= 4096,
+            "Expected >= 4096 prebuffered frames, got {}",
+            deck.buffered_audio_frames()
+        );
+        assert_eq!(deck.state.load(Ordering::Acquire), STATE_PAUSED);
+        deck.destroy();
     }
 }

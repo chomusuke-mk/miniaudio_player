@@ -61,7 +61,7 @@ impl MediaSource for FullReadSource {
 /// Result of probing a media source for Monkey's Audio (`.ape`) container format.
 pub enum ApeProbe {
     /// Source matched Monkey's Audio format and initialized an `ApeReader`.
-    Matched(ApeReader),
+    Matched(Box<ApeReader>),
     /// Source did not match Monkey's Audio; stream was rewound and returned.
     NotMatched(Box<dyn MediaSource>),
 }
@@ -116,7 +116,7 @@ impl ApeReader {
         let bits_per_sample = info.bits_per_sample;
         let total_frames = decoder.total_frames();
         let duration_ms = if sample_rate > 0 {
-            Some((info.total_samples as u64 * 1000) / sample_rate as u64)
+            Some((info.total_samples * 1000) / sample_rate as u64)
         } else {
             None
         };
@@ -131,7 +131,7 @@ impl ApeReader {
             duration_ms
         );
 
-        Ok(ApeProbe::Matched(Self {
+        Ok(ApeProbe::Matched(Box::new(Self {
             decoder,
             sample_rate,
             channels,
@@ -140,7 +140,7 @@ impl ApeReader {
             current_frame: 0,
             pending_skip_samples: 0,
             duration_ms,
-        }))
+        })))
     }
 
     /// Translates an [`ApeError`] `err` into a [`SymphoniaError`].

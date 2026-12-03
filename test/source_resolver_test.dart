@@ -10,6 +10,7 @@ import 'package:miniaudio_player/src/resolver/source_resolver.dart';
 import 'package:miniaudio_player/src/resolver/source_resolver_io.dart'
     show findBundleFlutterAssetFileForTest;
 import 'package:miniaudio_player/src/resolver/ws_stream_provider_common.dart';
+import 'package:path/path.dart' as p;
 
 Uint8List _buildTestWavBytes({
   int sampleRate = 44100,
@@ -109,6 +110,17 @@ void main() {
       expect(
         normalizeAudioSourceUri(
           'file:///C:/Music/%23track%201.mp3',
+          isWeb: false,
+          isWindows: true,
+          isAndroid: false,
+          isDebug: true,
+        ).normalizedSource,
+        equals(r'C:\Music\#track 1.mp3'),
+      );
+
+      expect(
+        normalizeAudioSourceUri(
+          r'file://C:\Music\#track 1.mp3',
           isWeb: false,
           isWindows: true,
           isAndroid: false,
@@ -755,9 +767,17 @@ void main() {
       final tmp = await Directory.systemTemp.createTemp('map_bundle_assets_');
       try {
         // 1. iOS primary bundle layout: <exe>/Frameworks/App.framework/flutter_assets
-        final iosAppExeDir = '${tmp.path}/ios_primary/Runner.app';
+        final iosAppExeDir = p.join(tmp.path, 'ios_primary', 'Runner.app');
         final iosPrimaryAsset = File(
-          '$iosAppExeDir/Frameworks/App.framework/flutter_assets/assets/music/%23SyKo%20Song.opus',
+          p.join(
+            iosAppExeDir,
+            'Frameworks',
+            'App.framework',
+            'flutter_assets',
+            'assets',
+            'music',
+            '%23SyKo%20Song.opus',
+          ),
         )..createSync(recursive: true);
         expect(
           findBundleFlutterAssetFileForTest(
@@ -770,9 +790,17 @@ void main() {
         );
 
         // 2. iOS alternative Resources layout & top-level flutter_assets layout
-        final iosResExeDir = '${tmp.path}/ios_res/Runner.app';
+        final iosResExeDir = p.join(tmp.path, 'ios_res', 'Runner.app');
         final iosResAsset = File(
-          '$iosResExeDir/Frameworks/App.framework/Resources/flutter_assets/assets/tone.wav',
+          p.join(
+            iosResExeDir,
+            'Frameworks',
+            'App.framework',
+            'Resources',
+            'flutter_assets',
+            'assets',
+            'tone.wav',
+          ),
         )..createSync(recursive: true);
         expect(
           findBundleFlutterAssetFileForTest(
@@ -784,9 +812,15 @@ void main() {
           equals(iosResAsset.path),
         );
 
-        final iosRootExeDir = '${tmp.path}/ios_root/Runner.app';
+        final iosRootExeDir = p.join(tmp.path, 'ios_root', 'Runner.app');
         final iosRootAsset = File(
-          '$iosRootExeDir/flutter_assets/packages/pkg_a/clip.mp3',
+          p.join(
+            iosRootExeDir,
+            'flutter_assets',
+            'packages',
+            'pkg_a',
+            'clip.mp3',
+          ),
         )..createSync(recursive: true);
         expect(
           findBundleFlutterAssetFileForTest(
@@ -810,10 +844,22 @@ void main() {
         );
 
         // 3. macOS bundle layout: <exe>/../Frameworks/App.framework/Resources/flutter_assets
-        final macExeDir = '${tmp.path}/mac/Runner.app/Contents/MacOS';
+        final macExeDir =
+            p.join(tmp.path, 'mac', 'Runner.app', 'Contents', 'MacOS');
         Directory(macExeDir).createSync(recursive: true);
         final macAsset = File(
-          '${tmp.path}/mac/Runner.app/Contents/Frameworks/App.framework/Resources/flutter_assets/assets/mac.flac',
+          p.join(
+            tmp.path,
+            'mac',
+            'Runner.app',
+            'Contents',
+            'Frameworks',
+            'App.framework',
+            'Resources',
+            'flutter_assets',
+            'assets',
+            'mac.flac',
+          ),
         )..createSync(recursive: true);
         expect(
           findBundleFlutterAssetFileForTest(
@@ -826,9 +872,15 @@ void main() {
         );
 
         // 4. Linux / Windows bundle layout: <exe>/data/flutter_assets
-        final desktopExeDir = '${tmp.path}/desktop';
+        final desktopExeDir = p.join(tmp.path, 'desktop');
         final desktopAsset = File(
-          '$desktopExeDir/data/flutter_assets/assets/desk.mp3',
+          p.join(
+            desktopExeDir,
+            'data',
+            'flutter_assets',
+            'assets',
+            'desk.mp3',
+          ),
         )..createSync(recursive: true);
         expect(
           findBundleFlutterAssetFileForTest(

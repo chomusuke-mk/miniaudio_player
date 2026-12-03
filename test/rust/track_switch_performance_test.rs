@@ -5,7 +5,7 @@
 //! and chained rapid-click preemption on `RemotoUltraLento`:
 //! - S1: Initial `play()` from stopped (`-1 -> 0`)
 //! - S2: Natural track completion after seeking to `95%` (`auto_crossfade = 0` & `5000ms`),
-//!       measuring elapsed time from Track 0 reaching EOF until Track 1 is marked in queue
+//!   measuring elapsed time from Track 0 reaching EOF until Track 1 is marked in queue
 //! - S3: Manual `next()` while playing
 //! - S4: Manual `play(other_id)` targeting a track different from next (never prewarmed)
 //! - S5: Chained clicks (`next()` -> 50ms -> `play(Track 3)`) under `RemotoUltraLento`
@@ -1405,7 +1405,7 @@ fn build_mixed_108_schedule(queue_len: usize) -> Vec<MixedStepSpec> {
     // Pad with alternating rapid `Next` and `PlayId` until at least 108 mixed transitions
     let mut pad_i = 0usize;
     while steps.len() < 108 {
-        if pad_i % 2 == 0 {
+        if pad_i.is_multiple_of(2) {
             cur = (cur + 1) % queue_len;
             steps.push(MixedStepSpec::Next {
                 settle_first: false,
@@ -1823,7 +1823,7 @@ fn mixed_100_step_web_throttled_succession_test() {
     }
 
     let mut ranked = records.clone();
-    ranked.sort_by(|a, b| b.latency_us.cmp(&a.latency_us));
+    ranked.sort_by_key(|a| std::cmp::Reverse(a.latency_us));
     println!("  Top 15 slowest unique cases:");
     for r in ranked.iter().take(15) {
         println!(

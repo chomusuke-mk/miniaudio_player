@@ -19,15 +19,24 @@
  *        -Irust/c_src test/c/device_bridge_test.c rust/c_src/miniaudio_device_bridge.c \
  *        -framework CoreAudio -framework AudioToolbox -framework CoreFoundation -lpthread -lm \
  *        -o /tmp/device_bridge_test && /tmp/device_bridge_test
+ *   Windows (MSVC Developer Command Prompt):
+ *     cl /nologo /std:c11 /experimental:c11atomics /D_CRT_SECURE_NO_WARNINGS /W3 \
+ *        -Irust/c_src test/c/device_bridge_test.c rust/c_src/miniaudio_device_bridge.c \
+ *        ole32.lib winmm.lib advapi32.lib /Fe:device_bridge_test.exe && device_bridge_test.exe
  */
 
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#else
 #define _POSIX_C_SOURCE 200809L
+#include <time.h>
+#endif
 #include <assert.h>
 #include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
-#include <time.h>
 
 #include "miniaudio_device_bridge.h"
 
@@ -66,10 +75,14 @@ void rust_on_device_notification(void* user_data, int32_t notification_type) {
 }
 
 static void sleep_ms(long ms) {
+#if defined(_WIN32)
+    Sleep((DWORD)(ms > 0 ? ms : 0));
+#else
     struct timespec ts;
     ts.tv_sec = ms / 1000;
     ts.tv_nsec = (ms % 1000) * 1000000L;
     nanosleep(&ts, NULL);
+#endif
 }
 
 static void test_null_pointer_contracts(void) {

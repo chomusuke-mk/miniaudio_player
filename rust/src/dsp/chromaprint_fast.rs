@@ -516,7 +516,7 @@ impl CachedChromaprintSession {
                 }
             } else if channels == 2 {
                 let src = &pcm[frame_pos * 2..(frame_pos + to_load) * 2];
-                for (out, pair) in dst.iter_mut().zip(src.chunks_exact(2)) {
+                for (out, pair) in dst.iter_mut().zip(src.as_chunks::<2>().0.iter()) {
                     let l = Self::f32_to_i16(pair[0]) as i32;
                     let r = Self::f32_to_i16(pair[1]) as i32;
                     *out = ((l + r) / 2) as i16;
@@ -587,7 +587,7 @@ impl CachedChromaprintSession {
 }
 
 impl Drop for CachedChromaprintSession {
-    /// Returns the borrowed [`PooledFpWorkspace`] to the global pool if not already consumed by `finish`.
+    /// Returns the borrowed `PooledFpWorkspace` to the global pool if not already consumed by `finish`.
     fn drop(&mut self) {
         if let Some(ws) = self.workspace.take() {
             release_fp_workspace(ws);

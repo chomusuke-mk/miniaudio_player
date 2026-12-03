@@ -453,7 +453,7 @@ impl DartResolveRegistry {
     ///
     /// # Errors
     /// Returns [`ResolveFailure`] if `cancel` triggers, the registry is shut down, or Dart does not
-    /// respond within [`DEFAULT_RESOLVE_TIMEOUT_MS`].
+    /// respond within `DEFAULT_RESOLVE_TIMEOUT_MS`.
     pub fn resolve(
         &self,
         source: &str,

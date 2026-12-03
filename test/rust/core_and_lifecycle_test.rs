@@ -81,7 +81,7 @@ fn test_audio_renderer_instant_rate_and_pitch_response() {
     rate.store(2.0f32.to_bits(), Ordering::Relaxed);
     renderer.render_pcm(out_slice.as_mut_ptr(), frame_count);
     let pos_after_2x = position_ms.load(Ordering::Relaxed);
-    assert!(pos_after_2x >= 28 && pos_after_2x <= 32);
+    assert!((28..=32).contains(&pos_after_2x));
 }
 
 #[test]

@@ -294,6 +294,12 @@ pub mod wasm_audio_protocol {
         }
     }
 
+    impl<const CH: usize> Default for LinearPcmResampler<CH> {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
+
     /// Cache-line aligned shared-memory control header for a Web Audio microphone capture ring.
     #[repr(C, align(64))]
     pub struct WasmWebCaptureControl {
@@ -1998,7 +2004,7 @@ pub struct MapTapBuffer {
 #[no_mangle]
 pub unsafe extern "C" fn map_tap_alloc_buffer(byte_len: usize) -> *mut c_void {
     let clamped = byte_len.max(1);
-    let word_count = (clamped + 7) / 8;
+    let word_count = clamped.div_ceil(8);
     let words = vec![0u64; word_count].into_boxed_slice();
     Box::into_raw(Box::new(MapTapBuffer { words })) as *mut c_void
 }

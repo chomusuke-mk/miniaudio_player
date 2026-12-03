@@ -114,11 +114,7 @@ impl SoundBuffer {
     /// Returns the total number of audio frames in the buffer.
     #[inline]
     pub fn frame_count(&self) -> usize {
-        if self.channels > 0 {
-            self.samples.len() / self.channels
-        } else {
-            0
-        }
+        self.samples.len().checked_div(self.channels).unwrap_or(0)
     }
 
     /// Resolves wrapped interpolation frame indices `(frame_0, frame_1, frac)` for `cursor`.

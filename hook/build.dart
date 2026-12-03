@@ -90,7 +90,9 @@ void main(List<String> args) async {
         targetArch: targetArch,
         sourceDescription: 'MINIAUDIO_PLAYER_LIB_PATH / user_defines.path',
       );
-      await sourceFile.copy(finalOutFile.path);
+      if (!p.equals(sourceFile.absolute.path, finalOutFile.absolute.path)) {
+        await sourceFile.copy(finalOutFile.path);
+      }
       output.dependencies.add(sourceFile.uri);
       _registerCodeAsset(input, output, finalOutFile.uri);
       return;
@@ -643,8 +645,9 @@ Directory _resolveCargoTargetDirectory(BuildInput input, Uri rustRoot) {
   }
   if (Platform.isWindows) {
     // Keep paths under Windows 260-char MAX_PATH limit in cc / CMake scratch dirs.
+    // Lowercase path so `P:\...` and `p:\...` share one Cargo target cache.
     final rootHash = sha256
-        .convert(utf8.encode(rustRoot.toFilePath()))
+        .convert(utf8.encode(rustRoot.toFilePath().toLowerCase()))
         .toString()
         .substring(0, 10);
     return Directory(

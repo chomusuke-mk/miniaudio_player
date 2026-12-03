@@ -400,16 +400,16 @@ impl Freeverb {
             }
         } else {
             // Mono
-            for f in 0..frame_count {
-                let in_val = samples[f];
+            for sample in samples.iter_mut().take(frame_count) {
+                let in_val = *sample;
                 let input = in_val * SCALE_INPUT;
 
                 let mut out_comb = 0.0;
-                for i in 0..NUM_COMBS {
-                    out_comb += self.combs_l[i].process(input, damp, feedback);
+                for comb in &mut self.combs_l {
+                    out_comb += comb.process(input, damp, feedback);
                 }
-                for i in 0..NUM_ALLPASS {
-                    out_comb = self.allpass_l[i].process(out_comb);
+                for ap in &mut self.allpass_l {
+                    out_comb = ap.process(out_comb);
                 }
 
                 let wet_out = out_comb * self.current_wet1;
@@ -418,7 +418,7 @@ impl Freeverb {
                 self.current_dry += dry_step;
                 self.current_wet1 += wet1_step;
 
-                samples[f] = in_val * self.current_dry + wet_out;
+                *sample = in_val * self.current_dry + wet_out;
             }
         }
 

@@ -38,21 +38,24 @@ enum CoordWake {
     Shutdown,
 }
 
+/// Deduplication key for prewarm suppression: `(prewarm_epoch, deck_id, open_gen, item_id, source, retried)`.
+type PrewarmDedupKey = (u64, usize, u64, i64, String, bool);
+
 /// Planning outcome produced on `map-engine-clock` for a user-initiated playback transition.
 enum PlannedDispatch {
     /// Transition completed immediately without opening a new stream (e.g. standby promoted or seek).
     Immediate {
         /// Authoritative post-transition track snapshot.
-        snap: TrackTransitionSnapshot,
+        snap: Box<TrackTransitionSnapshot>,
         /// Whether a standby prewarm check should be scheduled immediately.
         needs_prewarm: bool,
     },
     /// Transition requires opening a track asynchronously on [`IoWorkerPool`].
     NeedOpen {
         /// Specification of the track and deck configuration to open off-clock.
-        spec: PlannedOpenSpec,
+        spec: Box<PlannedOpenSpec>,
         /// Provisional UI snapshot emitted immediately while I/O opens in the background.
-        provisional_snap: TrackTransitionSnapshot,
+        provisional_snap: Box<TrackTransitionSnapshot>,
         /// Whether ReplayGain telemetry should be recalculated upon commit.
         include_replay_gain: bool,
     },
@@ -76,8 +79,8 @@ struct CoordInner {
     dispatch_lock: Mutex<()>,
     /// Serializes standby prewarm candidate evaluation.
     prewarm_lock: Mutex<()>,
-    /// Deduplication key for the last scheduled prewarm: `(prewarm_epoch, deck_id, open_gen, item_id, source, retried)`.
-    last_prewarm: Mutex<Option<(u64, usize, u64, i64, String, bool)>>,
+    /// Deduplication key for the last scheduled prewarm.
+    last_prewarm: Mutex<Option<PrewarmDedupKey>>,
     /// Deduplication key for an in-flight auto-advance open: `(deck_id, open_gen, seek_epoch)`.
     auto_advance_inflight: Mutex<Option<(usize, u64, u64)>>,
     /// Indicates whether [`ControlCoordinator::shutdown`] has been invoked.
@@ -355,7 +358,7 @@ impl ControlCoordinator {
                     };
                     (
                         rem.is_some(),
-                        ply.music_manager.current_index() as i64,
+                        ply.music_manager.current_index(),
                         spec,
                         prov,
                     )
@@ -452,7 +455,7 @@ impl ControlCoordinator {
         let idx = self.inner.engine.exec(move |ply| {
             ply.music_manager.clear_queue(keep_current);
             ply.music_manager.inner.sync_planned_index_to_current();
-            ply.music_manager.current_index() as i64
+            ply.music_manager.current_index()
         })?;
         if keep_current {
             self.schedule_prewarm();
@@ -496,7 +499,7 @@ impl ControlCoordinator {
             if prev != enabled {
                 ply.music_manager.set_shuffle(enabled);
                 ply.music_manager.inner.sync_planned_index_to_current();
-                Some(ply.music_manager.current_index() as i64)
+                Some(ply.music_manager.current_index())
             } else {
                 None
             }
@@ -534,8 +537,8 @@ impl ControlCoordinator {
                         self.inner.bump_prewarm_epoch();
                         self.schedule_prewarm();
                     }
-                    (self.inner.on_async_commit)(snap.clone());
-                    return Ok(Some(snap));
+                    (self.inner.on_async_commit)((*snap).clone());
+                    return Ok(Some(*snap));
                 }
                 PlannedDispatch::NeedOpen {
                     spec,
@@ -544,10 +547,10 @@ impl ControlCoordinator {
                 } => {
                     let epoch = self.inner.bump_epochs();
                     let w = OpenWaiter::new();
-                    (self.inner.on_async_commit)(provisional_snap);
+                    (self.inner.on_async_commit)(*provisional_snap);
                     self.inner.submit_open_spec(
                         epoch,
-                        spec,
+                        *spec,
                         false,
                         include_meta,
                         include_replay_gain,
@@ -598,7 +601,7 @@ impl ControlCoordinator {
                     let mut snap = capture_track_snapshot(ply, q_changed, include_meta, true);
                     snap.emit_shuffle = true;
                     Ok(PlannedDispatch::Immediate {
-                        snap,
+                        snap: Box::new(snap),
                         needs_prewarm: false,
                     })
                 }
@@ -608,7 +611,7 @@ impl ControlCoordinator {
                     let mut snap = capture_track_snapshot(ply, q_changed, include_meta, true);
                     snap.emit_shuffle = true;
                     Ok(PlannedDispatch::Immediate {
-                        snap,
+                        snap: Box::new(snap),
                         needs_prewarm: true,
                     })
                 }
@@ -616,7 +619,7 @@ impl ControlCoordinator {
                     let provisional_snap = capture_provisional_track_snapshot(ply, q_changed, true);
                     Ok(PlannedDispatch::NeedOpen {
                         spec,
-                        provisional_snap,
+                        provisional_snap: Box::new(provisional_snap),
                         include_replay_gain: true,
                     })
                 }
@@ -641,7 +644,7 @@ impl ControlCoordinator {
                 PlanOutcome::Immediate(Ok(())) => {
                     let snap = capture_track_snapshot(ply, false, include_meta, false);
                     Ok(PlannedDispatch::Immediate {
-                        snap,
+                        snap: Box::new(snap),
                         needs_prewarm: false,
                     })
                 }
@@ -650,7 +653,7 @@ impl ControlCoordinator {
                     let _ = ply.recalculate_and_apply_replay_gain();
                     let snap = capture_track_snapshot(ply, false, include_meta, false);
                     Ok(PlannedDispatch::Immediate {
-                        snap,
+                        snap: Box::new(snap),
                         needs_prewarm: true,
                     })
                 }
@@ -658,7 +661,7 @@ impl ControlCoordinator {
                     let provisional_snap = capture_provisional_track_snapshot(ply, false, false);
                     Ok(PlannedDispatch::NeedOpen {
                         spec,
-                        provisional_snap,
+                        provisional_snap: Box::new(provisional_snap),
                         include_replay_gain: false,
                     })
                 }
@@ -675,7 +678,7 @@ impl ControlCoordinator {
                 PlanOutcome::Immediate(Ok(())) => {
                     let snap = capture_track_snapshot(ply, false, include_meta, false);
                     Ok(PlannedDispatch::Immediate {
-                        snap,
+                        snap: Box::new(snap),
                         needs_prewarm: false,
                     })
                 }
@@ -684,7 +687,7 @@ impl ControlCoordinator {
                     let _ = ply.recalculate_and_apply_replay_gain();
                     let snap = capture_track_snapshot(ply, false, include_meta, false);
                     Ok(PlannedDispatch::Immediate {
-                        snap,
+                        snap: Box::new(snap),
                         needs_prewarm: true,
                     })
                 }
@@ -692,7 +695,7 @@ impl ControlCoordinator {
                     let provisional_snap = capture_provisional_track_snapshot(ply, false, false);
                     Ok(PlannedDispatch::NeedOpen {
                         spec,
-                        provisional_snap,
+                        provisional_snap: Box::new(provisional_snap),
                         include_replay_gain: false,
                     })
                 }
@@ -889,9 +892,7 @@ impl CoordInner {
         let _guard = lock_unpoisoned(&self.prewarm_lock);
         let p_epoch = self.prewarm_epoch.load(Ordering::Acquire);
         let Ok(candidate) = self.engine.exec(|ply| {
-            let Some((_idx, item)) = ply.music_manager.inner.expected_prewarm_target() else {
-                return None;
-            };
+            let (_idx, item) = ply.music_manager.inner.expected_prewarm_target()?;
             if ply.music_manager.inner.standby_is_ready_for(&item) {
                 return None;
             }
@@ -922,10 +923,9 @@ impl CoordInner {
                     && og == active_open_gen
                     && id == item.id
                     && src == &item.source
+                    && (!retry_if_failed || retried)
                 {
-                    if !retry_if_failed || retried {
-                        return;
-                    }
+                    return;
                 }
             }
             *last = Some((
@@ -1367,7 +1367,7 @@ impl CoordInner {
                         let include_rg = job.include_replay_gain;
 
                         enum CommitResult {
-                            Committed(Option<Box<StreamingDeck>>, TrackTransitionSnapshot),
+                            Committed(Option<Box<StreamingDeck>>, Box<TrackTransitionSnapshot>),
                             Unused(Box<StreamingDeck>),
                             EngineErr,
                         }
@@ -1467,7 +1467,7 @@ impl CoordInner {
                                 match exec_res {
                                     Ok(Ok((displaced_opt, snap))) => {
                                         (self.on_async_commit)(snap.clone());
-                                        CommitResult::Committed(displaced_opt, snap)
+                                        CommitResult::Committed(displaced_opt, Box::new(snap))
                                     }
                                     Ok(Err(unused_deck)) => CommitResult::Unused(unused_deck),
                                     Err(_) => CommitResult::EngineErr,
@@ -1487,7 +1487,7 @@ impl CoordInner {
                                     reaper.reap_value(displaced);
                                 }
                                 if let Some(ref w) = waiter {
-                                    w.resolve(Ok(Some(snap)));
+                                    w.resolve(Ok(Some(*snap)));
                                 } else {
                                     self.schedule_prewarm(false);
                                 }

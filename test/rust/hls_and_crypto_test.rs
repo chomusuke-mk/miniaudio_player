@@ -197,9 +197,9 @@ fn test_real_hls_fixture_playlist_and_ts_segments() {
         } => {
             assert!(!is_live);
             assert_eq!(media_sequence, 0);
-            assert!(target_duration >= 8.0 && target_duration <= 12.0);
+            assert!((8.0..=12.0).contains(&target_duration));
             assert_eq!(segments.len(), 19);
-            assert!(total_duration_seconds >= 178.0 && total_duration_seconds <= 183.0);
+            assert!((178.0..=183.0).contains(&total_duration_seconds));
 
             for seg in &segments {
                 let ts_path = FixtureResolver::resolve(&format!("hls/{}", seg.uri));
@@ -296,6 +296,26 @@ pack_b.ts\n\
     assert_eq!(
         resolve_hls_uri("http://127.0.0.1:8080/live.m3u8", "https://other.host/seg.ts"),
         "https://other.host/seg.ts"
+    );
+    assert_eq!(
+        resolve_hls_uri(r"P:\music\hls\master.m3u8", "seg0.ts"),
+        r"P:\music\hls\seg0.ts"
+    );
+    assert_eq!(
+        resolve_hls_uri(r"P:\music\hls\master.m3u8", r"sub\seg0.ts"),
+        r"P:\music\hls\sub\seg0.ts"
+    );
+    assert_eq!(
+        resolve_hls_uri(r"P:\music\hls\master.m3u8", r"C:\abs\seg0.ts"),
+        r"C:\abs\seg0.ts"
+    );
+    assert_eq!(
+        resolve_hls_uri(r"\\server\share\hls\master.m3u8", "seg0.ts"),
+        r"\\server\share\hls\seg0.ts"
+    );
+    assert_eq!(
+        resolve_hls_uri("/tmp/hls/master.m3u8", "seg0.ts"),
+        "/tmp/hls/seg0.ts"
     );
 }
 
@@ -960,7 +980,7 @@ fn test_problems2_e9_hls_vod_block_lookahead_and_segment_seek() {
         deck.render_pcm(out.as_mut_ptr(), 1024);
         let pos = deck.position_ms.load(Ordering::Relaxed);
         let peak = out.iter().fold(0.0f32, |m, &x| m.max(x.abs()));
-        if peak > 0.001 && pos >= 118_000 && pos <= 123_000 {
+        if peak > 0.001 && (118_000..=123_000).contains(&pos) {
             heard = true;
             break;
         }

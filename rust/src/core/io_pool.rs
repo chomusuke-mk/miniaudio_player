@@ -164,7 +164,7 @@ pub enum IoOpenOutcome {
     Failed(i32, Option<String>),
 }
 
-/// Completed job delivered to [`ControlCoordinator`] handlers.
+/// Completed job delivered to [`crate::core::control_coordinator::ControlCoordinator`] handlers.
 pub enum IoCompletion {
     /// Completion of a foreground [`ActiveOpenJob`].
     Active {
@@ -774,7 +774,7 @@ impl IoWorkerPool {
                 .local_prewarm
                 .as_ref()
                 .into_iter()
-                .chain(guard.net_prewarm.as_ref().into_iter())
+                .chain(guard.net_prewarm.as_ref())
                 .any(|q| {
                     q.job.item.id == job.item.id
                         && q.job.item.source == job.item.source
@@ -983,6 +983,7 @@ impl IoWorkerPool {
             NextPoolWork::Active(job) => {
                 self.active_opens_executed.fetch_add(1, Ordering::Relaxed);
                 let epoch = job.epoch;
+                let prebuffer_pcm = job.seek_ms.unwrap_or(0) <= 0;
                 let outcome = Self::run_open(
                     &job.item,
                     job.custom_factory.as_ref(),
@@ -990,7 +991,7 @@ impl IoWorkerPool {
                     &job.template,
                     &job.cancel,
                     &self.shutdown_token,
-                    true,
+                    prebuffer_pcm,
                 );
                 self.finish_inflight_active(lane, epoch);
 
@@ -1034,11 +1035,13 @@ impl IoWorkerPool {
                             }
                         }
                         IoOpenOutcome::Opened(deck) => {
-                            deck.wait_for_initial_pcm(
-                                4096,
-                                Duration::from_millis(180),
-                                Some(&active_job.cancel),
-                            );
+                            if active_job.seek_ms.unwrap_or(0) <= 0 {
+                                deck.wait_for_initial_pcm(
+                                    4096,
+                                    Duration::from_millis(180),
+                                    Some(&active_job.cancel),
+                                );
+                            }
                             if active_job.cancel.is_cancelled()
                                 || self.shutdown_token.is_cancelled()
                             {

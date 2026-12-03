@@ -337,7 +337,7 @@ impl WavpackReader {
         loop {
             let block_offset = self
                 .source
-                .seek(SeekFrom::Current(0))
+                .stream_position()
                 .map_err(SymphoniaError::IoError)?;
 
             if let Some(end) = self.audio_end {

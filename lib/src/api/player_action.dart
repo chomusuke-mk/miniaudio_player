@@ -1158,6 +1158,9 @@ class PlayerAction<T> {
           );
           _player._activeRecordingFormat = effectiveEncoding;
           _player._activeRecordingIsOpfs = true;
+          _player.state._recordedDuration = Duration.zero;
+          _player.state._recordingSource = source;
+          _player.state._isRecording = true;
         } catch (e) {
           MapLogger.error('Failed to start Web OPFS recording: $e');
           throw MiniaudioPlayerException.fromRustError(
@@ -1188,6 +1191,9 @@ class PlayerAction<T> {
         );
         _player._activeRecordingFormat = effectiveEncoding;
         _player._activeRecordingIsOpfs = false;
+        _player.state._recordedDuration = Duration.zero;
+        _player.state._recordingSource = source;
+        _player.state._isRecording = true;
       } catch (e) {
         MapLogger.error('Failed to start native recording: $e');
         throw MiniaudioPlayerException.fromRustError(
@@ -1249,6 +1255,9 @@ class PlayerAction<T> {
         format: _player._activeRecordingFormat,
         isOpfs: _player._activeRecordingIsOpfs,
       );
+      _player.state._recordedDuration = result.duration;
+      _player.state._isRecording = false;
+      _player.state._recordingSource = null;
       MapLogger.info(
         'Recording stopped (path="${result.path}", durationMs=${result.duration.inMilliseconds}, '
         'bytes=${result.bytesWritten}, droppedFrames=${result.droppedFrames})',

@@ -122,7 +122,7 @@ impl EngineUiSnapshots {
             buffered_end_ms: AtomicI64::new(0),
             is_buffering: AtomicBool::new(active_deck.is_buffering.load(Ordering::Relaxed)),
             has_buffered_range: AtomicBool::new(false),
-            current_index: AtomicI64::new(ply.music_manager.current_index() as i64),
+            current_index: AtomicI64::new(ply.music_manager.current_index()),
             queue_version: AtomicU64::new(
                 ply.music_manager
                     .inner
@@ -960,6 +960,11 @@ fn tick_music_lifecycle(
     }
 
     if xfade_done {
+        let pending_open = ply
+            .music_manager
+            .inner
+            .pending_open_active
+            .load(Ordering::Acquire);
         let to_deck = ply
             .music_manager
             .inner
@@ -975,6 +980,7 @@ fn tick_music_lifecycle(
         } else {
             &mut ply.music_manager.inner.deck_a
         };
+        let from_item_id = from_slot.queue_item_id;
         from_slot.stop();
         from_slot.clear_queue_item_assignment();
 
@@ -983,10 +989,26 @@ fn tick_music_lifecycle(
             .inner
             .crossfade_target_id
             .swap(-1, Ordering::AcqRel);
-        if target_id >= 0 {
-            let new_idx_opt = read_unpoisoned(&ply.music_manager.inner.queue)
-                .iter()
-                .position(|it| it.id == target_id);
+        if !pending_open && target_id >= 0 {
+            let q = read_unpoisoned(&ply.music_manager.inner.queue);
+            let cur_idx = ply
+                .music_manager
+                .inner
+                .current_index
+                .load(Ordering::Relaxed);
+            let cur_item_id = if cur_idx >= 0 {
+                q.get(cur_idx as usize).map(|it| it.id)
+            } else {
+                None
+            };
+            let cursor_matches_xfade = cur_item_id == Some(target_id)
+                || (from_item_id.is_some() && cur_item_id == from_item_id);
+            let new_idx_opt = if cursor_matches_xfade {
+                q.iter().position(|it| it.id == target_id)
+            } else {
+                None
+            };
+            drop(q);
             if let Some(new_idx) = new_idx_opt {
                 ply.music_manager
                     .inner
@@ -1003,7 +1025,9 @@ fn tick_music_lifecycle(
 
         hint_state.last_prewarm_hint_key = None;
         hint_state.last_auto_advance_key = None;
-        let _ = hint_tx.try_send(RtControlHint::PrewarmNeeded);
+        if !pending_open {
+            let _ = hint_tx.try_send(RtControlHint::PrewarmNeeded);
+        }
         notices.push(RtEngineNotice::IsCrossfading(false));
     }
 
@@ -1260,6 +1284,7 @@ impl EngineActorHandle {
     /// Configures the engine with `sample_rate`, `channels`, `period_size`, `max_voices`,
     /// `max_ram_bytes`, `device_trigger`, `pause_on_device_change`, `visualizer_source`, and
     /// `initial_outputs`.
+    #[allow(clippy::too_many_arguments)]
     pub fn spawn(
         sample_rate: u32,
         channels: u32,

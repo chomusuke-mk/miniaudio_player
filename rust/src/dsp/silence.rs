@@ -391,9 +391,8 @@ impl SilenceDetector {
         } else {
             output[dst_start..dst_start + self.channels].copy_from_slice(frame);
         }
-        for c in 0..self.channels.min(8) {
-            self.last_sample[c] = frame[c];
-        }
+        let keep = self.channels.min(8);
+        self.last_sample[..keep].copy_from_slice(&frame[..keep]);
         *out_pos += 1;
     }
 

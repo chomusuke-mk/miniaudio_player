@@ -3001,6 +3001,24 @@ impl DecoderWorker {
         let _ = wait_timeout_unpoisoned(cvar, guard, Duration::from_millis(timeout_ms));
     }
 
+    /// Blocks while the deck remains in `STATE_STOPPED`, checking both before and after
+    /// acquiring `self.wake` to avoid lost-wakeup races on `play()` / `pause()` transitions.
+    fn wait_for_wake_while_stopped(&self, timeout_ms: u64) {
+        if !self.running.load(Ordering::Acquire)
+            || self.state.load(Ordering::Acquire) != STATE_STOPPED
+        {
+            return;
+        }
+        let (lock, cvar) = &*self.wake;
+        let guard = lock_unpoisoned(lock);
+        if !self.running.load(Ordering::Acquire)
+            || self.state.load(Ordering::Acquire) != STATE_STOPPED
+        {
+            return;
+        }
+        let _ = wait_timeout_unpoisoned(cvar, guard, Duration::from_millis(timeout_ms));
+    }
+
     /// Returns the number of free sample slots available in the `rtrb` audio producer.
     fn available_producer_slots(&self) -> usize {
         self.producer_arc
@@ -3977,15 +3995,14 @@ impl DecoderWorker {
 
         let flac_head = if let Some(h) = head_bytes.get(..first_frame as usize) {
             h.to_vec()
-        } else if let Some(fp) = head_bytes.windows(4).position(|w| w == b"fLaC") {
+        } else {
+            let fp = head_bytes.windows(4).position(|w| w == b"fLaC")?;
             let si = head_bytes.get(fp + 8..fp + 42)?;
             let mut v = Vec::with_capacity(42);
             v.extend_from_slice(b"fLaC");
             v.extend_from_slice(&[0x80, 0x00, 0x00, 0x22]);
             v.extend_from_slice(si);
             v
-        } else {
-            return None;
         };
 
         let mut chosen: Option<(u64, u64, i64)> = None;
@@ -4857,6 +4874,7 @@ impl DecoderWorker {
 
     /// Reads `len` bytes starting at `offset` from `session` (using RAM cache when `cached_only`
     /// or probe cache otherwise) and scans FLAC frame headers using `sr`, `min_bs`, `max_bs`, and `dur_ms`.
+    #[allow(clippy::too_many_arguments)]
     fn scan_flac_frames_at(
         session: &StreamSession,
         offset: u64,
@@ -5506,7 +5524,7 @@ impl DecoderWorker {
 
             let cur_state = PlaybackState::from_i32(self.state.load(Ordering::Relaxed));
             if cur_state == PlaybackState::Stopped {
-                self.wait_for_wake(30);
+                self.wait_for_wake_while_stopped(30);
                 continue;
             }
             if cur_state == PlaybackState::Paused && self.available_producer_slots() < 2048 {
@@ -5686,7 +5704,7 @@ pub struct StreamingDeck {
     pub seek_request_ms: Arc<AtomicI64>,
     /// Monotonic counter generating non-zero 24-bit seek generation tags.
     pub seek_counter: Arc<AtomicU64>,
-    /// Packed `(generation << 40) | target_ms` seek mailbox shared with [`DecoderWorker`].
+    /// Packed `(generation << 40) | target_ms` seek mailbox shared with `DecoderWorker`.
     pub seek_packed: Arc<AtomicU64>,
     /// Monotonic epoch incremented on seek/stop/open to reject stale seek completions.
     pub seek_epoch: Arc<AtomicU64>,
@@ -5699,11 +5717,11 @@ pub struct StreamingDeck {
     /// Abort flag shared with the active network/HLS streaming thread.
     pub network_streamer_abort: Arc<AtomicBool>,
 
-    /// Controls lifetime of the background [`DecoderWorker`] thread.
+    /// Controls lifetime of the background `DecoderWorker` thread.
     pub decoder_running: Arc<AtomicBool>,
-    /// Condition variable waking the background [`DecoderWorker`] thread.
+    /// Condition variable waking the background `DecoderWorker` thread.
     pub decoder_wake: Arc<(Mutex<bool>, Condvar)>,
-    /// Join handle for the background [`DecoderWorker`] thread, if spawned.
+    /// Join handle for the background `DecoderWorker` thread, if spawned.
     pub decoder_thread: Option<JoinHandle<()>>,
     /// Monotonic counter incremented on every source open to invalidate stale async opens/seeks.
     pub open_generation: Arc<AtomicU64>,
@@ -5715,9 +5733,12 @@ pub struct StreamingDeck {
 unsafe impl Send for StreamingDeck {}
 unsafe impl Sync for StreamingDeck {}
 
+/// Header + trailing metadata slice `(head_bytes, tail_data, boundary)` extracted from seekable media.
+type SeekableHeadAndTail = (Vec<u8>, Option<(Vec<u8>, Option<u64>)>, BoundaryInfo);
+
 impl StreamingDeck {
     /// Creates a live playback deck targeting `target_sample_rate`, `target_channels`, and
-    /// `period_size` frames, spawning its background [`DecoderWorker`] thread.
+    /// `period_size` frames, spawning its background `DecoderWorker` thread.
     ///
     /// # Errors
     ///
@@ -7198,7 +7219,7 @@ impl StreamingDeck {
     fn extract_seekable_head_and_tail<R: Read + Seek>(
         reader: &mut R,
         total_size: i64,
-    ) -> (Vec<u8>, Option<(Vec<u8>, Option<u64>)>, BoundaryInfo) {
+    ) -> SeekableHeadAndTail {
         let init_cap = 65536usize.min(total_size.max(0) as usize).max(16);
         let mut initial_buf = vec![0u8; init_cap];
         let _ = reader.seek(SeekFrom::Start(0));
@@ -7498,7 +7519,7 @@ impl StreamingDeck {
     }
 
     /// Zero-copy memory decoder transferring ownership of `data` directly to a shared
-    /// [`SharedMemSource`], using optional `hint_ext`.
+    /// `SharedMemSource`, using optional `hint_ext`.
     pub fn open_memory_owned_with_hint(&mut self, data: Vec<u8>, hint_ext: Option<&str>) -> i32 {
         let _ = self.begin_open();
         self.open_generation.fetch_add(1, Ordering::AcqRel);
@@ -8383,7 +8404,7 @@ impl StreamingDeck {
         }
     }
 
-    /// Returns a zero-cost snapshot of the current track's [`RustAudioInfo`].
+    /// Returns a zero-cost snapshot of the current track's [`crate::api::types::RustAudioInfo`].
     pub fn get_audio_info(&self) -> crate::api::types::RustAudioInfo {
         let dur_ms = self.duration_ms.load(Ordering::Relaxed);
         let sr = self.sample_rate.load(Ordering::Relaxed);
@@ -8431,7 +8452,7 @@ impl StreamingDeck {
         }
     }
 
-    /// Parses and caches the full [`RustAudioMetadata`] for the currently opened source.
+    /// Parses and caches the full [`crate::api::types::RustAudioMetadata`] for the currently opened source.
     ///
     /// Invoked only when `metadata` is explicitly requested (`analyzeAudio(metadata: true)` or
     /// `player.state.metadataEnabled == true`). Subsequent calls with the same `(flush_generation, meta_version)`
@@ -8510,7 +8531,7 @@ impl StreamingDeck {
             || m.icy.is_some()
     }
 
-    /// Transitions the deck into `STATE_PLAYING`, clearing aborts/EOF and waking [`DecoderWorker`].
+    /// Transitions the deck into `STATE_PLAYING`, clearing aborts/EOF and waking `DecoderWorker`.
     pub fn play(&mut self) -> i32 {
         let cur = self.state.load(Ordering::Relaxed);
         crate::map_log!(3, "[DECK] deck_id={} play() (current_state={})", self.deck_id, cur);
@@ -8533,7 +8554,9 @@ impl StreamingDeck {
             },
         );
 
-        let (_, cvar) = &*self.decoder_wake;
+        let (lock, cvar) = &*self.decoder_wake;
+        let _guard = lock_unpoisoned(lock);
+        drop(_guard);
         cvar.notify_all();
 
         MAP_SUCCESS
@@ -8554,7 +8577,9 @@ impl StreamingDeck {
             },
         );
 
-        let (_, cvar) = &*self.decoder_wake;
+        let (lock, cvar) = &*self.decoder_wake;
+        let _guard = lock_unpoisoned(lock);
+        drop(_guard);
         cvar.notify_all();
 
         MAP_SUCCESS
@@ -8980,6 +9005,21 @@ impl StreamingDeck {
         max_wait: std::time::Duration,
         cancel: Option<&CancelToken>,
     ) {
+        if self
+            .state
+            .compare_exchange(
+                STATE_STOPPED,
+                STATE_PAUSED,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            )
+            .is_ok()
+        {
+            let (lock, cvar) = &*self.decoder_wake;
+            let _guard = lock_unpoisoned(lock);
+            drop(_guard);
+            cvar.notify_all();
+        }
         let deadline = MonotonicInstant::now() + max_wait;
         while self.buffered_audio_frames() < min_frames {
             if self.decoder_eof.load(Ordering::Acquire)
@@ -10266,9 +10306,16 @@ impl DualSource {
     /// Pauses the active deck (and standby deck if crossfading) and sets `playback_state` to `Paused`.
     pub fn pause(&mut self) {
         crate::map_log!(4, "[DUAL_SOURCE] pause()");
-        self.pending_open_active.store(false, Ordering::Release);
+        let was_pending_open = self.pending_open_active.swap(false, Ordering::AcqRel);
         self.pending_open_seek_ms.store(0, Ordering::Release);
         self.pending_auto_advance_prev_index.store(-1, Ordering::Release);
+        if was_pending_open
+            && (self.crossfade.is_active()
+                || self.crossfade_completed_flag.load(Ordering::Acquire)
+                || self.crossfade_target_id.load(Ordering::Acquire) >= 0)
+        {
+            self.abort_active_crossfade();
+        }
         self.active_deck_mut().pause();
         if self.crossfade.is_active() || self.crossfade_target_id.load(Ordering::Acquire) >= 0 {
             self.standby_deck_mut().pause();

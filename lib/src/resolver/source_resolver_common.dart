@@ -314,9 +314,22 @@ String buildFlutterWebAssetUrl(
 /// Throws a [FormatException] for malformed or empty `file://` URIs, or an
 /// [UnsupportedError] for non-`localhost` authorities on non-Windows targets.
 String resolveFileUriToPath(String rawUri, {required bool isWindows}) {
-  final trimmed = rawUri.trim();
+  var normalized = rawUri.trim();
+  if (isWindows) {
+    final driveMatch = RegExp(
+      r'^file://([a-zA-Z]:)([\\/].*)$',
+      caseSensitive: false,
+    ).firstMatch(normalized);
+    if (driveMatch != null) {
+      normalized =
+          'file:///${driveMatch.group(1)!}${driveMatch.group(2)!.replaceAll('\\', '/')}';
+    } else if (normalized.toLowerCase().startsWith('file:///')) {
+      normalized =
+          'file:///${normalized.substring(8).replaceAll('\\', '/')}';
+    }
+  }
   // Preserve literal '#' as part of the filename instead of a URI fragment.
-  final sanitized = trimmed.replaceAll('#', '%23');
+  final sanitized = normalized.replaceAll('#', '%23');
   final parsed = Uri.tryParse(sanitized);
   if (parsed == null || parsed.scheme.toLowerCase() != 'file') {
     throw FormatException(

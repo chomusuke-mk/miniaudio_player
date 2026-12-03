@@ -1766,6 +1766,9 @@ pub enum BufferedBoundaryKind {
     ExactFrames(Vec<(u64, i64)>),
 }
 
+/// Cached `(r_start, r_end, is_eof, start_ms, end_ms)` boundary scan window.
+type MappedWindowCache = Option<(u64, u64, bool, i64, i64)>;
+
 /// Coordinates the three independent [`StreamBuffer`] instances (`Head`, `Body`, `Metadata`)
 /// for an active media stream.
 #[derive(Clone)]
@@ -1821,7 +1824,7 @@ pub struct StreamSession {
     /// Container framing configuration used to snap `[start_ms, end_ms]` to complete in-RAM units.
     boundary_kind: Arc<RwLock<BufferedBoundaryKind>>,
     /// Cached `(r_start, r_end, is_eof, start_ms, end_ms)` from the most recent boundary scan.
-    last_mapped_window: Arc<Mutex<Option<(u64, u64, bool, i64, i64)>>>,
+    last_mapped_window: Arc<Mutex<MappedWindowCache>>,
     /// When `true`, non-Range streams that fit in `Body` disable the 30s lookahead cap so the full track stays in RAM.
     full_file_prefetch: Arc<AtomicBool>,
     /// Monotonic counter incremented on non-Range forward/backward HTTP stream drain chunks so `read_blocking` stays alive while draining.
@@ -3965,12 +3968,12 @@ impl StreamSession {
         (start_ms, end_ms)
     }
 
-    /// Creates a [`DemuxedStreamReader`] over this `StreamSession`.
+    /// Creates a [`super::demux_reader::DemuxedStreamReader`] over this `StreamSession`.
     pub fn create_reader(&self) -> super::demux_reader::DemuxedStreamReader {
         super::demux_reader::DemuxedStreamReader::new(self.clone())
     }
 
-    /// Creates a [`DemuxedStreamReader`] rooted at physical stream offset `base_offset`.
+    /// Creates a [`super::demux_reader::DemuxedStreamReader`] rooted at physical stream offset `base_offset`.
     pub fn create_reader_at(&self, base_offset: u64) -> super::demux_reader::DemuxedStreamReader {
         super::demux_reader::DemuxedStreamReader::new_at(self.clone(), base_offset)
     }

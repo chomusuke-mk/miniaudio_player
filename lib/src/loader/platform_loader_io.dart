@@ -1,11 +1,16 @@
+import 'dart:convert';
 import 'dart:ffi' as ffi;
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
+import 'package:meta/meta.dart' show visibleForTesting;
 import 'package:path/path.dart' as p;
 
 import '../api/logger.dart';
 import '../rust/frb_generated.dart';
+
+const _nativeAssetId = 'package:miniaudio_player/miniaudio_player';
 
 /// Resolves and opens the native `miniaudio_player` dynamic library across all
 /// Dart and Flutter execution environments.
@@ -28,7 +33,7 @@ Future<ExternalLibrary?> resolvePlatformExternalLibrary({
   final libName = _platformLibraryFileName();
 
   // 2. Probe Native Assets hook & AOT bundle locations in deterministic order.
-  for (final candidatePath in _nativeAssetCandidatePaths(libName)) {
+  for (final candidatePath in await _nativeAssetCandidatePaths(libName)) {
     final file = File(candidatePath);
     if (!file.existsSync()) continue;
     try {
@@ -53,7 +58,7 @@ Future<ExternalLibrary?> resolvePlatformExternalLibrary({
 
 /// Builds an ordered list of candidate filesystem paths for [libName] based on
 /// whether the current process is an AOT bundle or a test/JIT VM runner.
-List<String> _nativeAssetCandidatePaths(String libName) {
+Future<List<String>> _nativeAssetCandidatePaths(String libName) async {
   final paths = <String>[];
   var isFlutterTester = false;
 
@@ -64,7 +69,10 @@ List<String> _nativeAssetCandidatePaths(String libName) {
     final exeName = p.basename(resolvedExe.path).toLowerCase();
     isFlutterTester =
         exeName == 'flutter_tester' || exeName == 'flutter_tester.exe';
-    final isDartVm = exeName == 'dart' || exeName == 'dart.exe';
+    final isDartVm = exeName == 'dart' ||
+        exeName == 'dart.exe' ||
+        exeName == 'dartvm' ||
+        exeName == 'dartvm.exe';
     if (!isFlutterTester && !isDartVm) {
       if (!Platform.isAndroid) {
         final exeDir = resolvedExe.parent.path;
@@ -109,48 +117,317 @@ List<String> _nativeAssetCandidatePaths(String libName) {
     );
   }
 
-  final dartToolLib = p.join('.dart_tool', 'lib', libName);
-  final parentDartToolLib = p.join('..', '.dart_tool', 'lib', libName);
-  final flutterNativeAssetsLib = p.join(
-    'build',
-    'native_assets',
-    Platform.operatingSystem,
-    libName,
-  );
-  final parentFlutterNativeAssetsLib = p.join(
-    '..',
-    'build',
-    'native_assets',
-    Platform.operatingSystem,
-    libName,
-  );
+  final roots = await _resolveSearchRoots();
 
-  // B & C. Prioritize the directory actively written by the current test/JIT runner
-  // (`flutter_tester` writes `build/native_assets/<os>/`; `dart` writes `.dart_tool/lib/`).
-  if (isFlutterTester) {
-    paths.add(flutterNativeAssetsLib);
-    paths.add(parentFlutterNativeAssetsLib);
-    paths.add(dartToolLib);
-    paths.add(parentDartToolLib);
-  } else {
-    paths.add(dartToolLib);
-    paths.add(parentDartToolLib);
-    paths.add(flutterNativeAssetsLib);
-    paths.add(parentFlutterNativeAssetsLib);
+  void addDartNativeAssets(String root) {
+    paths.addAll(
+      resolveNativeAssetsManifestPaths(
+        File(p.join(root, '.dart_tool', 'native_assets.yaml')),
+      ),
+    );
+    paths.addAll(
+      resolveHooksRunnerLibraryPaths(
+        Directory(p.join(root, '.dart_tool')),
+        libName,
+      ),
+    );
+    paths.add(p.join(root, '.dart_tool', 'lib', libName));
   }
 
-  // D. Local workspace cargo target fallbacks (for direct cargo builds without hooks).
-  for (final prefix in ['', '..']) {
-    for (final profile in ['release', 'debug']) {
-      paths.add(
-        prefix.isEmpty
-            ? p.join('rust', 'target', profile, libName)
-            : p.join(prefix, 'rust', 'target', profile, libName),
-      );
+  void addFlutterNativeAssets(String root) {
+    paths.add(
+      p.join(root, 'build', 'native_assets', Platform.operatingSystem, libName),
+    );
+    paths.addAll(
+      resolveNativeAssetsManifestPaths(
+        File(
+          p.join(
+            root,
+            'build',
+            'native_assets',
+            Platform.operatingSystem,
+            'native_assets.json',
+          ),
+        ),
+      ),
+    );
+  }
+
+  // B & C. Prioritize the directory actively written by the current test/JIT runner
+  // (`flutter_tester` writes `build/native_assets/<os>/`; `dart` writes
+  // `.dart_tool/native_assets.yaml`, `.dart_tool/hooks_runner/`, or `.dart_tool/lib/`).
+  if (isFlutterTester) {
+    for (final root in roots) {
+      addFlutterNativeAssets(root);
+    }
+    for (final root in roots) {
+      addDartNativeAssets(root);
+    }
+  } else {
+    for (final root in roots) {
+      addDartNativeAssets(root);
+    }
+    for (final root in roots) {
+      addFlutterNativeAssets(root);
     }
   }
 
-  return paths;
+  // D. Local workspace cargo target fallbacks (for direct cargo builds without hooks).
+  for (final root in roots) {
+    for (final profile in ['release', 'debug']) {
+      paths.add(p.join(root, 'rust', 'target', profile, libName));
+    }
+  }
+
+  final deduped = <String>[];
+  final seen = <String>{};
+  for (final candidate in paths) {
+    final key = p.canonicalize(candidate);
+    if (seen.add(key)) {
+      deduped.add(candidate);
+    }
+  }
+  return deduped;
+}
+
+/// Resolves ordered, deduplicated workspace search roots from the current
+/// isolate's package configuration and working directory.
+Future<List<String>> _resolveSearchRoots() async {
+  final rawRoots = <String>[];
+  try {
+    final pkgConfigUri = await Isolate.packageConfig;
+    if (pkgConfigUri != null && pkgConfigUri.isScheme('file')) {
+      final parentDir = File.fromUri(pkgConfigUri).parent;
+      final rootDir = p.basename(parentDir.path).toLowerCase() == '.dart_tool'
+          ? parentDir.parent
+          : parentDir;
+      rawRoots.add(rootDir.path);
+    }
+  } catch (e) {
+    MapLogger.debug(
+      'Could not resolve Isolate.packageConfig while probing native library roots: $e',
+    );
+  }
+  rawRoots.add(Directory.current.path);
+  rawRoots.add(Directory.current.parent.path);
+
+  final roots = <String>[];
+  final seen = <String>{};
+  for (final dir in rawRoots) {
+    final key = p.canonicalize(dir);
+    if (seen.add(key)) {
+      roots.add(dir);
+    }
+  }
+  return roots;
+}
+
+/// Parses a Dart/Flutter `native_assets.yaml` or `native_assets.json` manifest
+/// and returns candidate file paths for [_nativeAssetId] matching [operatingSystem].
+@visibleForTesting
+List<String> resolveNativeAssetsManifestPaths(
+  File manifestFile, {
+  String? operatingSystem,
+}) {
+  if (!manifestFile.existsSync()) return const <String>[];
+  try {
+    final jsonBody = manifestFile
+        .readAsLinesSync()
+        .where((line) => !line.trimLeft().startsWith('#'))
+        .join('\n');
+    final decoded = jsonDecode(jsonBody);
+    if (decoded is! Map<String, dynamic>) return const <String>[];
+
+    final assetsMap = decoded['native-assets'];
+    if (assetsMap is! Map<String, dynamic>) return const <String>[];
+
+    final os = (operatingSystem ?? Platform.operatingSystem).toLowerCase();
+    final results = <String>[];
+
+    for (final entry in assetsMap.entries) {
+      final targetLower = entry.key.toLowerCase();
+      if (targetLower != os && !targetLower.startsWith('${os}_')) continue;
+
+      final targetAssets = entry.value;
+      if (targetAssets is! Map<String, dynamic>) continue;
+
+      final assetEntry = targetAssets[_nativeAssetId];
+      if (assetEntry is! List<dynamic> || assetEntry.length < 2) continue;
+
+      final linkType = assetEntry[0];
+      final rawLocation = assetEntry[1];
+      if (linkType is! String || rawLocation is! String || rawLocation.isEmpty) {
+        continue;
+      }
+
+      if (linkType == 'absolute') {
+        if (rawLocation.startsWith('file://')) {
+          final uri = Uri.tryParse(rawLocation);
+          if (uri != null && uri.isScheme('file')) {
+            try {
+              results.add(uri.toFilePath(windows: os == 'windows'));
+            } catch (_) {}
+          }
+        } else {
+          results.add(rawLocation);
+        }
+      } else if (linkType == 'relative') {
+        results.add(
+          p.normalize(p.join(manifestFile.parent.path, rawLocation)),
+        );
+      }
+    }
+
+    return results;
+  } catch (e) {
+    MapLogger.debug(
+      'Failed to parse native assets manifest "${manifestFile.path}": $e',
+    );
+    return const <String>[];
+  }
+}
+
+/// Resolves compiled [libName] candidate paths from `.dart_tool/hooks_runner/`
+/// metadata (`output.json`) and non-recursive `shared/.../build/` fallback directories.
+@visibleForTesting
+List<String> resolveHooksRunnerLibraryPaths(
+  Directory dartToolDir,
+  String libName,
+) {
+  if (!dartToolDir.existsSync()) return const <String>[];
+
+  final results = <String>[];
+  final seen = <String>{};
+  final expectedNameLower = libName.toLowerCase();
+
+  void addUnique(String candidate) {
+    if (seen.add(p.canonicalize(candidate))) {
+      results.add(candidate);
+    }
+  }
+
+  // 1. Inspect `.dart_tool/hooks_runner/miniaudio_player/<hash>/output.json`
+  //    (direct subdirectories only).
+  final hookRunsDir = Directory(
+    p.join(dartToolDir.path, 'hooks_runner', 'miniaudio_player'),
+  );
+  if (hookRunsDir.existsSync()) {
+    final recorded = <({String path, DateTime sortTime})>[];
+    try {
+      for (final entity in hookRunsDir.listSync(followLinks: false)) {
+        if (entity is! Directory) continue;
+        final outputFile = File(p.join(entity.path, 'output.json'));
+        if (!outputFile.existsSync()) continue;
+
+        try {
+          final decoded = jsonDecode(outputFile.readAsStringSync());
+          if (decoded is! Map<String, dynamic>) continue;
+
+          final status = decoded['status'];
+          if (status is String && status != 'success') continue;
+
+          final assets = decoded['assets'];
+          if (assets is! List<dynamic>) continue;
+
+          DateTime? parsedTimestamp;
+          final rawTs = decoded['timestamp'];
+          if (rawTs is String) {
+            parsedTimestamp = DateTime.tryParse(rawTs);
+          }
+          final sortTime = parsedTimestamp ?? outputFile.statSync().modified;
+
+          for (final item in assets) {
+            if (item is! Map<String, dynamic>) continue;
+            final encoding = item['encoding'];
+            final assetMap =
+                encoding is Map<String, dynamic> ? encoding : item;
+
+            final id = assetMap['id'];
+            if (id is String && id != _nativeAssetId) continue;
+
+            final rawFile = assetMap['file'];
+            if (rawFile is! String || rawFile.isEmpty) continue;
+
+            String? filePath;
+            if (rawFile.startsWith('file://')) {
+              final uri = Uri.tryParse(rawFile);
+              if (uri != null && uri.isScheme('file')) {
+                try {
+                  filePath = uri.toFilePath();
+                } catch (_) {}
+              }
+            } else {
+              filePath = rawFile;
+            }
+            if (filePath == null) continue;
+            if (p.basename(filePath).toLowerCase() != expectedNameLower) {
+              continue;
+            }
+
+            recorded.add((path: filePath, sortTime: sortTime));
+          }
+        } catch (e) {
+          MapLogger.debug(
+            'Ignoring unreadable hook output "${outputFile.path}": $e',
+          );
+        }
+      }
+    } catch (e) {
+      MapLogger.debug(
+        'Failed scanning hook run directory "${hookRunsDir.path}": $e',
+      );
+    }
+
+    recorded.sort((a, b) => b.sortTime.compareTo(a.sortTime));
+    for (final entry in recorded) {
+      addUnique(entry.path);
+    }
+  }
+
+  // 2. Fallback scan of `.dart_tool/hooks_runner/shared/miniaudio_player/build/`
+  //    (strictly non-recursive to avoid walking `cargo_target/` trees).
+  final sharedBuildDir = Directory(
+    p.join(
+      dartToolDir.path,
+      'hooks_runner',
+      'shared',
+      'miniaudio_player',
+      'build',
+    ),
+  );
+  if (sharedBuildDir.existsSync()) {
+    final shared = <({String path, DateTime modified})>[];
+    try {
+      final directFile = File(p.join(sharedBuildDir.path, libName));
+      if (directFile.existsSync()) {
+        shared.add(
+          (path: directFile.path, modified: directFile.statSync().modified),
+        );
+      }
+
+      for (final entity in sharedBuildDir.listSync(followLinks: false)) {
+        if (entity is! Directory) continue;
+        if (p.basename(entity.path).toLowerCase() == 'cargo_target') continue;
+        final candidate = File(p.join(entity.path, libName));
+        if (candidate.existsSync()) {
+          shared.add(
+            (path: candidate.path, modified: candidate.statSync().modified),
+          );
+        }
+      }
+    } catch (e) {
+      MapLogger.debug(
+        'Failed scanning shared hooks build directory "${sharedBuildDir.path}": $e',
+      );
+    }
+
+    shared.sort((a, b) => b.modified.compareTo(a.modified));
+    for (final entry in shared) {
+      addUnique(entry.path);
+    }
+  }
+
+  return results;
 }
 
 /// Returns the platform-specific shared library filename for the current OS.

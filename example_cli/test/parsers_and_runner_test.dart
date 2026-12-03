@@ -11,6 +11,22 @@ void main() {
         splitShellLine('load "my song.mp3" \'second track.wav\' arg\\ 3'),
         ['load', 'my song.mp3', 'second track.wav', 'arg 3'],
       );
+      expect(
+        splitShellLine(r'load "C:\Music\01_Apex_Momentum.mp3"'),
+        ['load', r'C:\Music\01_Apex_Momentum.mp3'],
+      );
+      expect(
+        splitShellLine(r'load P:\miniaudio_player\song.mp3'),
+        ['load', r'P:\miniaudio_player\song.mp3'],
+      );
+      expect(
+        splitShellLine(r'load "\\server\share\song.mp3"'),
+        ['load', r'\\server\share\song.mp3'],
+      );
+      expect(
+        splitShellLine(r'load "quoted \"name\".mp3"'),
+        ['load', 'quoted "name".mp3'],
+      );
       expect(() => splitShellLine('load "unterminated'), throwsFormatException);
     });
 

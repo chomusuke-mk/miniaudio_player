@@ -206,6 +206,15 @@ struct SymphoniaTrackSession {
     reached_eof: bool,
 }
 
+/// Primary track selection result `(track_id, audio_params, time_base, duration, num_frames)`.
+type ProbedTrackParams = (
+    u32,
+    AudioCodecParameters,
+    Option<TimeBase>,
+    Option<SymphoniaDuration>,
+    Option<u64>,
+);
+
 impl SymphoniaTrackSession {
     /// Probes `source` with an optional `hint_extension` and opens a [`SymphoniaTrackSession`] on
     /// the primary audio track.
@@ -316,16 +325,7 @@ impl SymphoniaTrackSession {
     /// `(track_id, audio_params, time_base, duration, num_frames)`.
     fn select_primary_audio_track(
         format_reader: &dyn FormatReader,
-    ) -> Result<
-        (
-            u32,
-            AudioCodecParameters,
-            Option<TimeBase>,
-            Option<SymphoniaDuration>,
-            Option<u64>,
-        ),
-        SymphoniaError,
-    > {
+    ) -> Result<ProbedTrackParams, SymphoniaError> {
         let track = format_reader
             .tracks()
             .iter()
@@ -653,7 +653,7 @@ enum EngineBackend {
     /// Native Sony DSF 1-bit PDM reader and Kaiser FIR decimator.
     Dsf(DsfReader),
     /// Native Monkey's Audio (`.ape`) reader.
-    Ape(ApeReader),
+    Ape(Box<ApeReader>),
     /// Native streaming WavPack (`.wv`) reader.
     WavPack(WavpackReader),
 }

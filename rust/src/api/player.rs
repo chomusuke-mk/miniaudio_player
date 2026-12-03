@@ -469,6 +469,13 @@ impl EventReporter {
     }
 }
 
+#[flutter_rust_bridge::frb(ignore)]
+impl Default for EventReporter {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// Primary native audio engine instance exposed to Dart via Flutter Rust Bridge.
 pub struct RustMiniaudioPlayer {
     /// Handle to the dedicated engine actor thread and shared lock-free snapshots.
@@ -1790,7 +1797,7 @@ impl RustMiniaudioPlayer {
 
     /// Sets the Bauer binaural headphone crossfeed `config`.
     pub fn set_crossfeed(&self, config: RustCrossfeedConfig) {
-        let core_cfg: crate::dsp::crossfeed::CrossfeedConfig = config.clone().into();
+        let core_cfg: crate::dsp::crossfeed::CrossfeedConfig = config.into();
         if let Ok(true) = self.engine.exec(move |ply| {
             let prev = ply.music_manager.inner.deck_a.crossfeed_config;
             if prev != core_cfg {

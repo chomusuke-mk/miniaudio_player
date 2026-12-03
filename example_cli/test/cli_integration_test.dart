@@ -29,17 +29,51 @@ void main() {
     String? stdinInput,
   }) async {
     final fullArgs = ['run', 'bin/miniaudio_cli.dart', ...cliArgs];
+    final cleanEnv = Map<String, String>.from(Platform.environment)
+      ..removeWhere((k, _) => k.toUpperCase() == 'MINIAUDIO_PLAYER_LIB_PATH');
     if (stdinInput == null) {
-      return Process.run(dartExe, fullArgs);
+      return Process.run(
+        dartExe,
+        fullArgs,
+        environment: cleanEnv,
+        includeParentEnvironment: false,
+      );
     }
-    final proc = await Process.start(dartExe, fullArgs);
+    final invokeDirectly = Platform.isWindows;
+    final startArgs = invokeDirectly
+        ? ['bin/miniaudio_cli.dart', ...cliArgs]
+        : fullArgs;
+    final proc = await Process.start(
+      dartExe,
+      startArgs,
+      environment: cleanEnv,
+      includeParentEnvironment: false,
+    );
+    final stdoutFuture = utf8.decodeStream(proc.stdout);
+    final stderrFuture = utf8.decodeStream(proc.stderr);
     proc.stdin.write(stdinInput);
     await proc.stdin.close();
-    final stdoutStr = await utf8.decodeStream(proc.stdout);
-    final stderrStr = await utf8.decodeStream(proc.stderr);
+    final outputs = await Future.wait<String>([stdoutFuture, stderrFuture]);
     final code = await proc.exitCode;
-    return ProcessResult(proc.pid, code, stdoutStr, stderrStr);
+    return ProcessResult(proc.pid, code, outputs[0], outputs[1]);
   }
+
+  test(
+    'dart run :miniaudio_cli devices --json resolves native library automatically',
+    () async {
+      final cleanEnv = Map<String, String>.from(Platform.environment)
+        ..removeWhere((k, _) => k.toUpperCase() == 'MINIAUDIO_PLAYER_LIB_PATH');
+      final res = await Process.run(
+        dartExe,
+        ['run', ':miniaudio_cli', 'devices', '--json'],
+        environment: cleanEnv,
+        includeParentEnvironment: false,
+      );
+      expect(res.exitCode, 0, reason: 'stderr: ${res.stderr}');
+      final parsed = jsonDecode(res.stdout as String) as Map<String, dynamic>;
+      expect((parsed['outputs'] as List).isNotEmpty, isTrue);
+    },
+  );
 
   test('devices --json returns real host devices', () async {
     final res = await runCliProcess(['devices', '--json']);
@@ -168,5 +202,18 @@ quit
     expect(out, contains('EQ=rock'));
     expect(out, contains('Reverb=studio'));
     expect(out, contains('Rate 1.15x'));
+  });
+
+  test('shell --demo --play loads demo queue, plays, and exits cleanly', () async {
+    final res = await runCliProcess(
+      ['shell', '--demo', '--play'],
+      stdinInput: 'queue\nstatus\nstop\nquit\n',
+    );
+    expect(res.exitCode, 0, reason: 'stderr: ${res.stderr}');
+    final out = res.stdout as String;
+    expect(out, contains('[0]'));
+    expect(out, contains('01_Apex_Momentum.mp3'));
+    expect(out, contains('Stopped.'));
+    expect(res.stderr as String, isNot(contains('error code 126')));
   });
 }

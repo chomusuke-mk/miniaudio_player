@@ -258,10 +258,10 @@ impl UniversalMetadataExtractor {
                 &mut consumed_custom_keys,
             );
         }
-        if out.id3v2_version.is_none() || out.chapters.is_empty() {
-            if reader.seek(SeekFrom::Start(0)).is_ok() {
-                extract_id3v2_header_and_chapters_from_reader(&mut reader, &mut out);
-            }
+        if (out.id3v2_version.is_none() || out.chapters.is_empty())
+            && reader.seek(SeekFrom::Start(0)).is_ok()
+        {
+            extract_id3v2_header_and_chapters_from_reader(&mut reader, &mut out);
         }
 
         // 2. Fallback / supplement on synthesized compact container `out.bytes`
@@ -763,12 +763,11 @@ fn lookup_unmapped_in_tag(tag: &Tag, key: &str) -> Option<String> {
                             return Some(txxx.content.trim().to_string());
                         }
                     }
-                    lofty::id3::v2::Frame::UserUrl(wxxx) => {
+                    lofty::id3::v2::Frame::UserUrl(wxxx)
                         if wxxx.description.trim().eq_ignore_ascii_case(key)
-                            && !wxxx.content.trim().is_empty()
-                        {
-                            return Some(wxxx.content.trim().to_string());
-                        }
+                            && !wxxx.content.trim().is_empty() =>
+                    {
+                        return Some(wxxx.content.trim().to_string());
                     }
                     _ => {}
                 }
@@ -2412,12 +2411,14 @@ fn decode_id3_text(encoding: u8, bytes: &[u8]) -> String {
                 (true, 0)
             };
             let u16_iter = bytes[start..]
-                .chunks_exact(2)
-                .map(|c| {
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|&c| {
                     if is_le {
-                        u16::from_le_bytes([c[0], c[1]])
+                        u16::from_le_bytes(c)
                     } else {
-                        u16::from_be_bytes([c[0], c[1]])
+                        u16::from_be_bytes(c)
                     }
                 })
                 .take_while(|&u| u != 0)
@@ -2426,8 +2427,10 @@ fn decode_id3_text(encoding: u8, bytes: &[u8]) -> String {
         }
         2 => {
             let u16_iter = bytes
-                .chunks_exact(2)
-                .map(|c| u16::from_be_bytes([c[0], c[1]]))
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|&c| u16::from_be_bytes(c))
                 .take_while(|&u| u != 0)
                 .collect::<Vec<u16>>();
             String::from_utf16_lossy(&u16_iter)

@@ -66,8 +66,7 @@ impl ChannelMatrix {
 
         // Case 1: Mono (1) -> Stereo (2)
         if ch_in == 1 && ch_out == 2 {
-            for f in 0..frame_count {
-                let m = input[f];
+            for (f, &m) in input.iter().enumerate().take(frame_count) {
                 let out_idx = f * 2;
                 output[out_idx] = m;
                 output[out_idx + 1] = m;
@@ -78,8 +77,7 @@ impl ChannelMatrix {
         // Case 2: Mono (1) -> Surround (5.1 or 7.1)
         if ch_in == 1 && ch_out >= 3 {
             let k = std::f32::consts::FRAC_1_SQRT_2;
-            for f in 0..frame_count {
-                let m = input[f];
+            for (f, &m) in input.iter().enumerate().take(frame_count) {
                 let out_idx = f * ch_out;
                 // Center channel and Front L/R get mono signal
                 output[out_idx] = m * k; // L
@@ -92,9 +90,9 @@ impl ChannelMatrix {
 
         // Case 3: Stereo (2) -> Mono (1)
         if ch_in == 2 && ch_out == 1 {
-            for f in 0..frame_count {
+            for (f, out_sample) in output.iter_mut().enumerate().take(frame_count) {
                 let in_idx = f * 2;
-                output[f] = (input[in_idx] + input[in_idx + 1]) * 0.5;
+                *out_sample = (input[in_idx] + input[in_idx + 1]) * 0.5;
             }
             return;
         }
@@ -177,9 +175,7 @@ impl ChannelMatrix {
         for f in 0..frame_count {
             let in_base = f * ch_in;
             let out_base = f * ch_out;
-            for c in 0..common {
-                output[out_base + c] = input[in_base + c];
-            }
+            output[out_base..out_base + common].copy_from_slice(&input[in_base..in_base + common]);
             if ch_in > ch_out {
                 // Fold remaining input channels into available channels
                 for c in common..ch_in {

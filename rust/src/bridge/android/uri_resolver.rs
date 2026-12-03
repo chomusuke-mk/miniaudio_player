@@ -262,12 +262,27 @@ fn opened_uri_to_resolved_source(
             offset,
             length,
             hint_ext,
-        } => ResolvedCoreSource::Fd {
-            file,
-            offset,
-            length,
-            hint_ext: hint_ext.or(fallback_norm),
-        },
+        } => {
+            #[cfg(unix)]
+            {
+                ResolvedCoreSource::Fd {
+                    file,
+                    offset,
+                    length,
+                    hint_ext: hint_ext.or(fallback_norm),
+                }
+            }
+            #[cfg(not(unix))]
+            {
+                let _ = file;
+                ResolvedCoreSource::Fd {
+                    _fd: -1,
+                    offset,
+                    length,
+                    hint_ext: hint_ext.or(fallback_norm),
+                }
+            }
+        }
         AndroidOpenedUri::Stream {
             stream,
             length,

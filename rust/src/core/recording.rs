@@ -576,8 +576,10 @@ pub fn encode_wavpack_block_wire_bytes(
             return Err("Unaligned Float32 WavPack block buffer (code: -2)".to_string());
         }
         let samples: Vec<f32> = pcm_bytes
-            .chunks_exact(4)
-            .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|&c| f32::from_le_bytes(c))
             .collect();
         wavicle::encode::encode_float(channels as u32, sample_rate, &samples)
             .map_err(|e| format!("WavPack float encode error: {} (code: -1)", e))?
@@ -586,8 +588,10 @@ pub fn encode_wavpack_block_wire_bytes(
             return Err("Unaligned PCM16 WavPack block buffer (code: -2)".to_string());
         }
         let samples: Vec<i32> = pcm_bytes
-            .chunks_exact(2)
-            .map(|c| i16::from_le_bytes([c[0], c[1]]) as i32)
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&c| i16::from_le_bytes(c) as i32)
             .collect();
         wavicle::encode::encode_int(
             wavicle::encode::EncodeParams {
@@ -1261,7 +1265,7 @@ mod tests {
     fn normalizes_file_uris_and_rejects_invalid_schemes() {
         assert_eq!(
             normalize_recording_path("file:///tmp/my%20mix.wav").unwrap(),
-            if cfg!(windows) { "/tmp/my mix.wav" } else { "/tmp/my mix.wav" }
+            "/tmp/my mix.wav"
         );
         assert_eq!(
             normalize_recording_path("file://localhost/tmp/test.wav").unwrap(),

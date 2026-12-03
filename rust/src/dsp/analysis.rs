@@ -287,7 +287,7 @@ impl Bs1770LoudnessAnalyzer {
             let mut sq_acc = _mm_setzero_pd();
 
             let chunk = &stereo[frame_idx * 2..(frame_idx + count) * 2];
-            for frame in chunk.chunks_exact(2) {
+            for frame in chunk.as_chunks::<2>().0 {
                 let x = _mm_set_ps(0.0, 0.0, frame[1], frame[0]);
 
                 let y_hs = _mm_add_ps(_mm_mul_ps(hs_b0, x), hs_s1);
@@ -609,8 +609,8 @@ impl AdaptiveWaveformAccumulator {
                 let mut a1 = 0.0f64;
                 let mut a2 = 0.0f64;
                 let mut a3 = 0.0f64;
-                let mut chunks = pcm[frame_idx..frame_idx + count].chunks_exact(4);
-                for c in &mut chunks {
+                let (chunks, rem_samples) = pcm[frame_idx..frame_idx + count].as_chunks::<4>();
+                for c in chunks {
                     let s0 = c[0] as f64;
                     let s1 = c[1] as f64;
                     let s2 = c[2] as f64;
@@ -620,7 +620,7 @@ impl AdaptiveWaveformAccumulator {
                     a2 += s2 * s2;
                     a3 += s3 * s3;
                 }
-                for &s in chunks.remainder() {
+                for &s in rem_samples {
                     let sd = s as f64;
                     a0 += sd * sd;
                 }
@@ -630,8 +630,9 @@ impl AdaptiveWaveformAccumulator {
                 let mut a1 = 0.0f64;
                 let mut a2 = 0.0f64;
                 let mut a3 = 0.0f64;
-                let mut chunks = pcm[frame_idx * 2..(frame_idx + count) * 2].chunks_exact(4);
-                for c in &mut chunks {
+                let (chunks, rem_samples) =
+                    pcm[frame_idx * 2..(frame_idx + count) * 2].as_chunks::<4>();
+                for c in chunks {
                     let s0 = c[0] as f64;
                     let s1 = c[1] as f64;
                     let s2 = c[2] as f64;
@@ -641,7 +642,7 @@ impl AdaptiveWaveformAccumulator {
                     a2 += s2 * s2;
                     a3 += s3 * s3;
                 }
-                for &s in chunks.remainder() {
+                for &s in rem_samples {
                     let sd = s as f64;
                     a0 += sd * sd;
                 }
@@ -721,14 +722,14 @@ pub fn slice_peak(pcm: &[f32], channels: usize) -> f32 {
         let mut m1 = 0.0f32;
         let mut m2 = 0.0f32;
         let mut m3 = 0.0f32;
-        let mut chunks = pcm.chunks_exact(4);
-        for c in &mut chunks {
+        let (chunks, rem_samples) = pcm.as_chunks::<4>();
+        for c in chunks {
             m0 = m0.max(c[0].abs());
             m1 = m1.max(c[1].abs());
             m2 = m2.max(c[2].abs());
             m3 = m3.max(c[3].abs());
         }
-        for &s in chunks.remainder() {
+        for &s in rem_samples {
             m0 = m0.max(s.abs());
         }
         m0.max(m1).max(m2.max(m3))
@@ -1099,12 +1100,14 @@ pub fn analyze_audio_source_with_resolved(
             None
         };
 
+        type ChunkSender = Option<Sender<Arc<PooledChunk>>>;
+        type Stage2Result = (Option<ReplayGainData>, Option<Vec<f32>>, f32);
+        type Stage2Receiver = Option<Receiver<Stage2Result>>;
+        type ChromaReceiver = Option<Receiver<Option<RustChromaprintResult>>>;
+
         // Stage 1 Worker: ReplayGain 1.0 Scanner
         let mut inline_rgs: Option<crate::dsp::replaygain::ReplayGainScanner> = None;
-        let (rg_tx, rg_res_rx): (
-            Option<Sender<Arc<PooledChunk>>>,
-            Option<Receiver<(f32, f32)>>,
-        ) = if config.replay_gain {
+        let (rg_tx, rg_res_rx): (ChunkSender, Option<Receiver<(f32, f32)>>) = if config.replay_gain {
             let scanner = crate::dsp::replaygain::ReplayGainScanner::new(sample_rate);
             if let Some(slot) = pool.try_reserve() {
                 let (chunk_tx, chunk_rx) = bounded::<Arc<PooledChunk>>(STAGE_QUEUE_BOUND);
@@ -1133,10 +1136,7 @@ pub fn analyze_audio_source_with_resolved(
         let target_lufs = config.target_lufs;
         let wf_points = config.waveform_points as usize;
 
-        let (bs_tx, bs_res_rx): (
-            Option<Sender<Arc<PooledChunk>>>,
-            Option<Receiver<(Option<ReplayGainData>, Option<Vec<f32>>, f32)>>,
-        ) = if need_stage2 {
+        let (bs_tx, bs_res_rx): (ChunkSender, Stage2Receiver) = if need_stage2 {
             let bs = config.replay_gain.then(|| Bs1770LoudnessAnalyzer::new(sample_rate));
             let wf = config.waveform.then(|| AdaptiveWaveformAccumulator::new(wf_points));
             if let Some(slot) = pool.try_reserve() {
@@ -1173,10 +1173,8 @@ pub fn analyze_audio_source_with_resolved(
         // Stage 3 Worker: Cached Chromaprint (120 s AcoustID standard cap)
         let chroma_max_frames = (sample_rate as u64).saturating_mul(CHROMAPRINT_MAX_DURATION_SECS);
         let mut inline_chroma: Option<CachedChromaprintSession> = None;
-        let (mut chroma_tx, chroma_res_rx): (
-            Option<Sender<Arc<PooledChunk>>>,
-            Option<Receiver<Option<RustChromaprintResult>>>,
-        ) = if config.chromaprint && sample_rate > 0 {
+        let (mut chroma_tx, chroma_res_rx): (ChunkSender, ChromaReceiver) =
+            if config.chromaprint && sample_rate > 0 {
             if let Some(cp) = CachedChromaprintSession::new(sample_rate, ch_usize) {
                 if let Some(slot) = pool.try_reserve() {
                     let (chunk_tx, chunk_rx) = bounded::<Arc<PooledChunk>>(STAGE_QUEUE_BOUND);

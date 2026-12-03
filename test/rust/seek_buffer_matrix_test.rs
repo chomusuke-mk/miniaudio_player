@@ -1259,7 +1259,7 @@ fn test_mp4_post_eof_and_active_crossfade_seek_back_no_freeze_no_skip() {
         let (_, pos_zero, idx_zero, _) = harness.watch_playback(Duration::from_millis(500));
         assert_eq!(idx_zero, 0);
         assert!(
-            pos_zero >= 150 && pos_zero < 3_500,
+            (150..3_500).contains(&pos_zero),
             "[{}] expected post-EOF seek(0) to advance cleanly, got {}ms",
             mode.label(),
             pos_zero

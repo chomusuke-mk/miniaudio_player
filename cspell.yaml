@@ -1,6 +1,8 @@
 ignorePaths:
   - /src/
 words:
+  - aacp
+  - AASSET
   - aaudio
   - absval
   - abuf
@@ -360,8 +362,11 @@ words:
   - Isrc
   - itheta
   - jank
+  - jbyte
   - jetbrains
   - Jezar
+  - jobject
+  - jstring
   - jsval
   - kbps
   - Keepalive
@@ -369,6 +374,7 @@ words:
   - Keylock
   - Koen
   - kotlin
+  - Landroid
   - LASTEXITCODE
   - LATM
   - latomic
@@ -401,6 +407,7 @@ words:
   - lipo
   - livestream
   - livestreams
+  - Ljava
   - LKFS
   - llret
   - logcat
@@ -768,6 +775,7 @@ words:
   - unawaited
   - unclipped
   - undecoded
+  - unicode
   - uninitialization
   - Uninitializes
   - uninitializing

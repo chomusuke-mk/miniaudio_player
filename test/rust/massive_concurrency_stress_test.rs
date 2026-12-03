@@ -667,9 +667,9 @@ fn scenario_2_high_frequency_dsp_storm_during_decode_seek_crossfade() {
     if rec.sample_count > 0 {
         let wav_disk = std::fs::read(&rec_path).expect("Read Float32 recorded WAV");
         let payload = find_wav_data_slice(&wav_disk);
-        assert!(payload.len() % 4 == 0);
-        for chunk in payload.chunks_exact(4) {
-            let sample = f32::from_le_bytes(chunk.try_into().unwrap());
+        assert!(payload.len().is_multiple_of(4));
+        for &chunk in payload.as_chunks::<4>().0 {
+            let sample = f32::from_le_bytes(chunk);
             assert!(
                 sample.is_finite(),
                 "Non-finite PCM sample ({}) produced during DSP storm!",
@@ -1126,7 +1126,7 @@ fn scenario_5_hardware_routing_capture_ducking_and_mid_crossfade_recording() {
                         } else {
                             let _ = p.previous();
                         }
-                        p.set_visualizer_source((step % 5) as i32);
+                        p.set_visualizer_source(step % 5);
                     }
                 }
             }
@@ -1321,12 +1321,12 @@ fn scenario_6_event_reporter_and_ui_snapshots_ordering_coherence() {
                 for step in 0..100 {
                     eng.snapshots().set_outputs_snapshot(vec![RustAudioOutput {
                         device_id: format!("dev_{}", step % 3),
-                        source: (step % 4) as i32,
+                        source: step % 4,
                     }]);
                     let _ = eng.exec(move |ply| {
                         ply.output_manager.set_visualizer_enabled(step % 2 == 0);
                         ply.output_manager
-                            .set_visualizer_source(miniaudio_player::api::types::AudioOutputSource::from((step % 5) as i32));
+                            .set_visualizer_source(miniaudio_player::api::types::AudioOutputSource::from(step % 5));
                     });
                 }
             }

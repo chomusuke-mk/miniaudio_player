@@ -22,7 +22,26 @@ List<String> splitShellLine(String line) {
       continue;
     }
     if (ch == '\\' && !inSingle) {
-      escaping = true;
+      if (inDouble) {
+        if (i + 1 < line.length && line[i + 1] == '"') {
+          current.write('"');
+          i++;
+          hasToken = true;
+          continue;
+        }
+        current.write('\\');
+        hasToken = true;
+        continue;
+      }
+      if (i + 1 < line.length &&
+          (RegExp(r'\s').hasMatch(line[i + 1]) ||
+              line[i + 1] == '"' ||
+              line[i + 1] == "'")) {
+        escaping = true;
+        hasToken = true;
+        continue;
+      }
+      current.write('\\');
       hasToken = true;
       continue;
     }

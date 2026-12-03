@@ -167,7 +167,7 @@ impl Read for DemuxedStreamReader {
                                     self.cursor,
                                     phys_cursor
                                 );
-                                Err(IoError::new(ErrorKind::Other, "probe read error"))
+                                Err(IoError::other("probe read error"))
                             }
                         };
                     }
@@ -222,7 +222,7 @@ impl Read for DemuxedStreamReader {
                             self.cursor,
                             phys_cursor
                         );
-                        Err(IoError::new(ErrorKind::Other, "buffer read error"))
+                        Err(IoError::other("buffer read error"))
                     }
                 }
             }
@@ -243,7 +243,7 @@ impl Read for DemuxedStreamReader {
                     self.cursor,
                     phys_cursor
                 );
-                Err(IoError::new(ErrorKind::Other, "buffer read error"))
+                Err(IoError::other("buffer read error"))
             }
         }
     }
@@ -367,7 +367,7 @@ impl Read for MetadataStreamReader {
                     "[BUFFER] MetadataStreamReader::read error at offset={}",
                     self.cursor
                 );
-                Err(IoError::new(ErrorKind::Other, "metadata buffer read error"))
+                Err(IoError::other("metadata buffer read error"))
             }
         }
     }

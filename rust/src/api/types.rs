@@ -1327,6 +1327,8 @@ pub struct RustRecordingResult {
 }
 
 /// High-level event emitted over the Flutter Rust Bridge stream to Dart listeners.
+// FRB-exported FFI event enum; boxing variants would alter the generated Dart bindings.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone)]
 pub enum RustPlayerEvent {
     /// Technical format characteristics of the active audio track.

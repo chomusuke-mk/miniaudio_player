@@ -52,56 +52,68 @@ impl PcmSampleNormalizer {
             (16, false, false) => {
                 out_pcm.reserve(buf.len() / 2);
                 out_pcm.extend(
-                    buf.chunks_exact(2)
-                        .map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 * INV_32768),
+                    buf.as_chunks::<2>()
+                        .0
+                        .iter()
+                        .map(|&c| i16::from_le_bytes(c) as f32 * INV_32768),
                 );
             }
             (16, false, true) => {
                 out_pcm.reserve(buf.len() / 2);
                 out_pcm.extend(
-                    buf.chunks_exact(2)
-                        .map(|c| i16::from_be_bytes([c[0], c[1]]) as f32 * INV_32768),
+                    buf.as_chunks::<2>()
+                        .0
+                        .iter()
+                        .map(|&c| i16::from_be_bytes(c) as f32 * INV_32768),
                 );
             }
             (24, false, false) => {
                 out_pcm.reserve(buf.len() / 3);
-                out_pcm.extend(buf.chunks_exact(3).map(|c| {
+                out_pcm.extend(buf.as_chunks::<3>().0.iter().map(|c| {
                     let sign = if (c[2] & 0x80) != 0 { 0xFF } else { 0x00 };
                     i32::from_le_bytes([c[0], c[1], c[2], sign]) as f32 * INV_8M
                 }));
             }
             (24, false, true) => {
                 out_pcm.reserve(buf.len() / 3);
-                out_pcm.extend(buf.chunks_exact(3).map(|c| {
+                out_pcm.extend(buf.as_chunks::<3>().0.iter().map(|c| {
                     (i32::from_be_bytes([c[0], c[1], c[2], 0]) >> 8) as f32 * INV_8M
                 }));
             }
             (32, false, false) => {
                 out_pcm.reserve(buf.len() / 4);
                 out_pcm.extend(
-                    buf.chunks_exact(4)
-                        .map(|c| i32::from_le_bytes([c[0], c[1], c[2], c[3]]) as f32 * INV_2G),
+                    buf.as_chunks::<4>()
+                        .0
+                        .iter()
+                        .map(|&c| i32::from_le_bytes(c) as f32 * INV_2G),
                 );
             }
             (32, false, true) => {
                 out_pcm.reserve(buf.len() / 4);
                 out_pcm.extend(
-                    buf.chunks_exact(4)
-                        .map(|c| i32::from_be_bytes([c[0], c[1], c[2], c[3]]) as f32 * INV_2G),
+                    buf.as_chunks::<4>()
+                        .0
+                        .iter()
+                        .map(|&c| i32::from_be_bytes(c) as f32 * INV_2G),
                 );
             }
             (32, true, false) => {
                 out_pcm.reserve(buf.len() / 4);
                 out_pcm.extend(
-                    buf.chunks_exact(4)
-                        .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])),
+                    buf.as_chunks::<4>()
+                        .0
+                        .iter()
+                        .map(|&c| f32::from_le_bytes(c)),
                 );
             }
             (32, true, true) => {
                 out_pcm.reserve(buf.len() / 4);
                 out_pcm.extend(
-                    buf.chunks_exact(4)
-                        .map(|c| f32::from_be_bytes([c[0], c[1], c[2], c[3]])),
+                    buf.as_chunks::<4>()
+                        .0
+                        .iter()
+                        .map(|&c| f32::from_be_bytes(c)),
                 );
             }
             _ => {

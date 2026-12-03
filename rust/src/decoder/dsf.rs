@@ -264,7 +264,7 @@ impl DsdFirDecimator {
         let mut lut = vec![[0.0f32; 256]; num_bytes];
         for (b, table) in lut.iter_mut().enumerate() {
             let tap_base = b * 8;
-            for val in 0..256usize {
+            for (val, slot) in table.iter_mut().enumerate() {
                 let mut acc = 0.0f32;
                 for r in 0..8usize {
                     let lsb_bit = 7 - r;
@@ -275,7 +275,7 @@ impl DsdFirDecimator {
                     };
                     acc += sign * coeffs[tap_base + r];
                 }
-                table[val] = acc;
+                *slot = acc;
             }
         }
         lut
@@ -342,19 +342,15 @@ impl DsdFirDecimator {
                 let mut acc1 = 0.0f32;
                 let mut acc2 = 0.0f32;
                 let mut acc3 = 0.0f32;
-                let mut lut_chunks = rev_lut.chunks_exact(4);
-                let mut win_chunks = win.chunks_exact(4);
-                for (lc, wc) in (&mut lut_chunks).zip(&mut win_chunks) {
+                let (lut_chunks, lut_rem) = rev_lut.as_chunks::<4>();
+                let (win_chunks, win_rem) = win.as_chunks::<4>();
+                for (lc, wc) in lut_chunks.iter().zip(win_chunks.iter()) {
                     acc0 += lc[0][wc[0] as usize];
                     acc1 += lc[1][wc[1] as usize];
                     acc2 += lc[2][wc[2] as usize];
                     acc3 += lc[3][wc[3] as usize];
                 }
-                for (l, &w) in lut_chunks
-                    .remainder()
-                    .iter()
-                    .zip(win_chunks.remainder().iter())
-                {
+                for (l, &w) in lut_rem.iter().zip(win_rem.iter()) {
                     acc0 += l[w as usize];
                 }
                 out_slice[i * channels + ch] = (acc0 + acc1) + (acc2 + acc3);

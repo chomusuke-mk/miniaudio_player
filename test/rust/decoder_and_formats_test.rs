@@ -1498,16 +1498,18 @@ fn test_e10_http_206_ape_seek_and_analysis_parity() {
         let mut frames = 0usize;
         let mut fbuf = Vec::new();
         let mut term = String::from("Ok(false)");
-        while rc == 0 {
-            match adeck.decode_next_analysis_frame(&mut fbuf) {
-                Ok(true) => {
-                    pkts += 1;
-                    frames += fbuf.len() / 2;
-                }
-                Ok(false) => break,
-                Err(e) => {
-                    term = format!("Err({})", e);
-                    break;
+        if rc == 0 {
+            loop {
+                match adeck.decode_next_analysis_frame(&mut fbuf) {
+                    Ok(true) => {
+                        pkts += 1;
+                        frames += fbuf.len() / 2;
+                    }
+                    Ok(false) => break,
+                    Err(e) => {
+                        term = format!("Err({})", e);
+                        break;
+                    }
                 }
             }
         }
@@ -1618,7 +1620,12 @@ fn test_e7_wav_24bit_stereo_rapid_seek_stress_no_white_noise() {
     fn assert_block_not_static(samples: &[f32], context: &str) {
         let (rms, diff_rms, ratio) = block_stats(samples);
         if rms > 0.05 && ratio >= 0.75 {
-            let nonzero_frames = samples.chunks_exact(2).filter(|c| c[0].abs() > 1e-6 || c[1].abs() > 1e-6).count();
+            let nonzero_frames = samples
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .filter(|c| c[0].abs() > 1e-6 || c[1].abs() > 1e-6)
+                .count();
             eprintln!(
                 "E7 DIAG [{}]: rms={:.4}, diff_rms={:.4}, ratio={:.4}, nonzero_frames={}/{}, first12={:?}",
                 context,
@@ -1840,8 +1847,7 @@ fn build_synthetic_dsd64_dsf(
     mut sample_fn: impl FnMut(u32, u64, f64) -> f64,
 ) -> Vec<u8> {
     let raw_sr: u32 = 2_822_400;
-    let total_blocks = ((sample_count_bits as usize) + block_size_per_channel * 8 - 1)
-        / (block_size_per_channel * 8);
+    let total_blocks = (sample_count_bits as usize).div_ceil(block_size_per_channel * 8);
     let data_payload_bytes = total_blocks * (channels as usize) * block_size_per_channel;
     let data_chunk_size = 12u64 + data_payload_bytes as u64;
     let total_file_size = 28u64 + 52 + data_chunk_size + trailing_garbage.len() as u64;
@@ -2528,7 +2534,7 @@ fn test_problems2_e10_dsf_slow_http_smooth_anti_pop_and_alignment() {
     let run_until = Instant::now() + Duration::from_secs(4);
     while Instant::now() < run_until {
         deck.render_pcm(out.as_mut_ptr(), 1024);
-        for frame in out.chunks_exact(2) {
+        for frame in out.as_chunks::<2>().0 {
             let l = frame[0];
             let r = frame[1];
             assert!(l.is_finite() && r.is_finite(), "E10: non-finite DSF sample");

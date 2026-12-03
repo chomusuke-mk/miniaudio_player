@@ -338,8 +338,6 @@ fn test_dart_resolve_registry_success_cancellation_and_bounded_fd_slice() {
     use miniaudio_player::buffer::{
         DartResolveRegistry, FileByteSource, ResolvedCoreSource,
     };
-    use miniaudio_player::core::dual_source::MAP_ERROR_ABORTED;
-    use miniaudio_player::sync::CancelToken;
     use std::io::{Read, Seek, SeekFrom};
     use std::sync::{Arc, Mutex};
     use std::thread;

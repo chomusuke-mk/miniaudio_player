@@ -107,7 +107,16 @@ pub fn slice_byte_range(bytes: &[u8], length: u64, offset: u64) -> Option<Vec<u8
 /// Resolves an HLS playlist or segment URI (`seg_uri`) against a base playlist URI or local path (`base_url`).
 pub fn resolve_hls_uri(base_url: &str, seg_uri: &str) -> String {
     let trimmed = seg_uri.trim();
-    if trimmed.starts_with("http://")
+    let is_windows_abs = {
+        let bytes = trimmed.as_bytes();
+        (bytes.len() >= 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && (bytes[2] == b'\\' || bytes[2] == b'/'))
+            || trimmed.starts_with("\\\\")
+    };
+    if is_windows_abs
+        || trimmed.starts_with("http://")
         || trimmed.starts_with("https://")
         || trimmed.starts_with("file://")
         || trimmed.starts_with("asset://")
@@ -116,7 +125,12 @@ pub fn resolve_hls_uri(base_url: &str, seg_uri: &str) -> String {
     {
         return trimmed.to_string();
     }
-    let base_no_query = base_url.split(['?', '#']).next().unwrap_or(base_url);
+    let is_uri = base_url.contains("://");
+    let base_no_query = if is_uri {
+        base_url.split(['?', '#']).next().unwrap_or(base_url)
+    } else {
+        base_url
+    };
     if trimmed.starts_with("//") {
         if let Some(scheme_idx) = base_no_query.find("://") {
             return format!("{}:{}", &base_no_query[..scheme_idx], trimmed);
@@ -138,11 +152,15 @@ pub fn resolve_hls_uri(base_url: &str, seg_uri: &str) -> String {
         }
         return root_path.to_string();
     }
-    if let Some(last_slash) = base_no_query.rfind('/') {
-        format!("{}/{}", &base_no_query[..last_slash], trimmed)
-    } else {
-        trimmed.to_string()
+    if is_uri {
+        if let Some(last_slash) = base_no_query.rfind('/') {
+            return format!("{}/{}", &base_no_query[..last_slash], trimmed);
+        }
+    } else if let Some(last_sep) = base_no_query.rfind(['/', '\\']) {
+        let sep = &base_no_query[last_sep..last_sep + 1];
+        return format!("{}{}{}", &base_no_query[..last_sep], sep, trimmed);
     }
+    trimmed.to_string()
 }
 
 /// Parsed representation of an HLS playlist (Master or Media).

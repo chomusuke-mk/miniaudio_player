@@ -193,11 +193,13 @@ fn test_spatial_processor_doppler_panning_and_attenuation() {
     assert_eq!(v1.dot(&v2), 32.0);
 
     let listener = SpatialListener::default();
-    let mut emitter = SpatialEmitter::default();
-    emitter.position = Vector3::new(0.0, 0.0, 100.0);
+    let mut emitter = SpatialEmitter {
+        position: Vector3::new(0.0, 0.0, 100.0),
+        velocity: Vector3::new(0.0, 0.0, -34.33),
+        ..Default::default()
+    };
 
     // Approaching emitter increases pitch
-    emitter.velocity = Vector3::new(0.0, 0.0, -34.33);
     let eval_app = SpatialProcessor::evaluate(&listener, &emitter, 343.3);
     assert!(eval_app.doppler_ratio > 1.10 && eval_app.doppler_ratio < 1.12);
 
