@@ -67,10 +67,11 @@ impl HardwareDeviceSupervisor {
             desired.len(),
             resolved_auto
         );
-        let (sr, ch, existing) = self.engine.exec(|ply| {
+        let (sr, ch, period, existing) = self.engine.exec(|ply| {
             (
                 ply.output_manager.sample_rate,
                 ply.output_manager.channels,
+                ply.output_manager.period_size,
                 ply.output_manager.current_device_keys(),
             )
         })?;
@@ -78,6 +79,7 @@ impl HardwareDeviceSupervisor {
         let batch = OutputManager::prepare_outputs_off_rt(
             sr,
             ch,
+            period,
             Some(self.device_trigger.clone()),
             &existing,
             desired,

@@ -5,6 +5,8 @@
 
 /// Cooperative hierarchical cancellation tokens and RAII abort hook guards.
 pub mod cancel;
+/// Cross-platform OS thread scheduling priority helpers.
+pub mod priority;
 /// Dedicated background reaper thread for off-RT resource teardown.
 pub mod reaper;
 /// Lock-free single-producer single-consumer (SPSC) audio sample ring buffers.
@@ -15,6 +17,9 @@ pub mod seqlock;
 pub mod telemetry;
 
 pub use cancel::{CancelHookGuard, CancelToken};
+pub use priority::{
+    apply_current_thread_priority, current_thread_nice, ThreadPriority, ThreadPriorityGuard,
+};
 pub use reaper::{ReaperHandle, ReaperTrash};
 pub use ring_buffer::{AudioConsumer, AudioProducer, AudioRingBuffer};
 pub use seqlock::CachePaddedSeqlock;

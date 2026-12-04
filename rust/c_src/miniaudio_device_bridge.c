@@ -428,6 +428,14 @@ map_device_context_t *map_device_create(
     dev_cfg.playback.channels = ctx->channels;
     dev_cfg.sampleRate = ctx->sample_rate;
     dev_cfg.periodSizeInFrames = period_size_in_frames;
+#if defined(__ANDROID__)
+    dev_cfg.aaudio.usage = ma_aaudio_usage_media;
+    dev_cfg.aaudio.contentType = ma_aaudio_content_type_music;
+    if (period_size_in_frames == 0 || period_size_in_frames > 512)
+    {
+        dev_cfg.performanceProfile = ma_performance_profile_conservative;
+    }
+#endif
     dev_cfg.dataCallback = map_device_data_callback;
     dev_cfg.notificationCallback = map_device_notification_callback;
     dev_cfg.pUserData = ctx;

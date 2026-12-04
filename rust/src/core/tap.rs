@@ -1100,7 +1100,12 @@ impl TapBusRegistry {
 
         let spawn_res = thread::Builder::new()
             .name("map-tap-dispatcher".to_string())
-            .spawn(move || run_tap_dispatcher(ctx));
+            .spawn(move || {
+                let _priority_guard = crate::sync::apply_current_thread_priority(
+                    crate::sync::ThreadPriority::Normal,
+                );
+                run_tap_dispatcher(ctx);
+            });
 
         match spawn_res {
             Ok(handle) => {

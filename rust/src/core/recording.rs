@@ -1150,6 +1150,9 @@ impl LiveRecorder {
         let handle = thread::Builder::new()
             .name("miniaudio-rec-writer".to_string())
             .spawn(move || {
+                let _priority_guard = crate::sync::apply_current_thread_priority(
+                    crate::sync::ThreadPriority::Normal,
+                );
                 crate::map_log!(
                     4,
                     "[RECORDING] Writer thread started (sr={} ch={} enc={:?})",

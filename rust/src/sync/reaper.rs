@@ -60,6 +60,9 @@ impl ReaperHandle {
         let spawn_res = thread::Builder::new()
             .name("map-reaper".to_string())
             .spawn(move || {
+                let _priority_guard = crate::sync::apply_current_thread_priority(
+                    crate::sync::ThreadPriority::Low,
+                );
                 while let Ok(item) = rx.recv() {
                     match item {
                         ReaperTrash::SoundBuffer(buf) => drop(buf),

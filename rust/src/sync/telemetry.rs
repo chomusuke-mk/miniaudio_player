@@ -405,6 +405,9 @@ impl TelemetryDispatcher {
         match thread::Builder::new()
             .name("map-telemetry".to_string())
             .spawn(move || {
+                let _priority_guard = crate::sync::apply_current_thread_priority(
+                    crate::sync::ThreadPriority::Low,
+                );
                 crate::map_log!(4, "[TELEMETRY] map-telemetry worker thread started");
                 let mut last_position: i64 = -1;
                 let mut batch: Vec<TelemetryEvent> = Vec::with_capacity(16);

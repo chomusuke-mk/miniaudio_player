@@ -576,3 +576,135 @@ fn test_wasm_cors_protocol_constants_and_network_header_policy() {
     assert_eq!(should_probe_network_tail_and_range(false, true), (false, false));
     assert_eq!(should_probe_network_tail_and_range(true, true), (false, false));
 }
+
+#[test]
+fn test_thread_priority_tiers_and_exports() {
+    use miniaudio_player::sync::{apply_current_thread_priority, current_thread_nice, ThreadPriority};
+
+    for tier in [
+        ThreadPriority::AudioUrgent,
+        ThreadPriority::AudioDecode,
+        ThreadPriority::Normal,
+        ThreadPriority::Low,
+        ThreadPriority::Background,
+    ] {
+        let jh = thread::Builder::new()
+            .name(format!("prio-int-{}", tier.as_str()))
+            .spawn(move || {
+                let _guard = apply_current_thread_priority(tier);
+                current_thread_nice()
+            })
+            .expect("spawn priority integration thread");
+        let observed = jh.join().expect("join priority integration thread");
+        #[cfg(target_os = "linux")]
+        match tier {
+            ThreadPriority::Low => assert_eq!(observed, Some(10)),
+            ThreadPriority::Background => assert_eq!(observed, Some(19)),
+            _ => assert!(observed.is_some()),
+        }
+        #[cfg(not(target_os = "linux"))]
+        let _ = observed;
+    }
+}
+
+#[test]
+fn test_output_cushion_and_renderer_frame_aligned_antipop() {
+    use miniaudio_player::core::output_manager::{
+        output_device_notif_trampoline, output_device_render_trampoline,
+        target_output_cushion_frames, OutputDeviceRenderer,
+    };
+    use miniaudio_player::core::renderer::{AntiPopState, PcmRendererHeader};
+
+    // 1. Target output cushion invariants across low-latency & standard media period sizes.
+    assert_eq!(target_output_cushion_frames(48000, 256), 768);
+    assert_eq!(target_output_cushion_frames(44100, 512), 1536);
+    let media_48k = target_output_cushion_frames(48000, 1024);
+    assert!((2048..=9600).contains(&media_48k), "unexpected media cushion {}", media_48k);
+    assert_eq!(target_output_cushion_frames(48000, 2048), 4096.max(media_48k).min(9600));
+
+    // 2. OutputDeviceRenderer: frame alignment, bit-exact steady passthrough & smooth underrun fades.
+    let channels = 2usize;
+    let block_frames = 256usize;
+    let block_samples = block_frames * channels;
+    let (mut prod, cons) = rtrb::RingBuffer::new(block_samples * 8);
+    let frames_consumed = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let underrun_events = Arc::new(std::sync::atomic::AtomicU64::new(0));
+
+    let mut renderer = OutputDeviceRenderer {
+        header: PcmRendererHeader {
+            render_fn: output_device_render_trampoline,
+            notif_fn: output_device_notif_trampoline,
+        },
+        consumer: cons,
+        channels,
+        device_trigger: None,
+        frames_consumed: frames_consumed.clone(),
+        underrun_events: underrun_events.clone(),
+        has_received_audio: false,
+        anti_pop: AntiPopState::default(),
+    };
+
+    let mut out = vec![99.0f32; block_samples];
+
+    // Before first audio: pure silence, zero underruns counted.
+    unsafe {
+        output_device_render_trampoline(
+            (&mut renderer as *mut OutputDeviceRenderer).cast(),
+            out.as_mut_ptr(),
+            block_frames,
+        );
+    }
+    assert!(out.iter().all(|&s| s == 0.0));
+    assert_eq!(frames_consumed.load(Ordering::Relaxed), block_frames as u64);
+    assert_eq!(underrun_events.load(Ordering::Relaxed), 0);
+    assert!(!renderer.has_received_audio);
+
+    // Push odd number of samples (301 = 150 stereo frames + 1 orphan sample) -> reads 150 frames only.
+    {
+        let mut chunk = prod.write_chunk(301).unwrap();
+        let (s1, s2) = chunk.as_mut_slices();
+        s1.fill(0.6);
+        s2.fill(0.6);
+        chunk.commit_all();
+    }
+    renderer.render_pcm(&mut out);
+    assert!(renderer.has_received_audio);
+    assert_eq!(prod.slots(), (block_samples * 8) - 1, "1 orphan sample must remain unconsumed for stereo alignment");
+    // Startup partial burst faded tail cleanly down to zero at frame >= 150.
+    assert!(out[149 * channels].abs() < 0.05);
+    assert!(out[150 * channels..].iter().all(|&s| s == 0.0));
+
+    // Drain the 1 orphan leftover + refill 2 full blocks (with one extra frame to restore alignment).
+    {
+        let mut chunk = prod.write_chunk(block_samples * 2 - 1).unwrap();
+        let (s1, s2) = chunk.as_mut_slices();
+        s1.fill(0.6);
+        s2.fill(0.6);
+        chunk.commit_all();
+    }
+
+    // First full block after silence applies smooth fade-in starting from 0.0.
+    renderer.render_pcm(&mut out);
+    assert!(out[0].abs() < 1e-5, "fade-in must start cleanly at 0.0, got {}", out[0]);
+    assert!((out[block_samples - 1] - 0.6).abs() < 1e-6);
+    assert!(!renderer.anti_pop.output_silenced);
+    assert_eq!(underrun_events.load(Ordering::Relaxed), 0);
+
+    // Second full block: 100% bit-exact steady-state passthrough!
+    renderer.render_pcm(&mut out);
+    assert!(out.iter().all(|&s| (s - 0.6).abs() < 1e-7));
+    assert_eq!(underrun_events.load(Ordering::Relaxed), 0);
+
+    // Trigger hard underrun on next pull (ring is empty while output_silenced == false).
+    renderer.render_pcm(&mut out);
+    assert_eq!(underrun_events.load(Ordering::Relaxed), 1);
+    assert!(renderer.anti_pop.output_silenced);
+    assert!(out[0] > 0.5 && out[0] <= 0.6, "fade-out should begin near last sample 0.6, got {}", out[0]);
+    assert!(out[127 * channels].abs() < 0.02);
+    assert!(out[128 * channels..].iter().all(|&s| s == 0.0));
+
+    // Consecutive empty pull must NOT double-count the same underrun stall.
+    renderer.render_pcm(&mut out);
+    assert_eq!(underrun_events.load(Ordering::Relaxed), 1);
+    assert!(out.iter().all(|&s| s == 0.0));
+}

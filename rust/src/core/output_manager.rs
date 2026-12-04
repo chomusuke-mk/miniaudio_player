@@ -7,6 +7,7 @@ use std::ffi::CString;
 use std::os::raw::c_void;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
 use crate::sync::MonotonicInstant as Instant;
 
 use crate::api::types::{AudioOutputSource, RustAudioOutput};
@@ -15,11 +16,38 @@ use crate::bridge::ffi::{
     MapDeviceContext,
 };
 use crate::core::recording::LiveRecorder;
-use crate::core::renderer::PcmRendererHeader;
+use crate::core::renderer::{AntiPopState, PcmRendererHeader};
 use crate::core::tap::{create_tap_pair, TapBusRegistry, TapRtMatrix};
 use crate::dsp::visualizer::{Visualizer, VisualizerData};
 use crate::map_log;
 use crate::sync::seqlock::CachePaddedSeqlock;
+
+/// Short smoothstep micro-fade (~2.6 ms at 48 kHz) applied around hardware ring underruns.
+const OUTPUT_ANTI_POP_FADE_FRAMES: usize = 128;
+
+/// Returns the target steady-state hardware output ring cushion (in PCM frames) for
+/// `sample_rate` (Hz) and `period_frames`.
+///
+/// Explicit low-latency periods (`<= 512` frames) preserve short 3-period cushions (~16–32 ms);
+/// standard media periods keep a 40–70 ms shock-absorber cushion (wider on Android to absorb
+/// big.LITTLE / GC / UI scheduling jitter without drifting against the DAC hardware clock).
+#[inline]
+pub fn target_output_cushion_frames(sample_rate: u32, period_frames: usize) -> usize {
+    let sr = sample_rate.max(8000) as usize;
+    let period = period_frames.clamp(64, 8192);
+    if period <= 512 {
+        period * 3
+    } else {
+        #[cfg(target_os = "android")]
+        {
+            (period * 3).max((sr * 64) / 1000).min((sr * 200) / 1000)
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            (period * 2).max((sr * 40) / 1000).min((sr * 160) / 1000)
+        }
+    }
+}
 
 /// Real-time safe audio renderer reading from an SPSC ring buffer for an active output device.
 #[repr(C)]
@@ -32,6 +60,14 @@ pub struct OutputDeviceRenderer {
     pub channels: usize,
     /// Optional condition-variable trigger notified on device disconnect or stop notifications.
     pub device_trigger: Option<Arc<(Mutex<bool>, Condvar)>>,
+    /// Monotonic counter of PCM frames requested by OS hardware audio callbacks.
+    pub frames_consumed: Arc<AtomicU64>,
+    /// Cumulative number of active-audio underrun transitions observed at hardware callbacks.
+    pub underrun_events: Arc<AtomicU64>,
+    /// True once at least one frame has been read from the output ring buffer.
+    pub has_received_audio: bool,
+    /// Smoothstep fade state preventing clicks on output ring underruns and recovery.
+    pub anti_pop: AntiPopState,
 }
 
 unsafe impl Send for OutputDeviceRenderer {}
@@ -77,15 +113,27 @@ pub unsafe extern "C" fn output_device_notif_trampoline(ptr: *mut c_void, notif:
 }
 
 impl OutputDeviceRenderer {
-    /// Pulls available PCM frames from the SPSC ring buffer into `out_slice`, zero-filling any underrun tail.
+    /// Pulls whole-frame aligned PCM frames from the SPSC ring buffer into `out_slice`, applying
+    /// short smoothstep micro-fades and tracking underrun transitions when the ring starves.
     #[inline]
     pub fn render_pcm(&mut self, out_slice: &mut [f32]) {
         let total_samples = out_slice.len();
         if total_samples == 0 {
             return;
         }
+        let ch = self.channels.max(1);
+        let frame_count = total_samples / ch;
+        if frame_count == 0 {
+            out_slice.fill(0.0);
+            return;
+        }
 
-        let to_read = self.consumer.slots().min(total_samples);
+        self.frames_consumed
+            .fetch_add(frame_count as u64, Ordering::Relaxed);
+
+        let aligned_total = frame_count * ch;
+        let to_read = (self.consumer.slots().min(aligned_total) / ch) * ch;
+        let mut read_frames = 0usize;
         if to_read > 0 {
             if let Ok(chunk) = self.consumer.read_chunk(to_read) {
                 let (s1, s2) = chunk.as_slices();
@@ -95,10 +143,52 @@ impl OutputDeviceRenderer {
                     out_slice[n1..to_read].copy_from_slice(s2);
                 }
                 chunk.commit_all();
+                read_frames = to_read / ch;
             }
         }
-        if to_read < total_samples {
-            out_slice[to_read..].fill(0.0);
+
+        let frame_slice = &mut out_slice[..aligned_total];
+        if read_frames == frame_count {
+            self.has_received_audio = true;
+            self.anti_pop.apply_fade_in_and_track(
+                frame_slice,
+                frame_count,
+                ch,
+                OUTPUT_ANTI_POP_FADE_FRAMES,
+            );
+        } else if read_frames > 0 {
+            self.has_received_audio = true;
+            if !self.anti_pop.output_silenced {
+                self.underrun_events.fetch_add(1, Ordering::Relaxed);
+            }
+            if self.anti_pop.need_fade_in {
+                self.anti_pop.apply_fade_in_and_track(
+                    &mut frame_slice[..read_frames * ch],
+                    read_frames,
+                    ch,
+                    OUTPUT_ANTI_POP_FADE_FRAMES,
+                );
+            }
+            self.anti_pop.smooth_partial_tail(
+                frame_slice,
+                read_frames,
+                ch,
+                OUTPUT_ANTI_POP_FADE_FRAMES,
+            );
+        } else {
+            if self.has_received_audio && !self.anti_pop.output_silenced {
+                self.underrun_events.fetch_add(1, Ordering::Relaxed);
+            }
+            self.anti_pop.emit_silence_or_fade_out(
+                frame_slice,
+                frame_count,
+                ch,
+                OUTPUT_ANTI_POP_FADE_FRAMES,
+            );
+        }
+
+        if aligned_total < total_samples {
+            out_slice[aligned_total..].fill(0.0);
         }
     }
 }
@@ -117,6 +207,16 @@ pub struct ActiveOutputDevice {
     pub renderer_ptr: *mut c_void,
     /// Lock-free SPSC ring buffer producer pushing rendered PCM frames to this device.
     pub producer: rtrb::Producer<f32>,
+    /// Total ring buffer slot capacity in interleaved `f32` samples.
+    pub buffer_capacity: usize,
+    /// Shared monotonic frame consumption counter updated by [`OutputDeviceRenderer`].
+    pub frames_consumed: Arc<AtomicU64>,
+    /// Shared hardware underrun transition counter updated by [`OutputDeviceRenderer`].
+    pub underrun_events: Arc<AtomicU64>,
+    /// Last `frames_consumed` value observed by `map-engine-clock`.
+    pub last_seen_consumed: u64,
+    /// Monotonic timestamp when `frames_consumed` last changed.
+    pub last_consumed_at: Option<Instant>,
 }
 
 unsafe impl Send for ActiveOutputDevice {}
@@ -228,6 +328,8 @@ pub struct OutputManager {
     pub sample_rate: u32,
     /// Master engine channel count.
     pub channels: usize,
+    /// Configured engine/device audio period size in PCM frames.
+    pub period_size: u32,
 }
 
 impl Drop for OutputManager {
@@ -239,17 +341,20 @@ impl Drop for OutputManager {
 
 impl OutputManager {
     /// Creates a new `OutputManager` for the specified `sample_rate`, `channels` count,
-    /// and optional `device_trigger` condvar notification primitive.
+    /// `period_size` (frames), and optional `device_trigger` condvar notification primitive.
     pub fn new(
         sample_rate: u32,
         channels: usize,
+        period_size: u32,
         device_trigger: Option<Arc<(Mutex<bool>, Condvar)>>,
     ) -> Self {
+        let effective_period = if period_size > 0 { period_size } else { 1024 };
         map_log!(
             3,
-            "[OUTPUT_MGR] Initialized OutputManager (sr={}, ch={})",
+            "[OUTPUT_MGR] Initialized OutputManager (sr={}, ch={}, period={})",
             sample_rate,
-            channels
+            channels,
+            effective_period
         );
         let (tap_rt, tap_registry) = create_tap_pair(sample_rate, channels);
         Self {
@@ -273,6 +378,7 @@ impl OutputManager {
             pause_on_device_change: Arc::new(AtomicBool::new(false)),
             sample_rate,
             channels,
+            period_size: effective_period,
         }
     }
 
@@ -372,11 +478,12 @@ impl OutputManager {
         effective_configs
     }
 
-    /// Opens and starts a physical playback device for `cfg` at `sample_rate` and `channels`,
+    /// Opens and starts a physical playback device for `cfg` at `sample_rate`, `channels`, and `period_size`,
     /// attaching `device_trigger` and targeting `target_resolved_id`.
     fn open_physical_device(
         sample_rate: u32,
         channels: usize,
+        period_size: u32,
         device_trigger: Option<Arc<(Mutex<bool>, Condvar)>>,
         cfg: &RustAudioOutput,
         target_resolved_id: &str,
@@ -388,16 +495,26 @@ impl OutputManager {
             target_resolved_id,
             AudioOutputSource::from(cfg.source)
         );
-        let buffer_capacity = sample_rate as usize * channels * 2;
-        let (prod, cons) = rtrb::RingBuffer::new(buffer_capacity);
+        let ch = channels.max(1);
+        let effective_period = period_size.clamp(64, 8192);
+        let prefill_frames = target_output_cushion_frames(sample_rate, effective_period as usize);
+        let buffer_capacity = (sample_rate as usize * ch * 2).max(prefill_frames * ch * 2);
+        #[allow(unused_mut)]
+        let (mut prod, cons) = rtrb::RingBuffer::new(buffer_capacity);
+        let frames_consumed = Arc::new(AtomicU64::new(0));
+        let underrun_events = Arc::new(AtomicU64::new(0));
         let renderer = Box::new(OutputDeviceRenderer {
             header: PcmRendererHeader {
                 render_fn: output_device_render_trampoline,
                 notif_fn: output_device_notif_trampoline,
             },
             consumer: cons,
-            channels,
+            channels: ch,
             device_trigger,
+            frames_consumed: frames_consumed.clone(),
+            underrun_events: underrun_events.clone(),
+            has_received_audio: false,
+            anti_pop: AntiPopState::default(),
         });
         let renderer_ptr = Box::into_raw(renderer);
 
@@ -418,8 +535,8 @@ impl OutputManager {
         let ctx = unsafe {
             map_device_create(
                 sample_rate,
-                channels as u32,
-                1024,
+                ch as u32,
+                effective_period,
                 dev_ptr,
                 renderer_ptr as *mut c_void,
                 &mut dev_res,
@@ -435,6 +552,20 @@ impl OutputManager {
         );
 
         if !ctx.is_null() && dev_res == 0 {
+            // Pre-fill native hardware ring with a silence cushion so the DAC starts cushioned
+            // without altering track `position_ms` or triggering startup underrun clicks.
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let prefill_samples = (prefill_frames * ch).min(prod.slots());
+                if prefill_samples > 0 {
+                    if let Ok(mut chunk) = prod.write_chunk(prefill_samples) {
+                        let (s1, s2) = chunk.as_mut_slices();
+                        s1.fill(0.0);
+                        s2.fill(0.0);
+                        chunk.commit_all();
+                    }
+                }
+            }
             let t_start = Instant::now();
             let start_res = unsafe { map_device_start(ctx) };
             if start_res != 0 {
@@ -459,6 +590,11 @@ impl OutputManager {
                 device_ctx: ctx,
                 renderer_ptr: renderer_ptr as *mut c_void,
                 producer: prod,
+                buffer_capacity,
+                frames_consumed,
+                underrun_events,
+                last_seen_consumed: 0,
+                last_consumed_at: None,
             })
         } else {
             map_log!(
@@ -475,11 +611,12 @@ impl OutputManager {
     }
 
     /// Resolves and opens any newly needed physical output devices for `outputs` completely outside
-    /// `map-engine-clock`, using `sample_rate`, `channels`, `device_trigger`, `existing_open` keys,
-    /// and optional `pre_resolved_auto_id`.
+    /// `map-engine-clock`, using `sample_rate`, `channels`, `period_size`, `device_trigger`,
+    /// `existing_open` keys, and optional `pre_resolved_auto_id`.
     pub fn prepare_outputs_off_rt(
         sample_rate: u32,
         channels: usize,
+        period_size: u32,
         device_trigger: Option<Arc<(Mutex<bool>, Condvar)>>,
         existing_open: &[(String, String, i32)],
         outputs: Vec<RustAudioOutput>,
@@ -506,6 +643,7 @@ impl OutputManager {
                 if let Some(dev) = Self::open_physical_device(
                     sample_rate,
                     channels,
+                    period_size,
                     device_trigger.clone(),
                     cfg,
                     target_resolved_id,
@@ -573,6 +711,7 @@ impl OutputManager {
         let batch = Self::prepare_outputs_off_rt(
             self.sample_rate,
             self.channels,
+            self.period_size,
             self.device_trigger.clone(),
             &existing,
             outputs,
@@ -581,6 +720,45 @@ impl OutputManager {
         let evicted = self.apply_prepared_outputs(batch);
         drop(evicted);
         Ok(())
+    }
+
+    /// Tracks OS hardware callback consumption across open devices and returns the minimum queued
+    /// PCM frames among live devices (consumed within 250 ms), or `None` when none are active.
+    pub fn poll_live_output_cushion_frames(&mut self, now: Instant) -> Option<usize> {
+        const LIVE_STALL_TIMEOUT_MS: u64 = 250;
+        let ch = self.channels.max(1);
+        let mut min_queued: Option<usize> = None;
+
+        for dev in &mut self.active_devices {
+            let consumed = dev.frames_consumed.load(Ordering::Relaxed);
+            if consumed != dev.last_seen_consumed {
+                dev.last_seen_consumed = consumed;
+                dev.last_consumed_at = Some(now);
+            }
+            let is_live = dev
+                .last_consumed_at
+                .map(|t| now.saturating_duration_since(t) <= Duration::from_millis(LIVE_STALL_TIMEOUT_MS))
+                .unwrap_or(false);
+            if is_live {
+                let cap_frames = dev.buffer_capacity / ch;
+                let free_frames = dev.producer.slots() / ch;
+                let queued_frames = cap_frames.saturating_sub(free_frames);
+                min_queued = Some(match min_queued {
+                    Some(cur) => cur.min(queued_frames),
+                    None => queued_frames,
+                });
+            }
+        }
+        min_queued
+    }
+
+    /// Returns cumulative active-audio hardware underrun transitions across all open devices.
+    #[inline]
+    pub fn total_output_underruns(&self) -> u64 {
+        self.active_devices
+            .iter()
+            .map(|d| d.underrun_events.load(Ordering::Relaxed))
+            .sum()
     }
 
     // =========================================================================

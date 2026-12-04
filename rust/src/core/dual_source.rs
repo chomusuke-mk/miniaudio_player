@@ -1365,6 +1365,9 @@ fn spawn_hls_streamer_thread(
     if let Err(e) = thread::Builder::new()
         .name("miniaudio-hls-streamer".to_string())
         .spawn(move || {
+            let _priority_guard = crate::sync::apply_current_thread_priority(
+                crate::sync::ThreadPriority::Normal,
+            );
             if let Some(vod) = vod_state {
                 run_hls_vod_streamer(session, abort_stream, decoder_running, backend, vod);
                 return;
@@ -1605,6 +1608,9 @@ fn spawn_hls_metadata_sidecar_poller(
     if let Err(e) = thread::Builder::new()
         .name("miniaudio-hls-meta-poller".to_string())
         .spawn(move || {
+            let _priority_guard = crate::sync::apply_current_thread_priority(
+                crate::sync::ThreadPriority::Low,
+            );
             let agent = build_metadata_probe_agent();
             let mut consecutive_errors = 0u32;
 
@@ -1861,6 +1867,9 @@ fn spawn_sequential_streamer_thread(
     if let Err(e) = thread::Builder::new()
         .name("miniaudio-seq-streamer".to_string())
         .spawn(move || {
+            let _priority_guard = crate::sync::apply_current_thread_priority(
+                crate::sync::ThreadPriority::Normal,
+            );
             session.body.set_push_streaming(true);
             let mut chunk = vec![0u8; 32768];
             let mut reopen_failures = 0u32;
@@ -2248,6 +2257,9 @@ fn spawn_network_streamer_thread(
     if let Err(e) = thread::Builder::new()
         .name("miniaudio-net-streamer".to_string())
         .spawn(move || {
+            let _priority_guard = crate::sync::apply_current_thread_priority(
+                crate::sync::ThreadPriority::Normal,
+            );
             session.body.set_push_streaming(true);
             let mut chunk = vec![0u8; 65536];
             let mut range_retries = 0u32;
@@ -6144,7 +6156,12 @@ impl StreamingDeck {
 
         match thread::Builder::new()
             .name("map-decoder".to_string())
-            .spawn(move || worker.run())
+            .spawn(move || {
+                let _priority_guard = crate::sync::apply_current_thread_priority(
+                    crate::sync::ThreadPriority::AudioDecode,
+                );
+                worker.run();
+            })
         {
             Ok(handle) => {
                 crate::map_log!(4, "[DECK] deck_id={} spawned decoder worker", self.deck_id);

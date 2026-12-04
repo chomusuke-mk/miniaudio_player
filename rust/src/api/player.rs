@@ -680,6 +680,9 @@ impl RustMiniaudioPlayer {
         let watcher_thread = thread::Builder::new()
             .name("map-device-watcher".to_string())
             .spawn(move || {
+                let _priority_guard = crate::sync::apply_current_thread_priority(
+                    crate::sync::ThreadPriority::Low,
+                );
                 let (lock, cvar) = &*watcher_trigger;
                 let mut last_out_devices: Option<Vec<RustAudioDevice>> = None;
                 let mut last_in_devices: Option<Vec<RustAudioDevice>> = None;
@@ -1163,6 +1166,9 @@ impl RustMiniaudioPlayer {
         let monitor_thread = thread::Builder::new()
             .name("map-telemetry-monitor".to_string())
             .spawn(move || {
+                let _priority_guard = crate::sync::apply_current_thread_priority(
+                    crate::sync::ThreadPriority::Low,
+                );
                 let mut wake_seq = 0u64;
                 loop {
                     monitor_snapshots.wait_for_telemetry_tick(Duration::from_millis(16), &mut wake_seq);

@@ -123,6 +123,115 @@ impl Default for AntiPopState {
     }
 }
 
+impl AntiPopState {
+    /// Evaluates a cubic smoothstep curve at normalized position `u` in `[0.0, 1.0]`.
+    #[inline]
+    pub fn smoothstep(u: f32) -> f32 {
+        u * u * (3.0 - 2.0 * u)
+    }
+
+    /// Writes silence into `out_slice` for `frame_count` frames across `ch` channels, applying a short fade-out if audio was active.
+    #[inline]
+    pub fn emit_silence_or_fade_out(
+        &mut self,
+        out_slice: &mut [f32],
+        frame_count: usize,
+        ch: usize,
+        max_fade_frames: usize,
+    ) {
+        if self.output_silenced {
+            out_slice.fill(0.0);
+            return;
+        }
+        let c = ch.min(16);
+        let fade_frames = frame_count.min(max_fade_frames);
+        if fade_frames == 0 || c == 0 {
+            out_slice.fill(0.0);
+        } else {
+            let denom = fade_frames as f32;
+            for f in 0..fade_frames {
+                let u = (f + 1) as f32 / denom;
+                let gain = 1.0 - Self::smoothstep(u);
+                let base = f * ch;
+                for chan in 0..c {
+                    out_slice[base + chan] = self.last_samples[chan] * gain;
+                }
+                for chan in c..ch {
+                    out_slice[base + chan] = 0.0;
+                }
+            }
+            out_slice[fade_frames * ch..].fill(0.0);
+        }
+        self.last_samples[..c].fill(0.0);
+        self.output_silenced = true;
+        self.need_fade_in = true;
+    }
+
+    /// Fades out the tail of a partially filled `out_slice` (`read_frames` valid frames across `ch` channels) and zeros the remainder.
+    #[inline]
+    pub fn smooth_partial_tail(
+        &mut self,
+        out_slice: &mut [f32],
+        read_frames: usize,
+        ch: usize,
+        max_fade_frames: usize,
+    ) {
+        if read_frames == 0 {
+            out_slice.fill(0.0);
+            self.last_samples[..ch.min(16)].fill(0.0);
+            self.output_silenced = true;
+            self.need_fade_in = true;
+            return;
+        }
+        let fade_frames = read_frames.min(max_fade_frames);
+        let start_f = read_frames - fade_frames;
+        let denom = fade_frames as f32;
+        for idx in 0..fade_frames {
+            let u = (idx + 1) as f32 / denom;
+            let gain = 1.0 - Self::smoothstep(u);
+            let base = (start_f + idx) * ch;
+            for chan in 0..ch {
+                out_slice[base + chan] *= gain;
+            }
+        }
+        out_slice[read_frames * ch..].fill(0.0);
+        self.last_samples[..ch.min(16)].fill(0.0);
+        self.output_silenced = true;
+        self.need_fade_in = true;
+    }
+
+    /// Applies a fade-in ramp when resuming from silence and stores the last sample frame from `valid_frames` across `ch` channels in `out_slice`.
+    #[inline]
+    pub fn apply_fade_in_and_track(
+        &mut self,
+        out_slice: &mut [f32],
+        valid_frames: usize,
+        ch: usize,
+        max_fade_frames: usize,
+    ) {
+        if valid_frames == 0 {
+            return;
+        }
+        if self.need_fade_in {
+            let fade_frames = valid_frames.min(max_fade_frames);
+            let denom = fade_frames.max(1) as f32;
+            for f in 0..fade_frames {
+                let u = f as f32 / denom;
+                let gain = Self::smoothstep(u);
+                let base = f * ch;
+                for chan in 0..ch {
+                    out_slice[base + chan] *= gain;
+                }
+            }
+            self.need_fade_in = false;
+        }
+        let c = ch.min(16);
+        let last_base = (valid_frames - 1) * ch;
+        self.last_samples[..c].copy_from_slice(&out_slice[last_base..last_base + c]);
+        self.output_silenced = false;
+    }
+}
+
 /// Decoupled, real-time safe audio renderer passed exclusively to the hardware audio callback.
 #[repr(C)]
 pub struct AudioRenderer {
@@ -236,12 +345,6 @@ impl AudioRenderer {
         }
     }
 
-    /// Evaluates a cubic smoothstep curve at normalized position `u` in `[0.0, 1.0]`.
-    #[inline]
-    fn smoothstep(u: f32) -> f32 {
-        u * u * (3.0 - 2.0 * u)
-    }
-
     /// Writes silence into `out_slice` for `frame_count` frames across `ch` channels, applying a short fade-out if audio was active.
     #[inline]
     fn emit_silence_or_fade_out(
@@ -250,32 +353,8 @@ impl AudioRenderer {
         frame_count: usize,
         ch: usize,
     ) {
-        if self.anti_pop.output_silenced {
-            out_slice.fill(0.0);
-            return;
-        }
-        let c = ch.min(16);
-        let fade_frames = frame_count.min(ANTI_POP_FADE_FRAMES);
-        if fade_frames == 0 || c == 0 {
-            out_slice.fill(0.0);
-        } else {
-            let denom = fade_frames as f32;
-            for f in 0..fade_frames {
-                let u = (f + 1) as f32 / denom;
-                let gain = 1.0 - Self::smoothstep(u);
-                let base = f * ch;
-                for chan in 0..c {
-                    out_slice[base + chan] = self.anti_pop.last_samples[chan] * gain;
-                }
-                for chan in c..ch {
-                    out_slice[base + chan] = 0.0;
-                }
-            }
-            out_slice[fade_frames * ch..].fill(0.0);
-        }
-        self.anti_pop.last_samples[..c].fill(0.0);
-        self.anti_pop.output_silenced = true;
-        self.anti_pop.need_fade_in = true;
+        self.anti_pop
+            .emit_silence_or_fade_out(out_slice, frame_count, ch, ANTI_POP_FADE_FRAMES);
     }
 
     /// Fades out the tail of a partially filled `out_slice` (`read_frames` valid frames across `ch` channels) and zeros the remainder.
@@ -286,28 +365,8 @@ impl AudioRenderer {
         read_frames: usize,
         ch: usize,
     ) {
-        if read_frames == 0 {
-            out_slice.fill(0.0);
-            self.anti_pop.last_samples[..ch.min(16)].fill(0.0);
-            self.anti_pop.output_silenced = true;
-            self.anti_pop.need_fade_in = true;
-            return;
-        }
-        let fade_frames = read_frames.min(ANTI_POP_FADE_FRAMES);
-        let start_f = read_frames - fade_frames;
-        let denom = fade_frames as f32;
-        for idx in 0..fade_frames {
-            let u = (idx + 1) as f32 / denom;
-            let gain = 1.0 - Self::smoothstep(u);
-            let base = (start_f + idx) * ch;
-            for chan in 0..ch {
-                out_slice[base + chan] *= gain;
-            }
-        }
-        out_slice[read_frames * ch..].fill(0.0);
-        self.anti_pop.last_samples[..ch.min(16)].fill(0.0);
-        self.anti_pop.output_silenced = true;
-        self.anti_pop.need_fade_in = true;
+        self.anti_pop
+            .smooth_partial_tail(out_slice, read_frames, ch, ANTI_POP_FADE_FRAMES);
     }
 
     /// Applies a fade-in ramp when resuming from silence and stores the last sample frame from `valid_frames` across `ch` channels in `out_slice`.
@@ -318,26 +377,8 @@ impl AudioRenderer {
         valid_frames: usize,
         ch: usize,
     ) {
-        if valid_frames == 0 {
-            return;
-        }
-        if self.anti_pop.need_fade_in {
-            let fade_frames = valid_frames.min(ANTI_POP_FADE_FRAMES);
-            let denom = fade_frames.max(1) as f32;
-            for f in 0..fade_frames {
-                let u = f as f32 / denom;
-                let gain = Self::smoothstep(u);
-                let base = f * ch;
-                for chan in 0..ch {
-                    out_slice[base + chan] *= gain;
-                }
-            }
-            self.anti_pop.need_fade_in = false;
-        }
-        let c = ch.min(16);
-        let last_base = (valid_frames - 1) * ch;
-        self.anti_pop.last_samples[..c].copy_from_slice(&out_slice[last_base..last_base + c]);
-        self.anti_pop.output_silenced = false;
+        self.anti_pop
+            .apply_fade_in_and_track(out_slice, valid_frames, ch, ANTI_POP_FADE_FRAMES);
     }
 
     /// Acknowledges and applies pending buffer flushes requested across threads.

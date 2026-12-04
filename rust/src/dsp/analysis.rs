@@ -830,6 +830,9 @@ mod worker_pool {
                     if let Err(e) = std::thread::Builder::new()
                         .name(format!("ma-analysis-w{}", idx))
                         .spawn(move || {
+                            let _priority_guard = crate::sync::apply_current_thread_priority(
+                                crate::sync::ThreadPriority::Background,
+                            );
                             while let Ok(job) = rx.recv() {
                                 job();
                             }

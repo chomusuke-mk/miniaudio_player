@@ -412,6 +412,9 @@ impl IoWorkerPool {
         let jh = thread::Builder::new()
             .name(name.to_string())
             .spawn(move || {
+                let _priority_guard = crate::sync::apply_current_thread_priority(
+                    crate::sync::ThreadPriority::Normal,
+                );
                 while let Some(pool) = pool_weak.upgrade() {
                     let Some(work) = pool.take_next_work(lane) else {
                         break;

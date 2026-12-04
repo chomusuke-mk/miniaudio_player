@@ -119,7 +119,7 @@ impl MiniaudioPlayer {
         let input_manager = InputManager::new(sr, ch);
         let simd_mixer = SimdMixer::new();
         let master_limiter = SoftLimiter::new(true);
-        let output_manager = OutputManager::new(sr, ch, device_trigger);
+        let output_manager = OutputManager::new(sr, ch, period, device_trigger);
 
         let max_samples = period as usize * ch * 2;
 

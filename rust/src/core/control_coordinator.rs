@@ -176,7 +176,12 @@ impl ControlCoordinator {
             let weak = Arc::downgrade(&inner);
             match thread::Builder::new()
                 .name("map-ctrl-coord".to_string())
-                .spawn(move || Self::coord_loop(weak, hint_rx, wake_rx))
+                .spawn(move || {
+                    let _priority_guard = crate::sync::apply_current_thread_priority(
+                        crate::sync::ThreadPriority::Normal,
+                    );
+                    Self::coord_loop(weak, hint_rx, wake_rx);
+                })
             {
                 Ok(jh) => Some(jh),
                 Err(e) => {

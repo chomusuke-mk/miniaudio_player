@@ -1353,6 +1353,9 @@ impl EngineActorHandle {
             let jh = thread::Builder::new()
                 .name("map-engine-clock".to_string())
                 .spawn(move || {
+                    let _priority_guard = crate::sync::apply_current_thread_priority(
+                        crate::sync::ThreadPriority::AudioUrgent,
+                    );
                     let period_duration = Duration::from_nanos(
                         (period_frames as u64 * 1_000_000_000) / clock_sr as u64,
                     );
@@ -1368,6 +1371,15 @@ impl EngineActorHandle {
                     let mut last_consumer_seq = crate::bridge::ffi::wasm_web_audio_frames_consumed();
                     #[cfg(target_arch = "wasm32")]
                     let mut last_consumer_seen: Option<Instant> = None;
+
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let target_cushion_frames =
+                        crate::core::output_manager::target_output_cushion_frames(
+                            clock_sr,
+                            period_frames,
+                        );
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let native_chunk_frames = period_frames.clamp(64, 512);
 
                     let handle_msg = |msg: RtActorMsg,
                                       ply: &mut MiniaudioPlayer,
@@ -1504,8 +1516,79 @@ impl EngineActorHandle {
 
                         #[cfg(not(target_arch = "wasm32"))]
                         {
+                            let flush_updates = |ply: &MiniaudioPlayer,
+                                                 cache: &mut SnapshotPublishCache,
+                                                 notices: &mut Vec<RtEngineNotice>| {
+                                publish_snapshots(ply, &snap_clone, cache);
+                                // Dispatch edge notices only after snapshot publication so monitors reading
+                                // `EngineUiSnapshots` on wake never observe stale track index/metadata.
+                                let had_notices = !notices.is_empty();
+                                for notice in notices.drain(..) {
+                                    let _ = notify_tx.try_send(notice);
+                                }
+                                if had_notices {
+                                    snap_clone.notify_telemetry_waiters();
+                                }
+                            };
+
                             let now = Instant::now();
-                            if now >= next_tick {
+                            if let Some(mut queued_frames) =
+                                player.output_manager.poll_live_output_cushion_frames(now)
+                            {
+                                const MAX_NATIVE_CUSHION_BURST: usize = 6;
+                                let mut rendered_any = false;
+                                let mut burst = 0usize;
+                                while queued_frames < target_cushion_frames
+                                    && burst < MAX_NATIVE_CUSHION_BURST
+                                {
+                                    while let Some(msg) = cmd_queue_worker.try_pop() {
+                                        if !handle_msg(msg, &mut player, &mut pub_cache) {
+                                            return;
+                                        }
+                                    }
+                                    player.render_pcm(native_chunk_frames);
+                                    tick_music_lifecycle(
+                                        &mut player,
+                                        &mut pending_notices,
+                                        &hint_tx,
+                                        &mut hint_state,
+                                    );
+                                    rendered_any = true;
+                                    burst += 1;
+                                    queued_frames = player
+                                        .output_manager
+                                        .poll_live_output_cushion_frames(Instant::now())
+                                        .unwrap_or(target_cushion_frames);
+                                }
+                                if rendered_any {
+                                    flush_updates(&player, &mut pub_cache, &mut pending_notices);
+                                }
+                                next_tick = Instant::now() + period_duration;
+
+                                let wait_dur = if queued_frames < target_cushion_frames {
+                                    Duration::from_millis(1)
+                                } else {
+                                    let low_water =
+                                        target_cushion_frames.saturating_sub(native_chunk_frames);
+                                    let headroom = queued_frames.saturating_sub(low_water);
+                                    let wait_ms =
+                                        ((headroom as u64 * 1000) / clock_sr as u64).clamp(2, 12);
+                                    Duration::from_millis(wait_ms)
+                                };
+
+                                match cmd_queue_worker.wait_pop_timeout(wait_dur) {
+                                    Ok(msg) => {
+                                        if !handle_msg(msg, &mut player, &mut pub_cache) {
+                                            return;
+                                        }
+                                    }
+                                    Err(WakeRecvError::Timeout) => {}
+                                    Err(WakeRecvError::Disconnected) => {
+                                        player.dispose();
+                                        return;
+                                    }
+                                }
+                            } else if now >= next_tick {
                                 player.render_pcm(period_frames);
                                 tick_music_lifecycle(
                                     &mut player,
@@ -1513,16 +1596,7 @@ impl EngineActorHandle {
                                     &hint_tx,
                                     &mut hint_state,
                                 );
-                                publish_snapshots(&player, &snap_clone, &mut pub_cache);
-                                // Dispatch edge notices only after snapshot publication so monitors reading
-                                // `EngineUiSnapshots` on wake never observe stale track index/metadata.
-                                let had_notices = !pending_notices.is_empty();
-                                for notice in pending_notices.drain(..) {
-                                    let _ = notify_tx.try_send(notice);
-                                }
-                                if had_notices {
-                                    snap_clone.notify_telemetry_waiters();
-                                }
+                                flush_updates(&player, &mut pub_cache, &mut pending_notices);
                                 next_tick += period_duration;
                                 let after = Instant::now();
                                 if next_tick + period_duration < after {
