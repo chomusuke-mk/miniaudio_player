@@ -1,5 +1,5 @@
 name: miniaudio_player_cli
-description: Command-line utility and full interactive terminal studio for miniaudio_player.
+description: "Pure-Dart command-line audio tool and interactive ANSI terminal studio for miniaudio_player v4.0.0 (devices, analyze, play, record, 3D SFX, bus taps & shell)."
 version: 1.0.0
 publish_to: none
 

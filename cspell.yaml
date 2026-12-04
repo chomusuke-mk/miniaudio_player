@@ -388,6 +388,7 @@ words:
   - Levinson
   - lgain
   - libart
+  - libc
   - libgcc
   - libminiaudio
   - libmp
@@ -672,6 +673,7 @@ words:
   - seqlocks
   - serialnos
   - sess
+  - setpriority
   - shoutcast
   - Shoutcast
   - shuf

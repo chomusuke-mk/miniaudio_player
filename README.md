@@ -8,11 +8,11 @@
 [![Demo](https://img.shields.io/badge/demo-online-blueviolet?logo=googlechrome&logoColor=white)](https://miniaudio_player.chomusuke.dev/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/chomusuke-mk/miniaudio_player/blob/main/LICENSE)
 [![Platform](https://img.shields.io/badge/platform-android%20|%20ios%20|%20macos%20|%20windows%20|%20linux%20|%20web-blue.svg)](https://pub.dev/packages/miniaudio_player)
-[![Rust Engine & WASM](https://img.shields.io/badge/Engine-Rust%20%2B%20C99%20HAL%20%7C%20WebAssembly-0175C2.svg?logo=rust)](https://github.com/chomusuke-mk/miniaudio_player/blob/main/docs/ARCHITECTURE.md)
+[![Rust Engine & WASM](https://img.shields.io/badge/Engine-Rust%20%2B%20C11%20HAL%20%7C%20WebAssembly-0175C2.svg?logo=rust)](https://github.com/chomusuke-mk/miniaudio_player/blob/main/docs/ARCHITECTURE.md)
 [![Donate (Buy me a coffee)](https://img.shields.io/badge/Donate-Buy%20me%20a%20coffee-orange?logo=buymeacoffee&logoColor=white)](https://www.buymeacoffee.com/chomusuke)
 [![Donate (Ko-fi)](https://img.shields.io/badge/Donate-Ko--fi-yellow?logo=kofi&logoColor=white)](https://ko-fi.com/chomusuke_dev)
 
-An **ultra-low-resource, high-performance cross-platform audio engine, queue orchestrator, DSP workstation, multi-bus recorder, and analyzer** for Flutter, Dart, and Web. Powered in **v4.0.0** by a pure-Rust real-time engine core (`miniaudio_player_rust` + Symphonia 0.6), a minimal C99 [`miniaudio`](https://miniaud.io/) hardware HAL, **`flutter_rust_bridge` v2**, and multi-threaded **WebAssembly (`SharedArrayBuffer` + Web Workers)**.
+An **ultra-low-resource, high-performance cross-platform audio engine, queue orchestrator, DSP workstation, multi-bus recorder, and analyzer** for Flutter, Dart, and Web. Powered in **v4.0.0** by a pure-Rust real-time engine core (`miniaudio_player_rust` + Symphonia 0.6), a minimal C11 [`miniaudio`](https://miniaud.io/) hardware HAL, **`flutter_rust_bridge` v2**, and multi-threaded **WebAssembly (`SharedArrayBuffer` + Web Workers)**.
 
 Engineered for smooth real-time playback, lock-free thread boundaries, zero duplicate RAM ownership, and zero UI jank by isolating decoding, DSP, mixing, and I/O off Flutter's UI thread.
 
@@ -28,13 +28,13 @@ Engineered for smooth real-time playback, lock-free thread boundaries, zero dupl
   🎮 <strong>Live Demo:</strong> <a href="https://miniaudio_player.chomusuke.dev/"><strong>https://miniaudio_player.chomusuke.dev/</strong></a>
 </p>
 
-_The bundled [**Studio Master Console**](https://github.com/chomusuke-mk/miniaudio_player/tree/main/example) showcases the v4.0.0 engine across three views: real-time transport & waveform seekbars, dual-deck queue & mathematical crossfades, 64-voice SFX pool, multi-device output/mic routing, multi-format live recording (with Web OPFS), 10-band DF2T spectrum visualizer, unified DSP suite, single-pass `BS.1770-4` / Chromaprint audio analyzer, and the 3-plane `StreamSession` ingest matrix._
+_The bundled [**Studio Master Console**](https://github.com/chomusuke-mk/miniaudio_player/tree/main/example) showcases the v4.0.0 engine across three views: real-time transport & waveform seekbars, dual-deck queue & mathematical crossfades, 64-voice SFX pool, multi-device output/mic routing, multi-format live recording (with Web OPFS), 10-band DF2T spectrum visualizer, unified DSP suite (incl. 2D **Spatial Panner + Orbit**), single-pass `BS.1770-4` / Chromaprint audio analyzer, and the 3-plane `StreamSession` ingest matrix — alongside the headless pure-Dart [**`miniaudio_cli`**](https://github.com/chomusuke-mk/miniaudio_player/tree/main/example_cli) terminal studio._
 
 ---
 
 ## 📑 Table of Contents
 
-- [miniaudio player](#-miniaudio_player)
+- [ miniaudio\_player](#-miniaudio_player)
   - [📸 Studio Master Console (Hero Preview)](#-studio-master-console-hero-preview)
   - [📑 Table of Contents](#-table-of-contents)
   - [1. Features at a Glance](#1-features-at-a-glance)
@@ -59,7 +59,7 @@ _The bundled [**Studio Master Console**](https://github.com/chomusuke-mk/miniaud
     - [6.6 Real-Time Audio Taps (VoIP Pull Ring \& Broadcast Push Stream)](#66-real-time-audio-taps-voip-pull-ring--broadcast-push-stream)
     - [6.7 Multi-Format Lock-Free Live Recording (11 Formats, `RecordingByteBuffer` \& Web OPFS)](#67-multi-format-lock-free-live-recording-11-formats-recordingbytebuffer--web-opfs)
     - [6.8 Real-Time Reactive Visualizer \& Stereo VU Meters](#68-real-time-reactive-visualizer--stereo-vu-meters)
-    - [6.9 Dynamic DSP \& Spatial Mastering Suite (EQ, Reverb, Crossfeed, Limiter \& Silence Skip)](#69-dynamic-dsp--spatial-mastering-suite-eq-reverb-crossfeed-limiter--silence-skip)
+    - [6.9 Dynamic DSP \& Spatial Mastering Suite (EQ, Spatial Panner, Reverb, Crossfeed, Limiter \& Silence Skip)](#69-dynamic-dsp--spatial-mastering-suite-eq-spatial-panner-reverb-crossfeed-limiter--silence-skip)
     - [6.10 Single-Pass Acoustic Analyzer (`BS.1770-4`, Waveform, Lofty \& Chromaprint)](#610-single-pass-acoustic-analyzer-bs1770-4-waveform-lofty--chromaprint)
     - [6.11 Ingest Matrix \& 3-Plane `StreamSession`](#611-ingest-matrix--3-plane-streamsession)
     - [6.12 Flutter UI Integration (`StreamBuilder` \& Synchronous `O(1)` State)](#612-flutter-ui-integration-streambuilder--synchronous-o1-state)
@@ -74,7 +74,7 @@ _The bundled [**Studio Master Console**](https://github.com/chomusuke-mk/miniaud
 - 🌐 **Multi-Threaded WebAssembly Runtime**: Runs the Rust audio engine, decoders, worker pools, and OPFS/memory recording in background Web Workers (`SharedArrayBuffer` + Atomics) driving Web Audio without blocking Flutter UI frames.
 - 🔐 **Custom Sources & Zero-Disk Decryption (`CustomByteProvider`)**: Stream encrypted, DRM-protected, or custom storage sources asynchronously from Dart without writing decrypted bytes to temporary disk files.
 - 🌊 **3-Plane `StreamSession` & Multi-Lane `IoWorkerPool`**: Splits every source into pinned container headers (`Head`), sliding circular audio ring (`Body`), and sparse tag/chapter/art storage (`Sparse`) with 3-phase progressive HTTP coalescing, HLS + **AES-128-CBC** decryption + **MPEG-TS** demuxing, and ICY live metadata.
-- 🔊 **Rust SIMD DSP Workstation**: 10-band ISO 266 DF2T parametric equalizer, preamp, Freeverb algorithmic reverb (6 presets), Bauer BS2B headphone crossfeed, stereo widener, mono downmix, stereo balance, Rubato + Sonic speed/pitch shifting, smart silence skipping FSM, per-deck ReplayGain, and soft-knee brickwall true-peak limiter.
+- 🔊 **Rust SIMD DSP Workstation**: 10-band ISO 266 DF2T parametric equalizer, preamp, dedicated 2D circular **Spatial Panner** with autonomous **Orbit** (`SpatialPanner`, smoothed ILD/ITD + rear dampening), Freeverb algorithmic reverb (6 presets), Bauer BS2B headphone crossfeed, stereo widener, mono downmix, stereo balance, Rubato + Sonic speed/pitch shifting, smart silence skipping FSM, per-deck ReplayGain, and soft-knee brickwall true-peak limiter.
 - 💥 **64-Voice Polyphonic RAM Effects & 3D Doppler**: Pinned or LRU-bounded SFX pool (`VoicePoolRt`) with `DspRouting` (`inherit`, `isolate`, `bypass`), `VoiceStealingPolicy`, randomization jitter, and 3D listener/emitter Doppler kinematics.
 - 🎧 **5-Bus Matrix, DJ CUE, Real-Time PCM Taps & 11-Format Recording**: Stream to concurrent outputs across `all`, `musicMix`, `activeTrack`, `standbyTrack`, and `voiceOnly`; tap live audio into Dart via `watchAudioBus` or zero-allocation `openAudioTapBuffer` (VoIP/calls); record in real time to **WAV**, **RF64**, **Wave64**, **AIFF**, **CAF**, and lossless compressed **WavPack (`.wv`)**.
 - 📊 **Single-Pass Acoustic Analyzer (`BS.1770-4`, Waveform, Lofty, Chromaprint)**: Extract codec telemetry (< 1 ms), EBU R128 loudness & ReplayGain, bounded O(1)-RAM RMS waveforms, ID3v2 chapters/artwork, and Chromaprint fingerprints in one decode pass.
@@ -106,7 +106,8 @@ _The bundled [**Studio Master Console**](https://github.com/chomusuke-mk/miniaud
                                             ▼
                     ┌───────────────────────────────────────────────┐
                     │ 3. Music DSP (Preamp, 10-Band ISO 266 DF2T EQ,│
-                    │    Freeverb, Widener, Mono, Balance)          │
+                    │    Spatial Panner + Orbit, Freeverb, Widener, │
+                    │    Mono, Balance)                             │
                     └───────┬───────────────────────────────┬───────┘
                             │                               │
                             ▼                               ▼
@@ -123,7 +124,7 @@ _The bundled [**Studio Master Console**](https://github.com/chomusuke-mk/miniaud
                                                              ▼
 ┌────────────────────────────────────────────────────────────────────────────────────────┐
 │  OutputManager::dispatch (5 Buses: All • MusicMix • ActiveTrack • StandbyTrack • Voice)│
-│  ├─► Hardware Endpoints (rtrb SPSC -> C99 HAL)   ├─► AudioTaps (Push / Zero-Alloc Pull)│
+│  ├─► Hardware Endpoints (rtrb SPSC -> C11 HAL)   ├─► AudioTaps (Push / Zero-Alloc Pull)│
 │  ├─► LiveRecorder (WAV/RF64/W64/AIFF/CAF/WavPack)└─► 10-Band BPF Visualizer (Seqlock)  │
 └────────────────────────────────────────────────────────────────────────────────────────┘
 ```
@@ -155,11 +156,11 @@ _The bundled [**Studio Master Console**](https://github.com/chomusuke-mk/miniaud
 
 ### 2.3 Canonical Tripartite Facade (`.action`, `.state`, `.stream`)
 
-| Facade Domain | Component Type    | Execution                  | Primary Responsibilities                                                                                                                                                                                                                     |
-| :------------ | :---------------- | :------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **`.action`** | `PlayerAction<T>` | Asynchronous (`Future<T>`) | Serialized queue lane (`setQueue`, `append`, `reorderByIds`, `play`, `next`, `previous`) + non-blocking RT lane (`pause`, `stop`, `seek`, DSP controls, `playEffect`, hardware routing, recording, audio taps).                              |
-| **`.state`**  | `PlayerState<T>`  | Synchronous ($O(1)$)       | Lock-free Dart snapshot updated strictly from native events: `playbackState`, `position`, `duration`, `buffer`, `queue`, `audioInfo`, `metadata`, `visualizer`, `outputs`, `inputs`, `isRecording`, `recordedDuration`, `allocatedRamBytes`. |
-| **`.stream`** | `PlayerStream<T>` | Reactive (`Stream<T>`)     | Fine-grained broadcast streams (`playbackState`, `position`, `buffer`, `queue`, `metadata`, `visualizer`, `needMoreTracks`, `isRecording`, `isDuckingActive`, `errors`, etc.).                                                               |
+| Facade Domain | Component Type    | Execution                  | Primary Responsibilities                                                                                                                                                                                                                                      |
+| :------------ | :---------------- | :------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **`.action`** | `PlayerAction<T>` | Asynchronous (`Future<T>`) | Serialized queue lane (`setQueue`, `append`, `reorderByIds`, `play`, `next`, `previous`) + non-blocking RT lane (`pause`, `stop`, `seek`, DSP controls, `playEffect`, hardware routing, recording, audio taps).                                               |
+| **`.state`**  | `PlayerState<T>`  | Synchronous ($O(1)$)       | Lock-free Dart snapshot updated strictly from native events: `playbackState`, `position`, `duration`, `buffer`, `queue`, `audioInfo`, `metadata`, `spatialPanner`, `visualizer`, `outputs`, `inputs`, `isRecording`, `recordedDuration`, `allocatedRamBytes`. |
+| **`.stream`** | `PlayerStream<T>` | Reactive (`Stream<T>`)     | Fine-grained broadcast streams (`playbackState`, `position`, `buffer`, `queue`, `metadata`, `spatialPanner`, `visualizer`, `needMoreTracks`, `isRecording`, `isDuckingActive`, `errors`, etc.).                                                               |
 
 📖 For the full system topology, thread roster, and sliding-window formulas, see the [**Architecture Guide**](https://github.com/chomusuke-mk/miniaudio_player/blob/main/docs/ARCHITECTURE.md).
 
@@ -174,7 +175,7 @@ _The bundled [**Studio Master Console**](https://github.com/chomusuke-mk/miniaud
 | **HTTP/HTTPS `Range`, ICY Radio & HLS (`AES-128`)**        |           ✅            |      ✅      |              ✅              |    ✅     |     ✅     |                         ✅                         |
 | **Custom Pull Streams & DRM (`CustomByteProvider`)**       |           ✅            |      ✅      |              ✅              |    ✅     |     ✅     |                         ✅                         |
 | **Dual-Deck Queue, Crossfade & Infinite Mix**              |           ✅            |      ✅      |              ✅              |    ✅     |     ✅     |                         ✅                         |
-| **10-Band EQ, Freeverb, BS2B, Spatial & Limiter**          |           ✅            |      ✅      |              ✅              |    ✅     |     ✅     |                         ✅                         |
+| **10-Band EQ, Spatial Panner, Freeverb, BS2B & Limiter**   |           ✅            |      ✅      |              ✅              |    ✅     |     ✅     |                         ✅                         |
 | **64-Voice Polyphonic SFX & 3D Doppler**                   |           ✅            |      ✅      |              ✅              |    ✅     |     ✅     |                         ✅                         |
 | **5-Bus Output Matrix & Auto-Ducking Capture**             |           ✅            |      ✅      |              ✅              |    ✅     |     ✅     |                         ✅                         |
 | **Real-Time Audio Taps (Push & Zero-Alloc Pull)**          |           ✅            |      ✅      |              ✅              |    ✅     |     ✅     |                         ✅                         |
@@ -605,13 +606,13 @@ player.stream.visualizer.listen((VisualizerData data) {
 
 ---
 
-### 6.9 Dynamic DSP & Spatial Mastering Suite (EQ, Reverb, Crossfeed, Limiter & Silence Skip)
+### 6.9 Dynamic DSP & Spatial Mastering Suite (EQ, Spatial Panner, Reverb, Crossfeed, Limiter & Silence Skip)
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/chomusuke-mk/miniaudio_player/main/pictures/screenshots/dsp_mastering_grid.png" alt="Dynamic DSP & Spatial Mastering Suite" width="600" />
 </p>
 
-Shape every frequency band, acoustic space, headphone crossfeed stage, ReplayGain mode, brickwall limiter, and silence skipper in real time without glitches or allocations:
+Shape every frequency band, 2D musical soundstage (`SpatialPanner` + Orbit), acoustic reverb space, headphone crossfeed stage, ReplayGain mode, brickwall limiter, and silence skipper in real time without glitches or allocations:
 
 ```dart
 // 1. 10-Band ISO 266 Parametric Equalizer + Preamp
@@ -619,7 +620,21 @@ await player.action.setEqualizer(Equalizer.rock);
 await player.action.setEqualizer(const Equalizer(hz31: 4.5, hz16k: 2.0));
 await player.action.setPreamp(-1.5);
 
-// 2. Algorithmic Freeverb Stereo Reverb
+// 2. 2D Circular Spatial Panner + Autonomous Orbit (ILD / ITD + Rear Dampening)
+await player.action.setSpatialPanner(
+  SpatialPanner.clamped(
+    enabled: true,
+    x: 0.65,
+    y: 0.45,
+    orbit: true, // Revolves around the listener in Rust (`map-engine-clock`)
+    orbitSpeed: 0.785, // rad/s (~pi/4, 1 revolution per 8s)
+  ),
+);
+player.stream.spatialPanner.listen((panner) {
+  print('Source angle=${panner.azimuthDegrees.toStringAsFixed(1)} deg r=${panner.distance.toStringAsFixed(2)}');
+});
+
+// 3. Algorithmic Freeverb Stereo Reverb
 await player.action.setReverb(Reverb.studio);
 await player.action.setReverb(const Reverb(
   roomSize: 0.85,
@@ -629,12 +644,12 @@ await player.action.setReverb(const Reverb(
   dry: 0.75,
 ));
 
-// 3. Binaural Headphone Crossfeed (Bauer bs2b), Spatializer & Soft Limiter
+// 4. Binaural Headphone Crossfeed (Bauer bs2b), Stereo Widener & Soft Limiter
 await player.action.setCrossfeed(Crossfeed.moffatBauer);
 await player.action.setSpatializer(enabled: true, width: 1.35);
 await player.action.setLimiter(true);
 
-// 4. Per-Deck ReplayGain & Continuous Silence Skipping
+// 5. Per-Deck ReplayGain & Continuous Silence Skipping
 await player.action.setReplayGainMode(ReplayGainMode.track);
 await player.action.setSilenceConfig(const SilenceSkipConfig.continuous(
   thresholdDb: -45.0,
@@ -749,7 +764,7 @@ Contributions are welcome! Check the [Architecture Guide](https://github.com/cho
 
 `miniaudio_player` is licensed under the [**MIT License**](https://github.com/chomusuke-mk/miniaudio_player/blob/main/LICENSE) and integrates:
 
-- **[miniaudio](https://miniaud.io/)** (Public Domain / MIT-0): Minimal C99 hardware backend (`ma_context` / `ma_device`).
+- **[miniaudio](https://miniaud.io/)** (Public Domain / MIT-0): Minimal C11 hardware backend (`ma_context` / `ma_device`).
 - **[Symphonia](https://github.com/pdeljanov/Symphonia)**, **[symphonia-opus](https://crates.io/crates/symphonia-opus)** & **[rusty_aac](https://crates.io/crates/rusty_aac)**: Pure-Rust multi-codec audio demuxing & decoding.
 - **[wavicle](https://crates.io/crates/wavicle)** & **[ape-decoder](https://crates.io/crates/ape-decoder)**: Pure-Rust WavPack encoding/decoding and Monkey's Audio decoding.
 - **[rubato](https://crates.io/crates/rubato)**, **[lofty](https://crates.io/crates/lofty)**, **[m3u8-rs](https://crates.io/crates/m3u8-rs)**, **[chromaprint-next](https://crates.io/crates/chromaprint-next)** & **[rtrb](https://crates.io/crates/rtrb)**: High-order resampling, tag parsing, HLS playlists, acoustic fingerprinting, and lock-free SPSC ring buffers.

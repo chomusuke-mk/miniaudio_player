@@ -1,5 +1,5 @@
 name: miniaudio_player
-description: "Ultra-low-resource cross-platform audio player and DSP engine using miniaudio. Features dual-deck crossfade queue, equalizer, reverb, limiter, crossfeed, pitch, rate & visualizer."
+description: "Rust & WASM cross-platform audio engine with dual-deck crossfade queue, 10-band EQ, 2D spatial panner with orbit, reverb, crossfeed, 64-voice SFX, recording & analysis."
 version: 4.0.0
 repository: https://github.com/chomusuke-mk/miniaudio_player
 issue_tracker: https://github.com/chomusuke-mk/miniaudio_player/issues
@@ -17,7 +17,7 @@ homepage: https://miniaudio_player.chomusuke.dev
 documentation: https://github.com/chomusuke-mk/miniaudio_player/tree/main/docs
 
 screenshots:
-  - description: "Native audio player, 10-band ISO 266 equalizer, studio algorithmic reverb, real-time spectrum visualizer, and loudness analyzer."
+  - description: "Native Rust/WASM audio player, 10-band ISO 266 equalizer, 2D spatial panner with orbit, studio reverb, real-time spectrum visualizer, and loudness analyzer."
     path: "pictures/studio_console_hero.png"
 
 environment:

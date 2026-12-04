@@ -1,5 +1,5 @@
 name: miniaudio_player_example
-description: "Demonstrates how to use the miniaudio_player package."
+description: "Studio Master Console showcasing miniaudio_player v4.0.0: dual-deck crossfade, 10-band EQ, 2D spatial panner with orbit, 64-voice SFX, hardware routing, recording & analyzer."
 publish_to: "none"
 version: 1.0.0+1
 environment:
