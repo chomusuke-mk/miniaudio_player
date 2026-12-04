@@ -116,6 +116,9 @@ class AudioEngineController extends ChangeNotifier {
   /// Scoped notifier for spatializer width and enabled state updates.
   final _DomainNotifier _spatializerNotifier = _DomainNotifier();
 
+  /// Scoped notifier for 2D circular Spatial Panner configuration updates.
+  final _DomainNotifier _spatialPannerNotifier = _DomainNotifier();
+
   /// Scoped notifier for reverb preset and parameter updates.
   final _DomainNotifier _reverbNotifier = _DomainNotifier();
 
@@ -141,6 +144,7 @@ class AudioEngineController extends ChangeNotifier {
     _silenceNotifier,
     _crossfeedNotifier,
     _spatializerNotifier,
+    _spatialPannerNotifier,
     _reverbNotifier,
     _equalizerNotifier,
   ];
@@ -198,6 +202,9 @@ class AudioEngineController extends ChangeNotifier {
 
   /// Listenable triggered when spatializer width or enabled state changes.
   Listenable get spatializerListenable => _spatializerNotifier;
+
+  /// Listenable triggered when 2D circular Spatial Panner parameters change.
+  Listenable get spatialPannerListenable => _spatialPannerNotifier;
 
   /// Listenable triggered when reverb preset or parameters change.
   Listenable get reverbListenable => _reverbNotifier;
@@ -573,6 +580,13 @@ class AudioEngineController extends ChangeNotifier {
   /// Whether the stereo spatializer DSP stage is enabled.
   bool get spatializerEnabled =>
       _spatializerEnabledOverride ?? engine.state.spatializerEnabled;
+
+  /// Optimistic local override for [spatialPanner].
+  SpatialPanner? _spatialPannerOverride;
+
+  /// Current 2D circular Spatial Panner configuration.
+  SpatialPanner get spatialPanner =>
+      _spatialPannerOverride ?? engine.state.spatialPanner;
 
   /// Optimistic local override for [stereoBalance].
   double? _stereoBalanceOverride;
@@ -1281,6 +1295,16 @@ class AudioEngineController extends ChangeNotifier {
       }),
     );
     _subscriptions.add(
+      engine.stream.spatialPanner.listen((_) {
+        _onStreamOverrideSync(
+          rpcKey: 'spatialPanner',
+          domain: _spatialPannerNotifier,
+          readDisplayed: () => spatialPanner,
+          clearOverride: () => _spatialPannerOverride = null,
+        );
+      }),
+    );
+    _subscriptions.add(
       engine.stream.silenceSavedDuration.listen((saved) {
         final tenths = saved.inMilliseconds ~/ 100;
         if (silenceEnabled && tenths != _lastSilenceSavedTenths) {
@@ -1841,6 +1865,54 @@ class AudioEngineController extends ChangeNotifier {
         }
       },
     );
+  }
+
+  /// Applies the 2D circular Spatial Panner configuration [sp].
+  Future<void> setSpatialPanner(SpatialPanner sp) {
+    final clamped = SpatialPanner.clamped(
+      enabled: sp.enabled,
+      x: sp.x,
+      y: sp.y,
+    );
+    return _setOptimisticScalar(
+      rpcKey: 'spatialPanner',
+      domain: _spatialPannerNotifier,
+      applyOverride: () => _spatialPannerOverride = clamped,
+      send: () => engine.action.setSpatialPanner(_spatialPannerOverride ?? clamped),
+      onSettled: () {
+        if (_spatialPannerOverride != null &&
+            engine.state.spatialPanner == _spatialPannerOverride) {
+          _spatialPannerOverride = null;
+        }
+      },
+    );
+  }
+
+  /// Enables or disables the 2D circular Spatial Panner according to [enabled].
+  Future<void> toggleSpatialPanner(bool enabled) {
+    MapLogger.info(
+      '[DSP:SPATIAL_PANNER] Spatial Panner ${enabled ? "ENABLED" : "DISABLED"}',
+    );
+    return setSpatialPanner(spatialPanner.copyWith(enabled: enabled));
+  }
+
+  /// Sets the 2D circular Spatial Panner source position to normalized ([x], [y]).
+  Future<void> setSpatialPannerPosition(double x, double y) {
+    final next = SpatialPanner.clamped(
+      enabled: spatialPanner.enabled,
+      x: x,
+      y: y,
+    );
+    MapLogger.debug(
+      '[DSP:SPATIAL_PANNER] Position set to (${next.x.toStringAsFixed(2)}, ${next.y.toStringAsFixed(2)})',
+    );
+    return setSpatialPanner(next);
+  }
+
+  /// Resets the Spatial Panner audio source back to listener origin `(0.0, 0.0)`.
+  Future<void> resetSpatialPannerPosition() {
+    MapLogger.debug('[DSP:SPATIAL_PANNER] Position reset to listener center');
+    return setSpatialPanner(spatialPanner.copyWith(x: 0.0, y: 0.0));
   }
 
   /// Sets the stereo left-right [balance] (`-1.0` to `1.0`).

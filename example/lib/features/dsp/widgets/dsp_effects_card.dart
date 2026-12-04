@@ -9,6 +9,7 @@ import 'equalizer_sub_card.dart';
 import 'master_bus_controls.dart';
 import 'reverb_sub_card.dart';
 import 'silence_skip_panel.dart';
+import 'spatial_panner_sub_card.dart';
 import 'stereo_widener_panel.dart';
 
 /// Card hosting live DSP and spatial mastering processors backed by
@@ -22,6 +23,7 @@ import 'stereo_widener_panel.dart';
 /// - Bauer BS2B binaural crossfeed
 /// - Mid/Side stereo widener
 /// - Algorithmic Freeverb reverberation
+/// - Dedicated 2D circular Spatial Panner stage
 /// - ISO 266 10-band parametric equalizer
 class DspEffectsCard extends StatelessWidget {
   /// Controller providing DSP state streams and real-time parameter RPCs.
@@ -63,44 +65,46 @@ class DspEffectsCard extends StatelessWidget {
     );
   }
 
-  /// Lays out the silence skipper, crossfeed, stereo widener, reverb, and
-  /// equalizer sub-cards across responsive width tiers (`<420`, `620..779`,
-  /// and `>=780` logical pixels) inside [maxWidth].
+  /// Lays out the silence skipper, crossfeed, stereo widener, reverb, spatial
+  /// panner, and equalizer sub-cards across responsive width tiers (`<420`,
+  /// `420..619`, `620..779`, and `>=780` logical pixels) inside [maxWidth].
   Widget _buildSubCardMasteringSection(double maxWidth) {
     const spacing = 10.0;
     final silence = _buildSmartSilenceSubCard();
     final crossfeed = BauerCrossfeedSubCard(controller: controller);
     final widener = _buildStereoWidenerSubCard();
     final reverb = ReverbSubCard(controller: controller);
+    final spatialPanner = SpatialPannerSubCard(controller: controller);
     final equalizer = EqualizerSubCard(controller: controller);
 
     if (maxWidth < 420) {
       return MasterBusControls.buildResponsiveGrid(
-        [silence, crossfeed, widener, reverb, equalizer],
+        [silence, crossfeed, widener, reverb, spatialPanner, equalizer],
         maxWidth,
         spacing: spacing,
       );
     }
 
-    final isThreeColDrop = maxWidth >= 620 && maxWidth < 780;
-    final topGridCards = isThreeColDrop
-        ? [silence, crossfeed, widener]
-        : [silence, crossfeed, widener, reverb];
-    final bottomSection = isThreeColDrop
-        ? IntrinsicHeight(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                SizedBox(
-                  width: (maxWidth - spacing * 2) / 3,
-                  child: reverb,
-                ),
-                const SizedBox(width: spacing),
-                Expanded(child: equalizer),
-              ],
-            ),
-          )
-        : equalizer;
+    if (maxWidth < 620) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          MasterBusControls.buildResponsiveGrid(
+            [silence, crossfeed, widener, reverb],
+            maxWidth,
+            spacing: spacing,
+          ),
+          const SizedBox(height: spacing),
+          spatialPanner,
+          const SizedBox(height: spacing),
+          equalizer,
+        ],
+      );
+    }
+
+    final topGridCards = [silence, crossfeed, widener, reverb];
+    final topMaxColumns = maxWidth >= 780 ? 4 : 2;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -109,10 +113,20 @@ class DspEffectsCard extends StatelessWidget {
         MasterBusControls.buildResponsiveGrid(
           topGridCards,
           maxWidth,
+          maxColumns: topMaxColumns,
           spacing: spacing,
         ),
         const SizedBox(height: spacing),
-        bottomSection,
+        IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(flex: 1, child: spatialPanner),
+              const SizedBox(width: spacing),
+              Expanded(flex: 2, child: equalizer),
+            ],
+          ),
+        ),
       ],
     );
   }
@@ -133,7 +147,7 @@ class DspEffectsCard extends StatelessWidget {
       icon: Icons.tune,
       title: 'DYNAMIC DSP & SPATIAL MASTERING',
       subtitle:
-          'True-Peak Limiter • Silence Skipper • BS2B Crossfeed • Stereo Widener • Freeverb Reverb • Preamp • ReplayGain',
+          'True-Peak Limiter • Silence Skipper • BS2B Crossfeed • Stereo Widener • Spatial Panner • Freeverb Reverb • Preamp • ReplayGain',
       trailing: const StudioBadge(
         label: 'Mastering Chain',
         color: StudioColors.accentCyan,

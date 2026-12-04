@@ -81,9 +81,10 @@ void main() {
         expect(find.text('Bauer BS2B Crossfeed'), findsOneWidget);
         expect(find.text('Stereo Widener'), findsOneWidget);
         expect(find.text('Algorithmic Reverb'), findsOneWidget);
+        expect(find.text('Spatial Panner'), findsOneWidget);
         expect(find.text('ISO 266 10-Band Equalizer'), findsOneWidget);
         expect(find.byType(EqualizerSubCard), findsOneWidget);
-        expect(find.byType(DspSubCard), findsNWidgets(5));
+        expect(find.byType(DspSubCard), findsNWidgets(6));
         expect(find.byType(ChoiceChip), findsNothing);
         expect(
           find.text('Left and Right audio channels are completely isolated'),
@@ -94,19 +95,22 @@ void main() {
         final crossfeedSubCard = subCardFor('Bauer BS2B Crossfeed');
         final widenerSubCard = subCardFor('Stereo Widener');
         final reverbSubCard = subCardFor('Algorithmic Reverb');
+        final spatialPannerSubCard = subCardFor('Spatial Panner');
         final eqSubCard = subCardFor('ISO 266 10-Band Equalizer');
         expect(silenceSubCard, findsOneWidget);
         expect(crossfeedSubCard, findsOneWidget);
         expect(widenerSubCard, findsOneWidget);
         expect(reverbSubCard, findsOneWidget);
+        expect(spatialPannerSubCard, findsOneWidget);
         expect(eqSubCard, findsOneWidget);
 
         final silenceBox = tester.getRect(subCardBoxFor('Smart Silence Skipping'));
         final crossfeedBox = tester.getRect(subCardBoxFor('Bauer BS2B Crossfeed'));
         final widenerBox = tester.getRect(subCardBoxFor('Stereo Widener'));
         final reverbBox = tester.getRect(subCardBoxFor('Algorithmic Reverb'));
+        final spBox = tester.getRect(subCardBoxFor('Spatial Panner'));
         final eqBox = tester.getRect(subCardBoxFor('ISO 266 10-Band Equalizer'));
-        // All 4 sit in the same Row, each occupying ~1/4 width with matched height
+        // All 4 top subcards sit in the same Row, each occupying ~1/4 width with matched height
         expect(crossfeedBox.top, closeTo(silenceBox.top, 0.5));
         expect(widenerBox.top, closeTo(silenceBox.top, 0.5));
         expect(reverbBox.top, closeTo(silenceBox.top, 0.5));
@@ -119,10 +123,13 @@ void main() {
         expect(crossfeedBox.height, closeTo(silenceBox.height, 0.5));
         expect(widenerBox.height, closeTo(silenceBox.height, 0.5));
         expect(reverbBox.height, closeTo(silenceBox.height, 0.5));
-        // Equalizer spans full width (1) on Row 2 below the 4 mastering subcards
-        expect(eqBox.top, greaterThanOrEqualTo(silenceBox.bottom));
-        expect(eqBox.left, closeTo(silenceBox.left, 0.5));
+        // Spatial Panner (1/3) + Equalizer (2/3) share Row 2 below the 4 mastering subcards
+        expect(spBox.top, greaterThanOrEqualTo(silenceBox.bottom));
+        expect(eqBox.top, closeTo(spBox.top, 0.5));
+        expect(spBox.left, closeTo(silenceBox.left, 0.5));
+        expect(eqBox.left, greaterThan(spBox.right));
         expect(eqBox.right, closeTo(reverbBox.right, 0.5));
+        expect(eqBox.height, closeTo(spBox.height, 0.5));
 
         // Unboxed pills: only ONE #070B14 container encloses Bauer BS2B Crossfeed (its own DspSubCard)
         final bs2bDarkContainers = find.ancestor(
@@ -641,10 +648,10 @@ void main() {
     );
 
     testWidgets(
-      'Adapts 1/4 -> 1/3 -> 1/2 (2x2) -> 1 column across wide, medium, and narrow viewports with Equalizer 1 or 2/3 and zero overflows',
+      'Adapts 1/4 -> 2x2 -> 1 column across wide, medium, and narrow viewports with Spatial Panner + Equalizer and zero overflows',
       (tester) async {
-        // 740px host (684px inner width -> 620 <= w < 780): Silence + BS2B + Widener 1/3 row,
-        // Reverb (1/3) + Equalizer (2/3) share Row 2 with aligned seams
+        // 740px host (684px inner width -> 620 <= w < 780): top 2x2 grid (Silence+BS2B, Widener+Reverb)
+        // + bottom Row with Spatial Panner (1/3) and Equalizer (2/3) aligned with matched height
         await pumpDspCard(tester, size: const Size(740, 1000));
         final thirdSilenceRect = tester.getRect(
           subCardBoxFor('Smart Silence Skipping'),
@@ -658,25 +665,32 @@ void main() {
         final droppedReverbRect = tester.getRect(
           subCardBoxFor('Algorithmic Reverb'),
         );
+        final thirdSpRect = tester.getRect(subCardBoxFor('Spatial Panner'));
         final thirdEqRect = tester.getRect(
           subCardBoxFor('ISO 266 10-Band Equalizer'),
         );
         expect(thirdCrossfeedRect.top, closeTo(thirdSilenceRect.top, 0.5));
-        expect(thirdWidenerRect.top, closeTo(thirdSilenceRect.top, 0.5));
         expect(thirdCrossfeedRect.width, closeTo(thirdSilenceRect.width, 1.5));
-        expect(thirdWidenerRect.width, closeTo(thirdSilenceRect.width, 1.5));
         expect(
-          droppedReverbRect.top,
+          thirdWidenerRect.top,
           greaterThanOrEqualTo(thirdSilenceRect.bottom),
         );
-        expect(droppedReverbRect.left, closeTo(thirdSilenceRect.left, 0.5));
-        expect(droppedReverbRect.width, closeTo(thirdSilenceRect.width, 1.5));
-        expect(thirdEqRect.top, closeTo(droppedReverbRect.top, 0.5));
-        expect(thirdEqRect.left, closeTo(thirdCrossfeedRect.left, 0.5));
-        expect(thirdEqRect.right, closeTo(thirdWidenerRect.right, 0.5));
-        expect(thirdEqRect.height, closeTo(droppedReverbRect.height, 0.5));
+        expect(droppedReverbRect.top, closeTo(thirdWidenerRect.top, 0.5));
+        expect(
+          droppedReverbRect.width,
+          closeTo(thirdWidenerRect.width, 1.5),
+        );
+        expect(
+          thirdSpRect.top,
+          greaterThanOrEqualTo(thirdWidenerRect.bottom),
+        );
+        expect(thirdSpRect.left, closeTo(thirdSilenceRect.left, 0.5));
+        expect(thirdEqRect.top, closeTo(thirdSpRect.top, 0.5));
+        expect(thirdEqRect.left, greaterThan(thirdSpRect.right));
+        expect(thirdEqRect.right, closeTo(thirdCrossfeedRect.right, 0.5));
+        expect(thirdEqRect.height, closeTo(thirdSpRect.height, 0.5));
 
-        // 560px host (504px inner width -> 420 <= w < 620): 2x2 grid (1/2 each) + full-width Equalizer (1)
+        // 560px host (504px inner width -> 420 <= w < 620): 2x2 grid + full-width Spatial Panner + full-width Equalizer
         await pumpDspCard(tester, size: const Size(560, 1100));
         final halfSilenceRect = tester.getRect(
           subCardBoxFor('Smart Silence Skipping'),
@@ -690,6 +704,7 @@ void main() {
         final halfReverbRect = tester.getRect(
           subCardBoxFor('Algorithmic Reverb'),
         );
+        final halfSpRect = tester.getRect(subCardBoxFor('Spatial Panner'));
         final halfEqRect = tester.getRect(
           subCardBoxFor('ISO 266 10-Band Equalizer'),
         );
@@ -701,11 +716,14 @@ void main() {
         );
         expect(halfReverbRect.top, closeTo(halfWidenerRect.top, 0.5));
         expect(halfReverbRect.width, closeTo(halfWidenerRect.width, 1.0));
-        expect(halfEqRect.top, greaterThanOrEqualTo(halfReverbRect.bottom));
+        expect(halfSpRect.top, greaterThanOrEqualTo(halfReverbRect.bottom));
+        expect(halfSpRect.left, closeTo(halfSilenceRect.left, 0.5));
+        expect(halfSpRect.right, closeTo(halfCrossfeedRect.right, 0.5));
+        expect(halfEqRect.top, greaterThanOrEqualTo(halfSpRect.bottom));
         expect(halfEqRect.left, closeTo(halfSilenceRect.left, 0.5));
         expect(halfEqRect.right, closeTo(halfCrossfeedRect.right, 0.5));
 
-        // 480px card host (424px inner width = 960px desktop 2-col column width) also keeps 2x2 + full-width Equalizer
+        // 480px card host (424px inner width = 960px desktop 2-col column width) keeps 2x2 + stacked Spatial Panner + Equalizer
         await pumpDspCard(tester, size: const Size(480, 1100));
         final wideSilenceRect = tester.getRect(
           subCardBoxFor('Smart Silence Skipping'),
@@ -716,16 +734,18 @@ void main() {
         final wideReverbRect = tester.getRect(
           subCardBoxFor('Algorithmic Reverb'),
         );
+        final wideSpRect = tester.getRect(subCardBoxFor('Spatial Panner'));
         final wideEqRect = tester.getRect(
           subCardBoxFor('ISO 266 10-Band Equalizer'),
         );
         expect(wideCrossfeedRect.top, closeTo(wideSilenceRect.top, 0.5));
         expect(wideCrossfeedRect.width, closeTo(wideSilenceRect.width, 1.0));
-        expect(wideEqRect.top, greaterThanOrEqualTo(wideReverbRect.bottom));
+        expect(wideSpRect.top, greaterThanOrEqualTo(wideReverbRect.bottom));
+        expect(wideEqRect.top, greaterThanOrEqualTo(wideSpRect.bottom));
         expect(wideEqRect.left, closeTo(wideSilenceRect.left, 0.5));
         expect(wideEqRect.right, closeTo(wideCrossfeedRect.right, 0.5));
 
-        // 390px mobile (< 420 inner width): all 5 stack vertically 1 / 1 / 1 / 1 / 1
+        // 390px mobile (< 420 inner width): all 6 stack vertically 1 / 1 / 1 / 1 / 1 / 1
         await pumpDspCard(tester, size: const Size(390, 1200));
         final silenceRect = tester.getRect(
           subCardBoxFor('Smart Silence Skipping'),
@@ -735,15 +755,92 @@ void main() {
         );
         final widenerRect = tester.getRect(subCardBoxFor('Stereo Widener'));
         final reverbRect = tester.getRect(subCardBoxFor('Algorithmic Reverb'));
+        final spRect = tester.getRect(subCardBoxFor('Spatial Panner'));
         final eqRect = tester.getRect(
           subCardBoxFor('ISO 266 10-Band Equalizer'),
         );
         expect(crossfeedRect.top, greaterThanOrEqualTo(silenceRect.bottom));
         expect(widenerRect.top, greaterThanOrEqualTo(crossfeedRect.bottom));
         expect(reverbRect.top, greaterThanOrEqualTo(widenerRect.bottom));
-        expect(eqRect.top, greaterThanOrEqualTo(reverbRect.bottom));
+        expect(spRect.top, greaterThanOrEqualTo(reverbRect.bottom));
+        expect(eqRect.top, greaterThanOrEqualTo(spRect.bottom));
 
         await pumpDspCard(tester, size: const Size(280, 653), textScale: 1.5);
+      },
+    );
+
+    testWidgets(
+      'Spatial Panner circular pad clamps dragged audio source to circumference, resets cleanly, and preserves master balance & volume',
+      (tester) async {
+        await pumpDspCard(tester, size: const Size(900, 1000));
+
+        final spSubCard = subCardFor('Spatial Panner');
+        final spSwitch = find.descendant(
+          of: spSubCard,
+          matching: find.byType(Switch),
+        );
+        final spPad = find.byKey(const Key('spatial_panner_pad'));
+        final spReset = find.byKey(const Key('spatial_panner_reset_button'));
+
+        expect(spSubCard, findsOneWidget);
+        expect(spPad, findsOneWidget);
+        expect(spReset, findsOneWidget);
+        expect(controller.spatialPanner.enabled, isFalse);
+
+        // Disabled state ignores stage taps
+        await tester.ensureVisible(spPad);
+        await tester.tap(spPad, warnIfMissed: false);
+        await tester.pump();
+        expect(controller.spatialPanner.enabled, isFalse);
+        expect(controller.spatialPanner.x, equals(0.0));
+        expect(controller.spatialPanner.y, equals(0.0));
+
+        // Toggle Spatial Panner ON via header Switch
+        await tester.ensureVisible(spSwitch);
+        await tester.tap(spSwitch);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 250));
+        expect(controller.spatialPanner.enabled, isTrue);
+        expect(
+          find.descendant(
+            of: spSubCard,
+            matching: find.text('Active: Centered • Listener origin'),
+          ),
+          findsOneWidget,
+        );
+
+        // Tap moderately inside the right-front quadrant
+        await tester.ensureVisible(spPad);
+        final padRect = tester.getRect(spPad);
+        await tester.tapAt(padRect.center + const Offset(20, -15));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(controller.spatialPanner.x, greaterThan(0.15));
+        expect(controller.spatialPanner.y, greaterThan(0.10));
+        expect(controller.spatialPanner.distance, lessThan(0.95));
+
+        // Drag far beyond upper-right circle edge -> strictly clamped onto circumference (r == 1.0)
+        await tester.drag(spPad, const Offset(220, -220));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(controller.spatialPanner.x, greaterThan(0.5));
+        expect(controller.spatialPanner.y, greaterThan(0.5));
+        expect(controller.spatialPanner.distance, closeTo(1.0, 1e-4));
+
+        // Master balance and volume MUST remain untouched!
+        expect(controller.stereoBalance, equals(0.0));
+        expect(controller.volume, equals(1.0));
+
+        // Tap Center reset pill -> returns dot cleanly to (0, 0) while staying active
+        await tester.ensureVisible(spReset);
+        await tester.tap(spReset);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(controller.spatialPanner.enabled, isTrue);
+        expect(controller.spatialPanner.x, equals(0.0));
+        expect(controller.spatialPanner.y, equals(0.0));
+        expect(controller.stereoBalance, equals(0.0));
+        expect(controller.volume, equals(1.0));
       },
     );
 

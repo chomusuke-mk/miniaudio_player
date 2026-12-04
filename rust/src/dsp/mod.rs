@@ -15,6 +15,7 @@ pub mod reverb;
 pub mod silence;
 pub mod sonic;
 pub mod spatial;
+pub mod spatial_panner;
 pub mod visualizer;
 pub mod voice_pool;
 
@@ -36,4 +37,5 @@ pub use sonic::SonicStream;
 pub use spatial::{
     DistanceModel, SpatialEmitter, SpatialEvaluation, SpatialListener, SpatialProcessor, Vector3,
 };
+pub use spatial_panner::{SpatialPanner, SpatialPannerConfig};
 pub use visualizer::{Visualizer, VisualizerData};

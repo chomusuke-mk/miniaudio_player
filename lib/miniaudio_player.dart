@@ -29,3 +29,4 @@ export 'src/equalizer.dart';
 export 'src/infinite_mix.dart';
 export 'src/loader/custom_byte_provider.dart';
 export 'src/reverb.dart';
+export 'src/spatial_panner.dart';

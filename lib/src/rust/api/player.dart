@@ -441,6 +441,9 @@ abstract class RustMiniaudioPlayer implements RustOpaqueInterface {
   /// Returns an error string if the engine actor is unavailable.
   Future<void> setSilenceConfig({required RustSilenceConfig config});
 
+  /// Configures the dedicated 2D circular music spatial panner stage (`config`).
+  Future<void> setSpatialPanner({required RustSpatialPannerConfig config});
+
   /// Enables or disables 3D stereo widening spatializer (`enabled`) with multiplier `width`.
   Future<void> setSpatializer({required bool enabled, required double width});
 

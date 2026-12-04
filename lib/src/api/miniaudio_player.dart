@@ -13,6 +13,7 @@ import '../loader/platform_loader.dart';
 import '../loader/recording_result_helper.dart';
 import '../resolver/source_resolver.dart';
 import '../reverb.dart';
+import '../spatial_panner.dart';
 import '../rust/api/player.dart' as rust;
 import '../rust/api/types.dart' as rust_types;
 import '../rust/frb_generated.dart';
@@ -1116,6 +1117,14 @@ class MiniaudioPlayer<T> {
         state._spatializerWidth = width;
         stream._spatializerEnabledController.add(enabled);
         stream._spatializerWidthController.add(width);
+      case rust_types.RustPlayerEvent_SpatialPanner(:final field0):
+        final sp = SpatialPanner.clamped(
+          enabled: field0.enabled,
+          x: field0.x,
+          y: field0.y,
+        );
+        state._spatialPanner = sp;
+        stream._spatialPannerController.add(sp);
       case rust_types.RustPlayerEvent_VisualizerEnabled(:final field0):
         state._visualizerEnabled = field0;
         if (!field0) {

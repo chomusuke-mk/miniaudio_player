@@ -244,6 +244,12 @@ class PlayerState<T> {
   /// The stereo widening factor (`0.0` to `2.0`).
   double get spatializerWidth => _spatializerWidth;
 
+  /// Backing field for [spatialPanner].
+  SpatialPanner _spatialPanner = SpatialPanner.off;
+
+  /// The active 2D circular music spatial panner configuration.
+  SpatialPanner get spatialPanner => _spatialPanner;
+
   /// Backing field for [reverb].
   Reverb _reverb = Reverb.off;
 

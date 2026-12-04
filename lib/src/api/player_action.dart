@@ -688,6 +688,26 @@ class PlayerAction<T> {
     await _rust.setSpatializer(enabled: enabled, width: width.toDouble());
   }
 
+  /// Configures the dedicated 2D circular music [spatialPanner] DSP stage.
+  Future<void> setSpatialPanner(SpatialPanner spatialPanner) async {
+    _player._ensureNotDisposed();
+    final clamped = SpatialPanner.clamped(
+      enabled: spatialPanner.enabled,
+      x: spatialPanner.x,
+      y: spatialPanner.y,
+    );
+    MapLogger.debug(
+      'setSpatialPanner(enabled: ${clamped.enabled}, x: ${clamped.x}, y: ${clamped.y})',
+    );
+    await _rust.setSpatialPanner(
+      config: rust_types.RustSpatialPannerConfig(
+        enabled: clamped.enabled,
+        x: clamped.x,
+        y: clamped.y,
+      ),
+    );
+  }
+
   /// Sets default ReplayGain fallback adjustment in [gainDb] and [peak].
   Future<void> setDefaultReplayGain(double gainDb, {double peak = 1.0}) async {
     _player._ensureNotDisposed();

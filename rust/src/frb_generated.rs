@@ -40,7 +40,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -2081470336;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -847193114;
 
 // Section: executor
 
@@ -3558,6 +3558,62 @@ fn wire__crate__api__player__RustMiniaudioPlayer_set_silence_config_impl(
         },
     )
 }
+fn wire__crate__api__player__RustMiniaudioPlayer_set_spatial_panner_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "RustMiniaudioPlayer_set_spatial_panner",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<RustMiniaudioPlayer>,
+            >>::sse_decode(&mut deserializer);
+            let api_config =
+                <crate::api::types::RustSpatialPannerConfig>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok = Ok::<_, ()>({
+                        crate::api::player::RustMiniaudioPlayer::set_spatial_panner(
+                            &*api_that_guard,
+                            api_config,
+                        );
+                    })?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__player__RustMiniaudioPlayer_set_spatializer_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -5278,6 +5334,39 @@ fn wire__crate__api__types__rust_spatial_listener_default_impl(
         },
     )
 }
+fn wire__crate__api__types__rust_spatial_panner_config_default_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "rust_spatial_panner_config_default",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let output_ok =
+                        Ok::<_, ()>(crate::api::types::RustSpatialPannerConfig::default())?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__types__rust_vector_3_default_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -6816,34 +6905,39 @@ impl SseDecode for crate::api::types::RustPlayerEvent {
             }
             28 => {
                 let mut var_field0 =
+                    <crate::api::types::RustSpatialPannerConfig>::sse_decode(deserializer);
+                return crate::api::types::RustPlayerEvent::SpatialPanner(var_field0);
+            }
+            29 => {
+                let mut var_field0 =
                     <crate::api::types::RustReverbParams>::sse_decode(deserializer);
                 return crate::api::types::RustPlayerEvent::Reverb(var_field0);
             }
-            29 => {
+            30 => {
                 let mut var_field0 = <bool>::sse_decode(deserializer);
                 return crate::api::types::RustPlayerEvent::Limiter(var_field0);
             }
-            30 => {
+            31 => {
                 let mut var_field0 = <bool>::sse_decode(deserializer);
                 return crate::api::types::RustPlayerEvent::IsRecording(var_field0);
             }
-            31 => {
+            32 => {
                 let mut var_field0 = <u64>::sse_decode(deserializer);
                 return crate::api::types::RustPlayerEvent::RecordedDuration(var_field0);
             }
-            32 => {
+            33 => {
                 let mut var_field0 = <bool>::sse_decode(deserializer);
                 return crate::api::types::RustPlayerEvent::IsDuckingActive(var_field0);
             }
-            33 => {
+            34 => {
                 let mut var_field0 = <f32>::sse_decode(deserializer);
                 return crate::api::types::RustPlayerEvent::MicRmsLevel(var_field0);
             }
-            34 => {
+            35 => {
                 let mut var_field0 = <u32>::sse_decode(deserializer);
                 return crate::api::types::RustPlayerEvent::VoiceCompleted(var_field0);
             }
-            35 => {
+            36 => {
                 let mut var_ids = <Vec<String>>::sse_decode(deserializer);
                 let mut var_allocatedBytes = <usize>::sse_decode(deserializer);
                 return crate::api::types::RustPlayerEvent::LoadedEffects {
@@ -6851,20 +6945,20 @@ impl SseDecode for crate::api::types::RustPlayerEvent {
                     allocated_bytes: var_allocatedBytes,
                 };
             }
-            36 => {
+            37 => {
                 let mut var_field0 = <u32>::sse_decode(deserializer);
                 return crate::api::types::RustPlayerEvent::ActiveVoices(var_field0);
             }
-            37 => {
+            38 => {
                 let mut var_field0 =
                     <crate::api::types::RustAudioMetadata>::sse_decode(deserializer);
                 return crate::api::types::RustPlayerEvent::AudioMetadata(var_field0);
             }
-            38 => {
+            39 => {
                 let mut var_field0 = <bool>::sse_decode(deserializer);
                 return crate::api::types::RustPlayerEvent::MetadataEnabled(var_field0);
             }
-            39 => {
+            40 => {
                 let mut var_isRecording = <bool>::sse_decode(deserializer);
                 let mut var_source = <i32>::sse_decode(deserializer);
                 return crate::api::types::RustPlayerEvent::RecordingState {
@@ -6872,49 +6966,49 @@ impl SseDecode for crate::api::types::RustPlayerEvent {
                     source: var_source,
                 };
             }
-            40 => {
+            41 => {
                 let mut var_field0 = <i32>::sse_decode(deserializer);
                 return crate::api::types::RustPlayerEvent::LoopMode(var_field0);
             }
-            41 => {
+            42 => {
                 let mut var_field0 = <bool>::sse_decode(deserializer);
                 return crate::api::types::RustPlayerEvent::IsShuffled(var_field0);
             }
-            42 => {
+            43 => {
                 let mut var_field0 =
                     <crate::api::types::RustInfiniteMixConfig>::sse_decode(deserializer);
                 return crate::api::types::RustPlayerEvent::InfiniteMix(var_field0);
             }
-            43 => {
+            44 => {
                 let mut var_field0 = <bool>::sse_decode(deserializer);
                 return crate::api::types::RustPlayerEvent::PauseOnDeviceChange(var_field0);
             }
-            44 => {
+            45 => {
                 let mut var_field0 =
                     <Vec<crate::api::types::RustAudioInput>>::sse_decode(deserializer);
                 return crate::api::types::RustPlayerEvent::Inputs(var_field0);
             }
-            45 => {
+            46 => {
                 let mut var_field0 =
                     <Vec<crate::api::types::RustAudioDevice>>::sse_decode(deserializer);
                 return crate::api::types::RustPlayerEvent::OutputDevices(var_field0);
             }
-            46 => {
+            47 => {
                 let mut var_field0 =
                     <Vec<crate::api::types::RustAudioDevice>>::sse_decode(deserializer);
                 return crate::api::types::RustPlayerEvent::InputDevices(var_field0);
             }
-            47 => {
+            48 => {
                 let mut var_field0 =
                     <crate::api::types::RustDartReadRequest>::sse_decode(deserializer);
                 return crate::api::types::RustPlayerEvent::DartReadRequest(var_field0);
             }
-            48 => {
+            49 => {
                 let mut var_field0 =
                     <crate::api::types::RustDartResolveRequest>::sse_decode(deserializer);
                 return crate::api::types::RustPlayerEvent::DartResolveRequest(var_field0);
             }
-            49 => {
+            50 => {
                 let mut var_currentTrackId = <i64>::sse_decode(deserializer);
                 let mut var_remainingTracks = <u32>::sse_decode(deserializer);
                 return crate::api::types::RustPlayerEvent::NeedMoreTracks {
@@ -6922,12 +7016,12 @@ impl SseDecode for crate::api::types::RustPlayerEvent {
                     remaining_tracks: var_remainingTracks,
                 };
             }
-            50 => {
+            51 => {
                 let mut var_field0 =
                     <Vec<crate::api::types::RustAudioOutput>>::sse_decode(deserializer);
                 return crate::api::types::RustPlayerEvent::Outputs(var_field0);
             }
-            51 => {
+            52 => {
                 let mut var_message = <String>::sse_decode(deserializer);
                 let mut var_code = <i32>::sse_decode(deserializer);
                 return crate::api::types::RustPlayerEvent::Error {
@@ -7131,6 +7225,20 @@ impl SseDecode for crate::api::types::RustSpatialListener {
             velocity: var_velocity,
             forward: var_forward,
             up: var_up,
+        };
+    }
+}
+
+impl SseDecode for crate::api::types::RustSpatialPannerConfig {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_enabled = <bool>::sse_decode(deserializer);
+        let mut var_x = <f32>::sse_decode(deserializer);
+        let mut var_y = <f32>::sse_decode(deserializer);
+        return crate::api::types::RustSpatialPannerConfig {
+            enabled: var_enabled,
+            x: var_x,
+            y: var_y,
         };
     }
 }
@@ -7557,263 +7665,275 @@ fn pde_ffi_dispatcher_primary_impl(
             rust_vec_len,
             data_len,
         ),
-        68 => wire__crate__api__player__RustMiniaudioPlayer_set_spatializer_impl(
+        68 => wire__crate__api__player__RustMiniaudioPlayer_set_spatial_panner_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        69 => wire__crate__api__player__RustMiniaudioPlayer_set_visualizer_enabled_impl(
+        69 => wire__crate__api__player__RustMiniaudioPlayer_set_spatializer_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        70 => wire__crate__api__player__RustMiniaudioPlayer_set_visualizer_source_impl(
+        70 => wire__crate__api__player__RustMiniaudioPlayer_set_visualizer_enabled_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        71 => wire__crate__api__player__RustMiniaudioPlayer_set_volume_impl(
+        71 => wire__crate__api__player__RustMiniaudioPlayer_set_visualizer_source_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        72 => wire__crate__api__player__RustMiniaudioPlayer_start_recording_impl(
+        72 => wire__crate__api__player__RustMiniaudioPlayer_set_volume_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        73 => wire__crate__api__player__RustMiniaudioPlayer_start_recording_fd_impl(
+        73 => wire__crate__api__player__RustMiniaudioPlayer_start_recording_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        74 => wire__crate__api__player__RustMiniaudioPlayer_stop_impl(
+        74 => wire__crate__api__player__RustMiniaudioPlayer_start_recording_fd_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        75 => wire__crate__api__player__RustMiniaudioPlayer_stop_all_effects_impl(
+        75 => wire__crate__api__player__RustMiniaudioPlayer_stop_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        76 => wire__crate__api__player__RustMiniaudioPlayer_stop_effect_impl(
+        76 => wire__crate__api__player__RustMiniaudioPlayer_stop_all_effects_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        77 => wire__crate__api__player__RustMiniaudioPlayer_stop_recording_impl(
+        77 => wire__crate__api__player__RustMiniaudioPlayer_stop_effect_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        78 => wire__crate__api__player__RustMiniaudioPlayer_subscribe_events_impl(
+        78 => wire__crate__api__player__RustMiniaudioPlayer_stop_recording_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        79 => {
+        79 => wire__crate__api__player__RustMiniaudioPlayer_subscribe_events_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        80 => {
             wire__crate__api__player__analyze_audio_source_impl(port, ptr, rust_vec_len, data_len)
         }
-        81 => {
+        82 => {
             wire__crate__api__player__encode_wavpack_block_impl(port, ptr, rust_vec_len, data_len)
         }
-        82 => wire__crate__api__types__rust_analysis_config_default_impl(
+        83 => wire__crate__api__types__rust_analysis_config_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        83 => wire__crate__api__types__rust_audio_analysis_result_default_impl(
+        84 => wire__crate__api__types__rust_audio_analysis_result_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        84 => wire__crate__api__types__rust_audio_chapter_default_impl(
+        85 => wire__crate__api__types__rust_audio_chapter_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        85 => wire__crate__api__types__rust_audio_device_default_impl(
+        86 => wire__crate__api__types__rust_audio_device_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        86 => {
+        87 => {
             wire__crate__api__types__rust_audio_info_default_impl(port, ptr, rust_vec_len, data_len)
         }
-        87 => wire__crate__api__types__rust_audio_input_config_default_impl(
+        88 => wire__crate__api__types__rust_audio_input_config_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        88 => wire__crate__api__types__rust_audio_metadata_default_impl(
+        89 => wire__crate__api__types__rust_audio_metadata_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        89 => wire__crate__api__types__rust_audio_picture_default_impl(
+        90 => wire__crate__api__types__rust_audio_picture_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        90 => wire__crate__api__types__rust_audio_source_default_impl(
+        91 => wire__crate__api__types__rust_audio_source_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        91 => wire__crate__api__types__rust_bitrate_mode_default_impl(
+        92 => wire__crate__api__types__rust_bitrate_mode_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        92 => wire__crate__api__types__rust_buffer_default_impl(port, ptr, rust_vec_len, data_len),
-        93 => wire__crate__api__types__rust_chromaprint_result_default_impl(
+        93 => wire__crate__api__types__rust_buffer_default_impl(port, ptr, rust_vec_len, data_len),
+        94 => wire__crate__api__types__rust_chromaprint_result_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        94 => wire__crate__api__types__rust_crossfade_config_default_impl(
+        95 => wire__crate__api__types__rust_crossfade_config_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        95 => wire__crate__api__types__rust_crossfeed_config_default_impl(
+        96 => wire__crate__api__types__rust_crossfeed_config_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        96 => wire__crate__api__types__rust_custom_tag_field_default_impl(
+        97 => wire__crate__api__types__rust_custom_tag_field_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        97 => wire__crate__api__types__rust_distance_model_default_impl(
+        98 => wire__crate__api__types__rust_distance_model_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        98 => wire__crate__api__types__rust_ducking_config_default_impl(
+        99 => wire__crate__api__types__rust_ducking_config_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        99 => wire__crate__api__types__rust_effect_config_default_impl(
+        100 => wire__crate__api__types__rust_effect_config_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        100 => wire__crate__api__types__rust_equalizer_params_default_impl(
+        101 => wire__crate__api__types__rust_equalizer_params_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        101 => wire__crate__api__types__rust_extended_metadata_default_impl(
+        102 => wire__crate__api__types__rust_extended_metadata_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        102 => wire__crate__api__types__rust_http_header_default_impl(
+        103 => wire__crate__api__types__rust_http_header_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        103 => wire__crate__api__types__rust_icy_metadata_default_impl(
+        104 => wire__crate__api__types__rust_icy_metadata_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        104 => wire__crate__api__types__rust_infinite_mix_config_default_impl(
+        105 => wire__crate__api__types__rust_infinite_mix_config_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        105 => {
+        106 => {
             wire__crate__api__types__rust_mime_type_default_impl(port, ptr, rust_vec_len, data_len)
         }
-        106 => wire__crate__api__types__rust_picture_type_default_impl(
+        107 => wire__crate__api__types__rust_picture_type_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        107 => wire__crate__api__types__rust_player_config_default_impl(
+        108 => wire__crate__api__types__rust_player_config_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        108 => wire__crate__api__types__rust_replay_gain_config_default_impl(
+        109 => wire__crate__api__types__rust_replay_gain_config_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        109 => wire__crate__api__types__rust_reverb_params_default_impl(
+        110 => wire__crate__api__types__rust_reverb_params_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        110 => wire__crate__api__types__rust_silence_config_default_impl(
+        111 => wire__crate__api__types__rust_silence_config_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        111 => wire__crate__api__types__rust_spatial_emitter_default_impl(
+        112 => wire__crate__api__types__rust_spatial_emitter_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        112 => wire__crate__api__types__rust_spatial_listener_default_impl(
+        113 => wire__crate__api__types__rust_spatial_listener_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        113 => {
-            wire__crate__api__types__rust_vector_3_default_impl(port, ptr, rust_vec_len, data_len)
-        }
-        114 => wire__crate__api__types__rust_visualizer_data_default_impl(
+        114 => wire__crate__api__types__rust_spatial_panner_config_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
         115 => {
+            wire__crate__api__types__rust_vector_3_default_impl(port, ptr, rust_vec_len, data_len)
+        }
+        116 => wire__crate__api__types__rust_visualizer_data_default_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        117 => {
             wire__crate__api__types__rust_wav_format_default_impl(port, ptr, rust_vec_len, data_len)
         }
         _ => unreachable!(),
@@ -7872,8 +7992,8 @@ fn pde_ffi_dispatcher_sync_impl(
             rust_vec_len,
             data_len,
         ),
-        80 => wire__crate__api__player__analyze_audio_source_sync_impl(ptr, rust_vec_len, data_len),
-        116 => wire__crate__api__player__set_log_level_impl(ptr, rust_vec_len, data_len),
+        81 => wire__crate__api__player__analyze_audio_source_sync_impl(ptr, rust_vec_len, data_len),
+        118 => wire__crate__api__player__set_log_level_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -8888,95 +9008,98 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::RustPlayerEvent {
                 width.into_into_dart().into_dart(),
             ]
             .into_dart(),
-            crate::api::types::RustPlayerEvent::Reverb(field0) => {
+            crate::api::types::RustPlayerEvent::SpatialPanner(field0) => {
                 [28.into_dart(), field0.into_into_dart().into_dart()].into_dart()
             }
-            crate::api::types::RustPlayerEvent::Limiter(field0) => {
+            crate::api::types::RustPlayerEvent::Reverb(field0) => {
                 [29.into_dart(), field0.into_into_dart().into_dart()].into_dart()
             }
-            crate::api::types::RustPlayerEvent::IsRecording(field0) => {
+            crate::api::types::RustPlayerEvent::Limiter(field0) => {
                 [30.into_dart(), field0.into_into_dart().into_dart()].into_dart()
             }
-            crate::api::types::RustPlayerEvent::RecordedDuration(field0) => {
+            crate::api::types::RustPlayerEvent::IsRecording(field0) => {
                 [31.into_dart(), field0.into_into_dart().into_dart()].into_dart()
             }
-            crate::api::types::RustPlayerEvent::IsDuckingActive(field0) => {
+            crate::api::types::RustPlayerEvent::RecordedDuration(field0) => {
                 [32.into_dart(), field0.into_into_dart().into_dart()].into_dart()
             }
-            crate::api::types::RustPlayerEvent::MicRmsLevel(field0) => {
+            crate::api::types::RustPlayerEvent::IsDuckingActive(field0) => {
                 [33.into_dart(), field0.into_into_dart().into_dart()].into_dart()
             }
-            crate::api::types::RustPlayerEvent::VoiceCompleted(field0) => {
+            crate::api::types::RustPlayerEvent::MicRmsLevel(field0) => {
                 [34.into_dart(), field0.into_into_dart().into_dart()].into_dart()
+            }
+            crate::api::types::RustPlayerEvent::VoiceCompleted(field0) => {
+                [35.into_dart(), field0.into_into_dart().into_dart()].into_dart()
             }
             crate::api::types::RustPlayerEvent::LoadedEffects {
                 ids,
                 allocated_bytes,
             } => [
-                35.into_dart(),
+                36.into_dart(),
                 ids.into_into_dart().into_dart(),
                 allocated_bytes.into_into_dart().into_dart(),
             ]
             .into_dart(),
             crate::api::types::RustPlayerEvent::ActiveVoices(field0) => {
-                [36.into_dart(), field0.into_into_dart().into_dart()].into_dart()
-            }
-            crate::api::types::RustPlayerEvent::AudioMetadata(field0) => {
                 [37.into_dart(), field0.into_into_dart().into_dart()].into_dart()
             }
-            crate::api::types::RustPlayerEvent::MetadataEnabled(field0) => {
+            crate::api::types::RustPlayerEvent::AudioMetadata(field0) => {
                 [38.into_dart(), field0.into_into_dart().into_dart()].into_dart()
+            }
+            crate::api::types::RustPlayerEvent::MetadataEnabled(field0) => {
+                [39.into_dart(), field0.into_into_dart().into_dart()].into_dart()
             }
             crate::api::types::RustPlayerEvent::RecordingState {
                 is_recording,
                 source,
             } => [
-                39.into_dart(),
+                40.into_dart(),
                 is_recording.into_into_dart().into_dart(),
                 source.into_into_dart().into_dart(),
             ]
             .into_dart(),
             crate::api::types::RustPlayerEvent::LoopMode(field0) => {
-                [40.into_dart(), field0.into_into_dart().into_dart()].into_dart()
-            }
-            crate::api::types::RustPlayerEvent::IsShuffled(field0) => {
                 [41.into_dart(), field0.into_into_dart().into_dart()].into_dart()
             }
-            crate::api::types::RustPlayerEvent::InfiniteMix(field0) => {
+            crate::api::types::RustPlayerEvent::IsShuffled(field0) => {
                 [42.into_dart(), field0.into_into_dart().into_dart()].into_dart()
             }
-            crate::api::types::RustPlayerEvent::PauseOnDeviceChange(field0) => {
+            crate::api::types::RustPlayerEvent::InfiniteMix(field0) => {
                 [43.into_dart(), field0.into_into_dart().into_dart()].into_dart()
             }
-            crate::api::types::RustPlayerEvent::Inputs(field0) => {
+            crate::api::types::RustPlayerEvent::PauseOnDeviceChange(field0) => {
                 [44.into_dart(), field0.into_into_dart().into_dart()].into_dart()
             }
-            crate::api::types::RustPlayerEvent::OutputDevices(field0) => {
+            crate::api::types::RustPlayerEvent::Inputs(field0) => {
                 [45.into_dart(), field0.into_into_dart().into_dart()].into_dart()
             }
-            crate::api::types::RustPlayerEvent::InputDevices(field0) => {
+            crate::api::types::RustPlayerEvent::OutputDevices(field0) => {
                 [46.into_dart(), field0.into_into_dart().into_dart()].into_dart()
             }
-            crate::api::types::RustPlayerEvent::DartReadRequest(field0) => {
+            crate::api::types::RustPlayerEvent::InputDevices(field0) => {
                 [47.into_dart(), field0.into_into_dart().into_dart()].into_dart()
             }
-            crate::api::types::RustPlayerEvent::DartResolveRequest(field0) => {
+            crate::api::types::RustPlayerEvent::DartReadRequest(field0) => {
                 [48.into_dart(), field0.into_into_dart().into_dart()].into_dart()
+            }
+            crate::api::types::RustPlayerEvent::DartResolveRequest(field0) => {
+                [49.into_dart(), field0.into_into_dart().into_dart()].into_dart()
             }
             crate::api::types::RustPlayerEvent::NeedMoreTracks {
                 current_track_id,
                 remaining_tracks,
             } => [
-                49.into_dart(),
+                50.into_dart(),
                 current_track_id.into_into_dart().into_dart(),
                 remaining_tracks.into_into_dart().into_dart(),
             ]
             .into_dart(),
             crate::api::types::RustPlayerEvent::Outputs(field0) => {
-                [50.into_dart(), field0.into_into_dart().into_dart()].into_dart()
+                [51.into_dart(), field0.into_into_dart().into_dart()].into_dart()
             }
             crate::api::types::RustPlayerEvent::Error { message, code } => [
-                51.into_dart(),
+                52.into_dart(),
                 message.into_into_dart().into_dart(),
                 code.into_into_dart().into_dart(),
             ]
@@ -9230,6 +9353,28 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::types::RustSpatialListener>
     for crate::api::types::RustSpatialListener
 {
     fn into_into_dart(self) -> crate::api::types::RustSpatialListener {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::types::RustSpatialPannerConfig {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.enabled.into_into_dart().into_dart(),
+            self.x.into_into_dart().into_dart(),
+            self.y.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::types::RustSpatialPannerConfig
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::types::RustSpatialPannerConfig>
+    for crate::api::types::RustSpatialPannerConfig
+{
+    fn into_into_dart(self) -> crate::api::types::RustSpatialPannerConfig {
         self
     }
 }
@@ -10342,112 +10487,116 @@ impl SseEncode for crate::api::types::RustPlayerEvent {
                 <bool>::sse_encode(enabled, serializer);
                 <f32>::sse_encode(width, serializer);
             }
-            crate::api::types::RustPlayerEvent::Reverb(field0) => {
+            crate::api::types::RustPlayerEvent::SpatialPanner(field0) => {
                 <i32>::sse_encode(28, serializer);
+                <crate::api::types::RustSpatialPannerConfig>::sse_encode(field0, serializer);
+            }
+            crate::api::types::RustPlayerEvent::Reverb(field0) => {
+                <i32>::sse_encode(29, serializer);
                 <crate::api::types::RustReverbParams>::sse_encode(field0, serializer);
             }
             crate::api::types::RustPlayerEvent::Limiter(field0) => {
-                <i32>::sse_encode(29, serializer);
-                <bool>::sse_encode(field0, serializer);
-            }
-            crate::api::types::RustPlayerEvent::IsRecording(field0) => {
                 <i32>::sse_encode(30, serializer);
                 <bool>::sse_encode(field0, serializer);
             }
-            crate::api::types::RustPlayerEvent::RecordedDuration(field0) => {
+            crate::api::types::RustPlayerEvent::IsRecording(field0) => {
                 <i32>::sse_encode(31, serializer);
+                <bool>::sse_encode(field0, serializer);
+            }
+            crate::api::types::RustPlayerEvent::RecordedDuration(field0) => {
+                <i32>::sse_encode(32, serializer);
                 <u64>::sse_encode(field0, serializer);
             }
             crate::api::types::RustPlayerEvent::IsDuckingActive(field0) => {
-                <i32>::sse_encode(32, serializer);
+                <i32>::sse_encode(33, serializer);
                 <bool>::sse_encode(field0, serializer);
             }
             crate::api::types::RustPlayerEvent::MicRmsLevel(field0) => {
-                <i32>::sse_encode(33, serializer);
+                <i32>::sse_encode(34, serializer);
                 <f32>::sse_encode(field0, serializer);
             }
             crate::api::types::RustPlayerEvent::VoiceCompleted(field0) => {
-                <i32>::sse_encode(34, serializer);
+                <i32>::sse_encode(35, serializer);
                 <u32>::sse_encode(field0, serializer);
             }
             crate::api::types::RustPlayerEvent::LoadedEffects {
                 ids,
                 allocated_bytes,
             } => {
-                <i32>::sse_encode(35, serializer);
+                <i32>::sse_encode(36, serializer);
                 <Vec<String>>::sse_encode(ids, serializer);
                 <usize>::sse_encode(allocated_bytes, serializer);
             }
             crate::api::types::RustPlayerEvent::ActiveVoices(field0) => {
-                <i32>::sse_encode(36, serializer);
+                <i32>::sse_encode(37, serializer);
                 <u32>::sse_encode(field0, serializer);
             }
             crate::api::types::RustPlayerEvent::AudioMetadata(field0) => {
-                <i32>::sse_encode(37, serializer);
+                <i32>::sse_encode(38, serializer);
                 <crate::api::types::RustAudioMetadata>::sse_encode(field0, serializer);
             }
             crate::api::types::RustPlayerEvent::MetadataEnabled(field0) => {
-                <i32>::sse_encode(38, serializer);
+                <i32>::sse_encode(39, serializer);
                 <bool>::sse_encode(field0, serializer);
             }
             crate::api::types::RustPlayerEvent::RecordingState {
                 is_recording,
                 source,
             } => {
-                <i32>::sse_encode(39, serializer);
+                <i32>::sse_encode(40, serializer);
                 <bool>::sse_encode(is_recording, serializer);
                 <i32>::sse_encode(source, serializer);
             }
             crate::api::types::RustPlayerEvent::LoopMode(field0) => {
-                <i32>::sse_encode(40, serializer);
+                <i32>::sse_encode(41, serializer);
                 <i32>::sse_encode(field0, serializer);
             }
             crate::api::types::RustPlayerEvent::IsShuffled(field0) => {
-                <i32>::sse_encode(41, serializer);
+                <i32>::sse_encode(42, serializer);
                 <bool>::sse_encode(field0, serializer);
             }
             crate::api::types::RustPlayerEvent::InfiniteMix(field0) => {
-                <i32>::sse_encode(42, serializer);
+                <i32>::sse_encode(43, serializer);
                 <crate::api::types::RustInfiniteMixConfig>::sse_encode(field0, serializer);
             }
             crate::api::types::RustPlayerEvent::PauseOnDeviceChange(field0) => {
-                <i32>::sse_encode(43, serializer);
+                <i32>::sse_encode(44, serializer);
                 <bool>::sse_encode(field0, serializer);
             }
             crate::api::types::RustPlayerEvent::Inputs(field0) => {
-                <i32>::sse_encode(44, serializer);
+                <i32>::sse_encode(45, serializer);
                 <Vec<crate::api::types::RustAudioInput>>::sse_encode(field0, serializer);
             }
             crate::api::types::RustPlayerEvent::OutputDevices(field0) => {
-                <i32>::sse_encode(45, serializer);
-                <Vec<crate::api::types::RustAudioDevice>>::sse_encode(field0, serializer);
-            }
-            crate::api::types::RustPlayerEvent::InputDevices(field0) => {
                 <i32>::sse_encode(46, serializer);
                 <Vec<crate::api::types::RustAudioDevice>>::sse_encode(field0, serializer);
             }
-            crate::api::types::RustPlayerEvent::DartReadRequest(field0) => {
+            crate::api::types::RustPlayerEvent::InputDevices(field0) => {
                 <i32>::sse_encode(47, serializer);
+                <Vec<crate::api::types::RustAudioDevice>>::sse_encode(field0, serializer);
+            }
+            crate::api::types::RustPlayerEvent::DartReadRequest(field0) => {
+                <i32>::sse_encode(48, serializer);
                 <crate::api::types::RustDartReadRequest>::sse_encode(field0, serializer);
             }
             crate::api::types::RustPlayerEvent::DartResolveRequest(field0) => {
-                <i32>::sse_encode(48, serializer);
+                <i32>::sse_encode(49, serializer);
                 <crate::api::types::RustDartResolveRequest>::sse_encode(field0, serializer);
             }
             crate::api::types::RustPlayerEvent::NeedMoreTracks {
                 current_track_id,
                 remaining_tracks,
             } => {
-                <i32>::sse_encode(49, serializer);
+                <i32>::sse_encode(50, serializer);
                 <i64>::sse_encode(current_track_id, serializer);
                 <u32>::sse_encode(remaining_tracks, serializer);
             }
             crate::api::types::RustPlayerEvent::Outputs(field0) => {
-                <i32>::sse_encode(50, serializer);
+                <i32>::sse_encode(51, serializer);
                 <Vec<crate::api::types::RustAudioOutput>>::sse_encode(field0, serializer);
             }
             crate::api::types::RustPlayerEvent::Error { message, code } => {
-                <i32>::sse_encode(51, serializer);
+                <i32>::sse_encode(52, serializer);
                 <String>::sse_encode(message, serializer);
                 <i32>::sse_encode(code, serializer);
             }
@@ -10587,6 +10736,15 @@ impl SseEncode for crate::api::types::RustSpatialListener {
         <crate::api::types::RustVector3>::sse_encode(self.velocity, serializer);
         <crate::api::types::RustVector3>::sse_encode(self.forward, serializer);
         <crate::api::types::RustVector3>::sse_encode(self.up, serializer);
+    }
+}
+
+impl SseEncode for crate::api::types::RustSpatialPannerConfig {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.enabled, serializer);
+        <f32>::sse_encode(self.x, serializer);
+        <f32>::sse_encode(self.y, serializer);
     }
 }
 

@@ -359,6 +359,37 @@ impl From<RustCrossfeedConfig> for crate::dsp::crossfeed::CrossfeedConfig {
     }
 }
 
+/// Configuration settings for the dedicated 2D circular music spatial panner stage.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct RustSpatialPannerConfig {
+    /// Whether circular spatial panning is actively applied.
+    pub enabled: bool,
+    /// Horizontal normalized coordinate (`-1.0` Left to `+1.0` Right).
+    pub x: f32,
+    /// Sagittal normalized coordinate (`-1.0` Back to `+1.0` Front).
+    pub y: f32,
+}
+
+impl From<crate::dsp::spatial_panner::SpatialPannerConfig> for RustSpatialPannerConfig {
+    fn from(c: crate::dsp::spatial_panner::SpatialPannerConfig) -> Self {
+        Self {
+            enabled: c.enabled,
+            x: c.x,
+            y: c.y,
+        }
+    }
+}
+
+impl From<RustSpatialPannerConfig> for crate::dsp::spatial_panner::SpatialPannerConfig {
+    fn from(c: RustSpatialPannerConfig) -> Self {
+        Self {
+            enabled: c.enabled,
+            x: c.x,
+            y: c.y,
+        }
+    }
+}
+
 /// Configuration settings for continuous auto-refill Infinite Mix queue replenishment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct RustInfiniteMixConfig {
@@ -1397,6 +1428,8 @@ pub enum RustPlayerEvent {
         /// Stereo widening factor.
         width: f32,
     },
+    /// Dedicated 2D circular music spatial panner configuration.
+    SpatialPanner(RustSpatialPannerConfig),
     /// Algorithmic studio reverberation settings.
     Reverb(RustReverbParams),
     /// Brickwall peak limiter state.

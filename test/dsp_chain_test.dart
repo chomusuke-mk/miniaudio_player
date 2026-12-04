@@ -91,6 +91,34 @@ void main() {
       expect(custom.enabled, isFalse);
       expect(custom.hz31, equals(3.0));
     });
+
+    test('SpatialPanner model clamps unit disk and computes azimuth & distance',
+        () {
+      expect(SpatialPanner.off.enabled, isFalse);
+      expect(SpatialPanner.off.x, equals(0.0));
+      expect(SpatialPanner.off.y, equals(0.0));
+      expect(SpatialPanner.center.enabled, isTrue);
+      expect(SpatialPanner.center.distance, equals(0.0));
+      expect(SpatialPanner.center.azimuthDegrees, equals(0.0));
+
+      final clamped = SpatialPanner.clamped(enabled: true, x: 3.0, y: 4.0);
+      expect(clamped.enabled, isTrue);
+      expect(clamped.x, closeTo(0.6, 1e-6));
+      expect(clamped.y, closeTo(0.8, 1e-6));
+      expect(clamped.distance, closeTo(1.0, 1e-6));
+
+      final nanSafe = SpatialPanner.clamped(
+        enabled: true,
+        x: double.nan,
+        y: double.infinity,
+      );
+      expect(nanSafe.x, equals(0.0));
+      expect(nanSafe.y, equals(0.0));
+
+      final moved = SpatialPanner.center.copyWith(x: -1.0, y: 0.0);
+      expect(moved.enabled, isTrue);
+      expect(moved.azimuthDegrees, closeTo(-90.0, 1e-4));
+    });
   });
 
   group('DSP Controls and Engine Integration', () {
@@ -430,6 +458,46 @@ void main() {
       for (final s in subs) {
         await s.cancel();
       }
+    });
+
+    test(
+        'SpatialPanner clamps coordinates across FFI and preserves master volume & balance',
+        () async {
+      expect(player.state.spatialPanner, equals(SpatialPanner.off));
+      expect(player.state.volume, closeTo(1.0, 1e-4));
+      expect(player.state.balance, closeTo(0.0, 1e-4));
+
+      final emitted = <SpatialPanner>[];
+      final sub = player.stream.spatialPanner.listen(emitted.add);
+
+      await performAndAwaitStream<void, SpatialPanner>(
+        action: () => player.action.setSpatialPanner(
+          const SpatialPanner(enabled: true, x: 3.0, y: -4.0),
+        ),
+        stream: player.stream.spatialPanner,
+        predicate: (sp) => sp.enabled && sp.x > 0.5 && sp.y < -0.7,
+      );
+
+      expect(player.state.spatialPanner.enabled, isTrue);
+      expect(player.state.spatialPanner.x, closeTo(0.6, 1e-3));
+      expect(player.state.spatialPanner.y, closeTo(-0.8, 1e-3));
+      expect(player.state.spatialPanner.distance, lessThanOrEqualTo(1.0 + 1e-4));
+
+      // Master volume and balance MUST remain completely untouched
+      expect(player.state.volume, closeTo(1.0, 1e-4));
+      expect(player.state.balance, closeTo(0.0, 1e-4));
+
+      await performAndAwaitStream<void, SpatialPanner>(
+        action: () => player.action.setSpatialPanner(SpatialPanner.off),
+        stream: player.stream.spatialPanner,
+        predicate: (sp) => !sp.enabled,
+      );
+      expect(player.state.spatialPanner.enabled, isFalse);
+      expect(player.state.volume, closeTo(1.0, 1e-4));
+      expect(player.state.balance, closeTo(0.0, 1e-4));
+      expect(emitted.length, greaterThanOrEqualTo(2));
+
+      await sub.cancel();
     });
   });
 }

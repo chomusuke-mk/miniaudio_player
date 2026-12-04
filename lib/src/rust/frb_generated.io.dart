@@ -174,6 +174,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RustSpatialListener dco_decode_box_autoadd_rust_spatial_listener(dynamic raw);
 
   @protected
+  RustSpatialPannerConfig dco_decode_box_autoadd_rust_spatial_panner_config(
+      dynamic raw);
+
+  @protected
   RustVector3 dco_decode_box_autoadd_rust_vector_3(dynamic raw);
 
   @protected
@@ -433,6 +437,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RustSpatialListener dco_decode_rust_spatial_listener(dynamic raw);
 
   @protected
+  RustSpatialPannerConfig dco_decode_rust_spatial_panner_config(dynamic raw);
+
+  @protected
   RustVector3 dco_decode_rust_vector_3(dynamic raw);
 
   @protected
@@ -625,6 +632,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RustSpatialListener sse_decode_box_autoadd_rust_spatial_listener(
+      SseDeserializer deserializer);
+
+  @protected
+  RustSpatialPannerConfig sse_decode_box_autoadd_rust_spatial_panner_config(
       SseDeserializer deserializer);
 
   @protected
@@ -926,6 +937,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
       SseDeserializer deserializer);
 
   @protected
+  RustSpatialPannerConfig sse_decode_rust_spatial_panner_config(
+      SseDeserializer deserializer);
+
+  @protected
   RustVector3 sse_decode_rust_vector_3(SseDeserializer deserializer);
 
   @protected
@@ -1122,6 +1137,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_rust_spatial_listener(
       RustSpatialListener self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_rust_spatial_panner_config(
+      RustSpatialPannerConfig self, SseSerializer serializer);
 
   @protected
   void sse_encode_box_autoadd_rust_vector_3(
@@ -1441,6 +1460,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_rust_spatial_listener(
       RustSpatialListener self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_rust_spatial_panner_config(
+      RustSpatialPannerConfig self, SseSerializer serializer);
 
   @protected
   void sse_encode_rust_vector_3(RustVector3 self, SseSerializer serializer);

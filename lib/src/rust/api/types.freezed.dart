@@ -82,6 +82,7 @@ extension RustPlayerEventPatterns on RustPlayerEvent {
         defaultReplayGain,
     TResult Function(RustPlayerEvent_Crossfeed value)? crossfeed,
     TResult Function(RustPlayerEvent_Spatializer value)? spatializer,
+    TResult Function(RustPlayerEvent_SpatialPanner value)? spatialPanner,
     TResult Function(RustPlayerEvent_Reverb value)? reverb,
     TResult Function(RustPlayerEvent_Limiter value)? limiter,
     TResult Function(RustPlayerEvent_IsRecording value)? isRecording,
@@ -168,6 +169,8 @@ extension RustPlayerEventPatterns on RustPlayerEvent {
         return crossfeed(_that);
       case RustPlayerEvent_Spatializer() when spatializer != null:
         return spatializer(_that);
+      case RustPlayerEvent_SpatialPanner() when spatialPanner != null:
+        return spatialPanner(_that);
       case RustPlayerEvent_Reverb() when reverb != null:
         return reverb(_that);
       case RustPlayerEvent_Limiter() when limiter != null:
@@ -273,6 +276,8 @@ extension RustPlayerEventPatterns on RustPlayerEvent {
         defaultReplayGain,
     required TResult Function(RustPlayerEvent_Crossfeed value) crossfeed,
     required TResult Function(RustPlayerEvent_Spatializer value) spatializer,
+    required TResult Function(RustPlayerEvent_SpatialPanner value)
+        spatialPanner,
     required TResult Function(RustPlayerEvent_Reverb value) reverb,
     required TResult Function(RustPlayerEvent_Limiter value) limiter,
     required TResult Function(RustPlayerEvent_IsRecording value) isRecording,
@@ -368,6 +373,8 @@ extension RustPlayerEventPatterns on RustPlayerEvent {
         return crossfeed(_that);
       case RustPlayerEvent_Spatializer():
         return spatializer(_that);
+      case RustPlayerEvent_SpatialPanner():
+        return spatialPanner(_that);
       case RustPlayerEvent_Reverb():
         return reverb(_that);
       case RustPlayerEvent_Limiter():
@@ -463,6 +470,7 @@ extension RustPlayerEventPatterns on RustPlayerEvent {
         defaultReplayGain,
     TResult? Function(RustPlayerEvent_Crossfeed value)? crossfeed,
     TResult? Function(RustPlayerEvent_Spatializer value)? spatializer,
+    TResult? Function(RustPlayerEvent_SpatialPanner value)? spatialPanner,
     TResult? Function(RustPlayerEvent_Reverb value)? reverb,
     TResult? Function(RustPlayerEvent_Limiter value)? limiter,
     TResult? Function(RustPlayerEvent_IsRecording value)? isRecording,
@@ -548,6 +556,8 @@ extension RustPlayerEventPatterns on RustPlayerEvent {
         return crossfeed(_that);
       case RustPlayerEvent_Spatializer() when spatializer != null:
         return spatializer(_that);
+      case RustPlayerEvent_SpatialPanner() when spatialPanner != null:
+        return spatialPanner(_that);
       case RustPlayerEvent_Reverb() when reverb != null:
         return reverb(_that);
       case RustPlayerEvent_Limiter() when limiter != null:
@@ -644,6 +654,7 @@ extension RustPlayerEventPatterns on RustPlayerEvent {
     TResult Function(double field0)? defaultReplayGain,
     TResult Function(RustCrossfeedConfig field0)? crossfeed,
     TResult Function(bool enabled, double width)? spatializer,
+    TResult Function(RustSpatialPannerConfig field0)? spatialPanner,
     TResult Function(RustReverbParams field0)? reverb,
     TResult Function(bool field0)? limiter,
     TResult Function(bool field0)? isRecording,
@@ -729,6 +740,8 @@ extension RustPlayerEventPatterns on RustPlayerEvent {
         return crossfeed(_that.field0);
       case RustPlayerEvent_Spatializer() when spatializer != null:
         return spatializer(_that.enabled, _that.width);
+      case RustPlayerEvent_SpatialPanner() when spatialPanner != null:
+        return spatialPanner(_that.field0);
       case RustPlayerEvent_Reverb() when reverb != null:
         return reverb(_that.field0);
       case RustPlayerEvent_Limiter() when limiter != null:
@@ -826,6 +839,7 @@ extension RustPlayerEventPatterns on RustPlayerEvent {
     required TResult Function(double field0) defaultReplayGain,
     required TResult Function(RustCrossfeedConfig field0) crossfeed,
     required TResult Function(bool enabled, double width) spatializer,
+    required TResult Function(RustSpatialPannerConfig field0) spatialPanner,
     required TResult Function(RustReverbParams field0) reverb,
     required TResult Function(bool field0) limiter,
     required TResult Function(bool field0) isRecording,
@@ -911,6 +925,8 @@ extension RustPlayerEventPatterns on RustPlayerEvent {
         return crossfeed(_that.field0);
       case RustPlayerEvent_Spatializer():
         return spatializer(_that.enabled, _that.width);
+      case RustPlayerEvent_SpatialPanner():
+        return spatialPanner(_that.field0);
       case RustPlayerEvent_Reverb():
         return reverb(_that.field0);
       case RustPlayerEvent_Limiter():
@@ -1004,6 +1020,7 @@ extension RustPlayerEventPatterns on RustPlayerEvent {
     TResult? Function(double field0)? defaultReplayGain,
     TResult? Function(RustCrossfeedConfig field0)? crossfeed,
     TResult? Function(bool enabled, double width)? spatializer,
+    TResult? Function(RustSpatialPannerConfig field0)? spatialPanner,
     TResult? Function(RustReverbParams field0)? reverb,
     TResult? Function(bool field0)? limiter,
     TResult? Function(bool field0)? isRecording,
@@ -1088,6 +1105,8 @@ extension RustPlayerEventPatterns on RustPlayerEvent {
         return crossfeed(_that.field0);
       case RustPlayerEvent_Spatializer() when spatializer != null:
         return spatializer(_that.enabled, _that.width);
+      case RustPlayerEvent_SpatialPanner() when spatialPanner != null:
+        return spatialPanner(_that.field0);
       case RustPlayerEvent_Reverb() when reverb != null:
         return reverb(_that.field0);
       case RustPlayerEvent_Limiter() when limiter != null:
@@ -3055,6 +3074,74 @@ class _$RustPlayerEvent_SpatializerCopyWithImpl<$Res>
           ? _self.width
           : width // ignore: cast_nullable_to_non_nullable
               as double,
+    ));
+  }
+}
+
+/// @nodoc
+
+class RustPlayerEvent_SpatialPanner extends RustPlayerEvent {
+  const RustPlayerEvent_SpatialPanner(this.field0) : super._();
+
+  final RustSpatialPannerConfig field0;
+
+  /// Create a copy of RustPlayerEvent
+  /// with the given fields replaced by the non-null parameter values.
+  @JsonKey(includeFromJson: false, includeToJson: false)
+  @pragma('vm:prefer-inline')
+  $RustPlayerEvent_SpatialPannerCopyWith<RustPlayerEvent_SpatialPanner>
+      get copyWith => _$RustPlayerEvent_SpatialPannerCopyWithImpl<
+          RustPlayerEvent_SpatialPanner>(this, _$identity);
+
+  @override
+  bool operator ==(Object other) {
+    return identical(this, other) ||
+        (other.runtimeType == runtimeType &&
+            other is RustPlayerEvent_SpatialPanner &&
+            (identical(other.field0, field0) || other.field0 == field0));
+  }
+
+  @override
+  int get hashCode {
+    return Object.hash(runtimeType, field0);
+  }
+
+  @override
+  String toString() {
+    return 'RustPlayerEvent.spatialPanner(field0: $field0)';
+  }
+}
+
+/// @nodoc
+abstract mixin class $RustPlayerEvent_SpatialPannerCopyWith<$Res>
+    implements $RustPlayerEventCopyWith<$Res> {
+  factory $RustPlayerEvent_SpatialPannerCopyWith(
+          RustPlayerEvent_SpatialPanner value,
+          $Res Function(RustPlayerEvent_SpatialPanner) _then) =
+      _$RustPlayerEvent_SpatialPannerCopyWithImpl;
+  @useResult
+  $Res call({RustSpatialPannerConfig field0});
+}
+
+/// @nodoc
+class _$RustPlayerEvent_SpatialPannerCopyWithImpl<$Res>
+    implements $RustPlayerEvent_SpatialPannerCopyWith<$Res> {
+  _$RustPlayerEvent_SpatialPannerCopyWithImpl(this._self, this._then);
+
+  final RustPlayerEvent_SpatialPanner _self;
+  final $Res Function(RustPlayerEvent_SpatialPanner) _then;
+
+  /// Create a copy of RustPlayerEvent
+  /// with the given fields replaced by the non-null parameter values.
+  @pragma('vm:prefer-inline')
+  $Res call({
+    Object? field0 = null,
+  }) {
+    return _then(RustPlayerEvent_SpatialPanner(
+      null == field0
+          ? _self.field0
+          : field0 // ignore: cast_nullable_to_non_nullable
+              as RustSpatialPannerConfig,
     ));
   }
 }

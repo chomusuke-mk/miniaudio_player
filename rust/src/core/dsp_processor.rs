@@ -4,11 +4,14 @@
 
 use crate::dsp::equalizer::{Equalizer, EqualizerParams, ReplayGainConfig};
 use crate::dsp::reverb::{Freeverb, ReverbConfig};
+use crate::dsp::spatial_panner::{SpatialPanner, SpatialPannerConfig};
 
-/// Reusable vectorized DSP effect chain applying Equalizer, Reverb, Panning, and Volume.
+/// Reusable vectorized DSP effect chain applying Equalizer, Spatial Panner, Reverb, Panning, and Volume.
 pub struct DspProcessor {
     /// 10-band ISO peaking equalizer and preamp processor.
     pub equalizer: Equalizer,
+    /// Dedicated 2D circular music spatial panner stage (independent of master balance/volume).
+    pub spatial_panner: SpatialPanner,
     /// Freeverb algorithmic stereo reverberation network.
     pub reverb: Freeverb,
     /// Local volume factor.
@@ -30,6 +33,7 @@ impl DspProcessor {
         crate::map_log!(4, "[DSP] Initialized DspProcessor (sr={}, ch={})", sample_rate, ch);
         Self {
             equalizer: Equalizer::new(ch, sample_rate),
+            spatial_panner: SpatialPanner::new(sample_rate, SpatialPannerConfig::default()),
             reverb: Freeverb::new(sample_rate),
             volume: 1.0,
             balance: 0.0,
@@ -39,7 +43,7 @@ impl DspProcessor {
         }
     }
 
-    /// Updates `sample_rate` across equalizer and reverb stages when positive and changed.
+    /// Updates `sample_rate` across equalizer, spatial panner, and reverb stages when positive and changed.
     pub fn set_sample_rate(&mut self, sample_rate: u32) {
         if sample_rate > 0 && self.sample_rate != sample_rate {
             crate::map_log!(
@@ -50,8 +54,23 @@ impl DspProcessor {
             );
             self.sample_rate = sample_rate;
             self.equalizer.set_sample_rate(sample_rate);
+            self.spatial_panner.set_sample_rate(sample_rate);
             self.reverb.set_sample_rate(sample_rate);
         }
+    }
+
+    /// Configures the dedicated 2D circular music spatial panner stage from `config`.
+    #[inline]
+    pub fn set_spatial_panner(&mut self, config: SpatialPannerConfig) {
+        let sanitized = config.sanitized();
+        crate::map_log!(
+            5,
+            "[DSP] Updating spatial panner (enabled={}, x={:.3}, y={:.3})",
+            sanitized.enabled,
+            sanitized.x,
+            sanitized.y
+        );
+        self.spatial_panner.set_config(sanitized);
     }
 
     /// Updates 10-band equalizer band gains from `params`.
@@ -117,10 +136,10 @@ impl DspProcessor {
             return;
         }
 
-        let is_dormant = self.reverb.is_dormant();
+        let is_dormant = self.reverb.is_dormant() && self.spatial_panner.is_dormant();
         let has_input = samples.iter().any(|&s| s.abs() > 1e-6);
 
-        // If dormant (reverb delay buffers empty) and no incoming signal,
+        // If dormant (reverb and spatial panner buffers empty) and no incoming signal,
         // the entire DSP chain is a no-op: early return with zero CPU cost.
         if is_dormant && !has_input {
             return;
@@ -131,10 +150,13 @@ impl DspProcessor {
             self.equalizer.process_interleaved(samples);
         }
 
-        // 2. Algorithmic Stereo Reverb (Freeverb)
+        // 2. Dedicated 2D Circular Spatial Panner (ILD, ITD, Head Shadow & Distance)
+        self.spatial_panner.process_frames(samples, self.channels);
+
+        // 3. Algorithmic Stereo Reverb (Freeverb)
         self.reverb.process_frames(samples, self.channels);
 
-        // 3. Local Gain Scaling
+        // 4. Local Gain Scaling
         if (self.volume - 1.0).abs() > 1e-4 {
             for s in samples.iter_mut() {
                 *s *= self.volume;

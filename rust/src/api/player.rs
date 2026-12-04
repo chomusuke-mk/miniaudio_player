@@ -26,6 +26,7 @@ use crate::core::voice_pool::{EffectCatalogItem, EffectConfig};
 use crate::dsp::equalizer::EqualizerParams;
 use crate::dsp::reverb::ReverbConfig;
 use crate::dsp::silence::SilenceConfig;
+use crate::dsp::spatial_panner::SpatialPannerConfig;
 use crate::frb_generated::StreamSink;
 use crate::map_log;
 use crate::sync::{lock_unpoisoned, read_unpoisoned, write_unpoisoned};
@@ -1841,6 +1842,33 @@ impl RustMiniaudioPlayer {
         }) {
             map_log!(4, "[API:DSP] set_spatializer(enabled={}, width={})", enabled, w);
             self.emit_event(RustPlayerEvent::Spatializer { enabled, width: w });
+        }
+    }
+
+    /// Configures the dedicated 2D circular music spatial panner stage (`config`).
+    pub fn set_spatial_panner(&self, config: RustSpatialPannerConfig) {
+        let sanitized = SpatialPannerConfig::from(config).sanitized();
+        if let Ok(true) = self.engine.exec(move |ply| {
+            let prev = ply.music_dsp.spatial_panner.config();
+            if prev.enabled != sanitized.enabled
+                || (prev.x - sanitized.x).abs() > 1e-5
+                || (prev.y - sanitized.y).abs() > 1e-5
+            {
+                ply.music_dsp.set_spatial_panner(sanitized);
+                ply.inherit_dsp.set_spatial_panner(sanitized);
+                true
+            } else {
+                false
+            }
+        }) {
+            map_log!(
+                4,
+                "[API:DSP] set_spatial_panner(enabled={}, x={:.3}, y={:.3})",
+                sanitized.enabled,
+                sanitized.x,
+                sanitized.y
+            );
+            self.emit_event(RustPlayerEvent::SpatialPanner(sanitized.into()));
         }
     }
 

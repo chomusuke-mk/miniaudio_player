@@ -230,6 +230,69 @@ fn test_spatial_processor_doppler_panning_and_attenuation() {
 }
 
 #[test]
+fn test_music_dsp_spatial_panner_stage_preserves_master_volume_and_balance() {
+    use miniaudio_player::core::dsp_processor::DspProcessor;
+    use miniaudio_player::dsp::spatial_panner::SpatialPannerConfig;
+
+    let sr = 48000;
+    let mut dsp = DspProcessor::new(sr, 2);
+    dsp.set_volume(0.85);
+    dsp.set_balance(0.15);
+
+    // Enable dedicated Spatial Panner on hard left / slight front
+    dsp.set_spatial_panner(SpatialPannerConfig {
+        enabled: true,
+        x: -2.0,
+        y: 0.5,
+    });
+
+    // Must never overwrite master volume or master balance
+    assert!((dsp.volume - 0.85).abs() < 1e-6);
+    assert!((dsp.balance - 0.15).abs() < 1e-6);
+
+    // Coordinates must be normalized strictly onto the unit disk
+    let active_cfg = dsp.spatial_panner.config();
+    let r = (active_cfg.x * active_cfg.x + active_cfg.y * active_cfg.y).sqrt();
+    assert!(active_cfg.enabled);
+    assert!(r <= 1.0 + 1e-5);
+    assert!(active_cfg.x < -0.9 && active_cfg.y > 0.2);
+
+    // Reset master balance to neutral and confirm spatial panner alone shifts L > R
+    let mut isolated = DspProcessor::new(sr, 2);
+    isolated.set_spatial_panner(SpatialPannerConfig {
+        enabled: true,
+        x: -1.0,
+        y: 0.0,
+    });
+    assert_eq!(isolated.balance, 0.0);
+    assert_eq!(isolated.volume, 1.0);
+
+    let mut samples = SignalGenerator::sine_wave_f32(2048, sr, 2, 1000.0);
+    isolated.process(&mut samples);
+    assert_eq!(isolated.balance, 0.0);
+    assert_eq!(isolated.volume, 1.0);
+
+    let left_rms: f32 = (samples[1024..]
+        .iter()
+        .step_by(2)
+        .map(|s| s * s)
+        .sum::<f32>()
+        / 512.0)
+        .sqrt();
+    let right_rms: f32 = (samples[1025..]
+        .iter()
+        .step_by(2)
+        .map(|s| s * s)
+        .sum::<f32>()
+        / 512.0)
+        .sqrt();
+    assert!(
+        left_rms > right_rms * 3.0,
+        "expected left-panned music energy >> right without mutating balance: L={left_rms}, R={right_rms}"
+    );
+}
+
+#[test]
 fn test_auto_ducker_sidechain_envelope() {
     let mut ducker = AutoDucker::new(48000);
     assert!(!ducker.enabled);

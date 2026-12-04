@@ -141,6 +141,10 @@ class PlayerStream<T> {
   final StreamController<double> _spatializerWidthController =
       StreamController<double>.broadcast();
 
+  /// Broadcast controller for [spatialPanner].
+  final StreamController<SpatialPanner> _spatialPannerController =
+      StreamController<SpatialPanner>.broadcast();
+
   /// Broadcast controller for [reverb].
   final StreamController<Reverb> _reverbController =
       StreamController<Reverb>.broadcast();
@@ -378,6 +382,9 @@ class PlayerStream<T> {
   /// Broadcast stream emitting stereo widening width factor updates.
   Stream<double> get spatializerWidth => _spatializerWidthController.stream;
 
+  /// Broadcast stream emitting 2D circular music spatial panner configuration updates.
+  Stream<SpatialPanner> get spatialPanner => _spatialPannerController.stream;
+
   /// Broadcast stream emitting studio algorithmic reverb configuration updates.
   Stream<Reverb> get reverb => _reverbController.stream;
 
@@ -485,6 +492,7 @@ class PlayerStream<T> {
       _crossfeedController.close(),
       _spatializerEnabledController.close(),
       _spatializerWidthController.close(),
+      _spatialPannerController.close(),
       _reverbController.close(),
       _limiterEnabledController.close(),
       _queueController.close(),
