@@ -207,6 +207,339 @@ impl SlidingWindowState {
     }
 }
 
+/// Platform anonymous virtual-memory helpers for large circular ring buffers.
+///
+/// Backings `>= RingStorage::MMAP_MIN_BYTES` allocate directly via `mmap` / `munmap` on Unix
+/// targets instead of the general-purpose allocator, preventing dynamic `M_MMAP_THRESHOLD`
+/// adaptation in glibc or per-thread arenas from pinning freed multi-megabyte rings in RSS.
+mod ring_mmap {
+    use std::ptr::NonNull;
+
+    #[cfg(target_os = "android")]
+    pub(super) fn alloc(len: usize) -> Option<NonNull<u8>> {
+        if len == 0 {
+            return None;
+        }
+        // SAFETY: Anonymous private zeroed mapping owned exclusively by the caller.
+        let ptr = unsafe {
+            libc::mmap(
+                std::ptr::null_mut(),
+                len,
+                libc::PROT_READ | libc::PROT_WRITE,
+                libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
+                -1,
+                0,
+            )
+        };
+        if ptr == libc::MAP_FAILED || ptr.is_null() {
+            None
+        } else {
+            NonNull::new(ptr.cast::<u8>())
+        }
+    }
+
+    #[cfg(target_os = "android")]
+    pub(super) unsafe fn free(ptr: NonNull<u8>, len: usize) {
+        if len > 0 {
+            // SAFETY: Caller guarantees `(ptr, len)` came from `alloc(len)` and is no longer aliased.
+            unsafe {
+                let _ = libc::munmap(ptr.as_ptr().cast(), len);
+            }
+        }
+    }
+
+    #[cfg(all(
+        target_os = "linux",
+        any(
+            target_arch = "x86_64",
+            target_arch = "aarch64",
+            target_arch = "arm",
+            target_arch = "x86",
+            target_arch = "riscv64",
+        )
+    ))]
+    mod sys {
+        use std::ffi::{c_int, c_long, c_void};
+
+        pub(super) const PROT_READ: c_int = 0x1;
+        pub(super) const PROT_WRITE: c_int = 0x2;
+        pub(super) const MAP_PRIVATE: c_int = 0x02;
+        pub(super) const MAP_ANONYMOUS: c_int = 0x20;
+        pub(super) const MAP_FAILED: *mut c_void = !0usize as *mut c_void;
+
+        extern "C" {
+            pub(super) fn mmap(
+                addr: *mut c_void,
+                length: usize,
+                prot: c_int,
+                flags: c_int,
+                fd: c_int,
+                offset: c_long,
+            ) -> *mut c_void;
+            pub(super) fn munmap(addr: *mut c_void, length: usize) -> c_int;
+        }
+    }
+
+    #[cfg(all(
+        target_os = "linux",
+        any(
+            target_arch = "x86_64",
+            target_arch = "aarch64",
+            target_arch = "arm",
+            target_arch = "x86",
+            target_arch = "riscv64",
+        )
+    ))]
+    pub(super) fn alloc(len: usize) -> Option<NonNull<u8>> {
+        if len == 0 {
+            return None;
+        }
+        // SAFETY: Standard Linux anonymous private mapping (`fd = -1`, `offset = 0`, `len > 0`).
+        let ptr = unsafe {
+            sys::mmap(
+                std::ptr::null_mut(),
+                len,
+                sys::PROT_READ | sys::PROT_WRITE,
+                sys::MAP_PRIVATE | sys::MAP_ANONYMOUS,
+                -1,
+                0,
+            )
+        };
+        if ptr == sys::MAP_FAILED || ptr.is_null() {
+            None
+        } else {
+            NonNull::new(ptr.cast::<u8>())
+        }
+    }
+
+    #[cfg(all(
+        target_os = "linux",
+        any(
+            target_arch = "x86_64",
+            target_arch = "aarch64",
+            target_arch = "arm",
+            target_arch = "x86",
+            target_arch = "riscv64",
+        )
+    ))]
+    pub(super) unsafe fn free(ptr: NonNull<u8>, len: usize) {
+        if len > 0 {
+            // SAFETY: Caller guarantees `(ptr, len)` came from `alloc(len)` and is unaliased.
+            unsafe {
+                let _ = sys::munmap(ptr.as_ptr().cast(), len);
+            }
+        }
+    }
+
+    #[cfg(target_vendor = "apple")]
+    mod sys {
+        use std::ffi::{c_int, c_void};
+
+        pub(super) const PROT_READ: c_int = 0x1;
+        pub(super) const PROT_WRITE: c_int = 0x2;
+        pub(super) const MAP_PRIVATE: c_int = 0x0002;
+        pub(super) const MAP_ANON: c_int = 0x1000;
+        pub(super) const MAP_FAILED: *mut c_void = !0usize as *mut c_void;
+
+        extern "C" {
+            pub(super) fn mmap(
+                addr: *mut c_void,
+                length: usize,
+                prot: c_int,
+                flags: c_int,
+                fd: c_int,
+                offset: i64,
+            ) -> *mut c_void;
+            pub(super) fn munmap(addr: *mut c_void, length: usize) -> c_int;
+        }
+    }
+
+    #[cfg(target_vendor = "apple")]
+    pub(super) fn alloc(len: usize) -> Option<NonNull<u8>> {
+        if len == 0 {
+            return None;
+        }
+        // SAFETY: Standard Darwin anonymous private mapping (`fd = -1`, `offset = 0`, `len > 0`).
+        let ptr = unsafe {
+            sys::mmap(
+                std::ptr::null_mut(),
+                len,
+                sys::PROT_READ | sys::PROT_WRITE,
+                sys::MAP_PRIVATE | sys::MAP_ANON,
+                -1,
+                0,
+            )
+        };
+        if ptr == sys::MAP_FAILED || ptr.is_null() {
+            None
+        } else {
+            NonNull::new(ptr.cast::<u8>())
+        }
+    }
+
+    #[cfg(target_vendor = "apple")]
+    pub(super) unsafe fn free(ptr: NonNull<u8>, len: usize) {
+        if len > 0 {
+            // SAFETY: Caller guarantees `(ptr, len)` came from `alloc(len)` and is unaliased.
+            unsafe {
+                let _ = sys::munmap(ptr.as_ptr().cast(), len);
+            }
+        }
+    }
+
+    #[cfg(not(any(
+        target_os = "android",
+        target_vendor = "apple",
+        all(
+            target_os = "linux",
+            any(
+                target_arch = "x86_64",
+                target_arch = "aarch64",
+                target_arch = "arm",
+                target_arch = "x86",
+                target_arch = "riscv64",
+            )
+        )
+    )))]
+    pub(super) fn alloc(_len: usize) -> Option<NonNull<u8>> {
+        None
+    }
+
+    #[cfg(not(any(
+        target_os = "android",
+        target_vendor = "apple",
+        all(
+            target_os = "linux",
+            any(
+                target_arch = "x86_64",
+                target_arch = "aarch64",
+                target_arch = "arm",
+                target_arch = "x86",
+                target_arch = "riscv64",
+            )
+        )
+    )))]
+    pub(super) unsafe fn free(_ptr: NonNull<u8>, _len: usize) {}
+}
+
+enum RingStorageInner {
+    Heap(Vec<u8>),
+    #[allow(dead_code)]
+    Mmap {
+        ptr: std::ptr::NonNull<u8>,
+        len: usize,
+    },
+}
+
+/// Owned byte backing for `BufferBackend::Circular`.
+///
+/// Allocates small buffers on the Rust heap and backs large circular rings (`>= MMAP_MIN_BYTES`)
+/// directly with OS anonymous virtual memory (`mmap` / `munmap`) on supported Unix platforms so
+/// pages return to the operating system immediately on drop.
+pub struct RingStorage {
+    inner: RingStorageInner,
+}
+
+// SAFETY: `RingStorage` uniquely owns either a `Vec<u8>` or an exclusive private anonymous
+// virtual-memory mapping (`MAP_PRIVATE | MAP_ANONYMOUS`) with no interior mutability or aliasing.
+unsafe impl Send for RingStorage {}
+// SAFETY: Shared references only expose an immutable `&[u8]` slice (`Sync` matching `[u8]`).
+unsafe impl Sync for RingStorage {}
+
+impl RingStorage {
+    /// Minimum byte size at which [`RingStorage`] requests direct OS anonymous `mmap` backing.
+    pub const MMAP_MIN_BYTES: usize = 256 * 1024;
+
+    /// Allocates zero-initialized contiguous storage of `len` bytes.
+    pub fn zeroed(len: usize) -> Self {
+        if len == 0 {
+            return Self {
+                inner: RingStorageInner::Heap(Vec::new()),
+            };
+        }
+        if len >= Self::MMAP_MIN_BYTES {
+            if let Some(ptr) = ring_mmap::alloc(len) {
+                return Self {
+                    inner: RingStorageInner::Mmap { ptr, len },
+                };
+            }
+        }
+        Self {
+            inner: RingStorageInner::Heap(vec![0u8; len]),
+        }
+    }
+
+    /// Returns the total byte capacity of the ring backing.
+    #[inline]
+    pub fn len(&self) -> usize {
+        match &self.inner {
+            RingStorageInner::Heap(v) => v.len(),
+            RingStorageInner::Mmap { len, .. } => *len,
+        }
+    }
+
+    /// Returns `true` if this ring backing has zero capacity.
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Returns `true` when backed directly by an OS virtual-memory mapping (`mmap`).
+    #[inline]
+    pub fn is_os_mapped(&self) -> bool {
+        matches!(self.inner, RingStorageInner::Mmap { .. })
+    }
+}
+
+impl std::ops::Deref for RingStorage {
+    type Target = [u8];
+
+    #[inline]
+    fn deref(&self) -> &[u8] {
+        match &self.inner {
+            RingStorageInner::Heap(v) => v.as_slice(),
+            RingStorageInner::Mmap { ptr, len } => {
+                // SAFETY: `ptr` points to a valid private zeroed mapping of `*len > 0` bytes
+                // alive for the full lifetime of `self`.
+                unsafe { std::slice::from_raw_parts(ptr.as_ptr(), *len) }
+            }
+        }
+    }
+}
+
+impl std::ops::DerefMut for RingStorage {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut [u8] {
+        match &mut self.inner {
+            RingStorageInner::Heap(v) => v.as_mut_slice(),
+            RingStorageInner::Mmap { ptr, len } => {
+                // SAFETY: `&mut self` grants exclusive access to the `len > 0` mapping at `ptr`.
+                unsafe { std::slice::from_raw_parts_mut(ptr.as_ptr(), *len) }
+            }
+        }
+    }
+}
+
+impl Drop for RingStorage {
+    fn drop(&mut self) {
+        if let RingStorageInner::Mmap { ptr, len } = self.inner {
+            // SAFETY: `(ptr, len)` came from `ring_mmap::alloc` and is owned exclusively by `self`.
+            unsafe {
+                ring_mmap::free(ptr, len);
+            }
+        }
+    }
+}
+
+impl std::fmt::Debug for RingStorage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RingStorage")
+            .field("len", &self.len())
+            .field("os_mapped", &self.is_os_mapped())
+            .finish()
+    }
+}
+
 /// Internal storage strategy for a [`StreamBuffer`].
 pub enum BufferBackend {
     /// Non-circular linear storage with configurable minimum growth step (used for `Head`).
@@ -230,7 +563,7 @@ pub enum BufferBackend {
     /// Circular bidirectional sliding window (`[Back | Ahead]`) with progressive block coalescing (used for `Body`).
     Circular {
         /// Fixed-size ring backing array of length `capacity`.
-        storage: Vec<u8>,
+        storage: RingStorage,
         /// Total capacity of the circular ring buffer in bytes.
         capacity: usize,
         /// Stream byte offset anchored at ring index `0`.
@@ -415,7 +748,7 @@ impl StreamBuffer {
         );
         Arc::new(Self {
             backend: Mutex::new(BufferBackend::Circular {
-                storage: vec![0u8; cap],
+                storage: RingStorage::zeroed(cap),
                 capacity: cap,
                 anchor_offset: 0,
                 range_start: 0,
@@ -3982,5 +4315,83 @@ impl StreamSession {
     #[inline]
     pub fn head_len(&self) -> usize {
         self.head.linear_len()
+    }
+}
+
+#[cfg(test)]
+mod ring_storage_tests {
+    use super::RingStorage;
+
+    #[test]
+    fn ring_storage_small_uses_heap_and_is_zeroed() {
+        let mut small = RingStorage::zeroed(64 * 1024);
+        assert_eq!(small.len(), 64 * 1024);
+        assert!(!small.is_empty());
+        assert!(!small.is_os_mapped());
+        assert!(small.iter().all(|&b| b == 0));
+
+        small[0] = 0xAA;
+        small[64 * 1024 - 1] = 0x55;
+        assert_eq!(small[0], 0xAA);
+        assert_eq!(small[64 * 1024 - 1], 0x55);
+
+        let empty = RingStorage::zeroed(0);
+        assert_eq!(empty.len(), 0);
+        assert!(empty.is_empty());
+        assert!(!empty.is_os_mapped());
+    }
+
+    #[cfg(target_os = "linux")]
+    fn current_vm_rss_bytes() -> Option<u64> {
+        let status = std::fs::read_to_string("/proc/self/status").ok()?;
+        for line in status.lines() {
+            if let Some(rest) = line.strip_prefix("VmRSS:") {
+                let kb: u64 = rest.split_whitespace().next()?.parse().ok()?;
+                return Some(kb * 1024);
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn ring_storage_large_uses_os_mmap_and_reclaims_rss() {
+        const RING_BYTES: usize = 8 * 1024 * 1024;
+        const PAGE: usize = 4096;
+
+        let mut single = RingStorage::zeroed(RING_BYTES);
+        assert_eq!(single.len(), RING_BYTES);
+        #[cfg(target_os = "linux")]
+        assert!(single.is_os_mapped());
+
+        for offset in (0..RING_BYTES).step_by(PAGE) {
+            assert_eq!(single[offset], 0);
+            single[offset] = ((offset / PAGE) & 0xFF) as u8;
+        }
+        assert_eq!(single[RING_BYTES - 1], 0);
+        single[RING_BYTES - 1] = 0x7E;
+        assert_eq!(single[RING_BYTES - 1], 0x7E);
+        drop(single);
+
+        #[cfg(target_os = "linux")]
+        {
+            let base_rss = current_vm_rss_bytes().expect("VmRSS available on Linux");
+            for round in 0..24u8 {
+                let mut ring = RingStorage::zeroed(RING_BYTES);
+                assert!(ring.is_os_mapped());
+                for offset in (0..RING_BYTES).step_by(PAGE) {
+                    ring[offset] = round.wrapping_add((offset / PAGE) as u8);
+                }
+                std::hint::black_box(&ring[..]);
+            }
+            let final_rss = current_vm_rss_bytes().expect("VmRSS available on Linux");
+            let delta = final_rss.saturating_sub(base_rss);
+            assert!(
+                delta < 16 * 1024 * 1024,
+                "RingStorage munmap failed to return RSS (base={} MiB, final={} MiB, delta={} MiB)",
+                base_rss / (1024 * 1024),
+                final_rss / (1024 * 1024),
+                delta / (1024 * 1024)
+            );
+        }
     }
 }

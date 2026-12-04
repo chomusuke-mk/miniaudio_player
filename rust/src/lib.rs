@@ -22,7 +22,7 @@ pub mod sync;
 pub use bridge::ffi::*;
 pub use buffer::{
     BufferBackend, BufferError, BufferRange, ByteFetchTask, DemuxedStreamReader,
-    MetadataStreamReader, StreamBuffer, StreamSession,
+    MetadataStreamReader, RingStorage, StreamBuffer, StreamSession,
 };
 pub use core::*;
 pub use dsp::analysis::*;
