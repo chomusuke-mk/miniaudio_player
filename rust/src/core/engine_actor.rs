@@ -11,7 +11,9 @@ use std::time::Duration;
 use crate::sync::thread::{self, JoinHandle};
 use crate::sync::MonotonicInstant as Instant;
 
-use crate::api::types::{RustAudioInfo, RustAudioInput, RustAudioMetadata, RustAudioOutput};
+use crate::api::types::{
+    RustAudioInfo, RustAudioInput, RustAudioMetadata, RustAudioOutput, RustSpatialPannerConfig,
+};
 use crate::core::dual_source::AudioSourceCore;
 use crate::core::dual_source_control::TransitionCommitMode;
 use crate::core::effects_manager::EffectsControl;
@@ -80,6 +82,16 @@ pub struct EngineUiSnapshots {
     visualizer_source: AtomicI32,
     /// Whether playback auto-pauses when an output device disconnects or changes.
     pause_on_device_change: AtomicBool,
+    /// Whether the dedicated 2D circular music spatial panner is enabled.
+    spatial_panner_enabled: AtomicBool,
+    /// Whether circular spatial panner Orbit rotation is active.
+    spatial_panner_orbit: AtomicBool,
+    /// IEEE-754 bits of the live orbital spatial panner horizontal coordinate `x`.
+    spatial_panner_x_bits: AtomicU32,
+    /// IEEE-754 bits of the live orbital spatial panner sagittal coordinate `y`.
+    spatial_panner_y_bits: AtomicU32,
+    /// IEEE-754 bits of the active spatial panner angular speed (rad/s).
+    spatial_panner_speed_bits: AtomicU32,
     /// Cached snapshot of active output endpoints.
     outputs: RwLock<Vec<RustAudioOutput>>,
     /// Cached snapshot of active capture input endpoints.
@@ -103,6 +115,7 @@ impl EngineUiSnapshots {
     pub fn from_player(ply: &MiniaudioPlayer) -> Self {
         let active_deck = ply.music_manager.active_deck_ref();
         let (rg_gain, rg_peak) = ply.active_replay_gain;
+        let sp = ply.music_dsp.spatial_panner.live_config();
         Self {
             sample_rate: ply.sample_rate,
             pub_seq: AtomicU64::new(0),
@@ -157,6 +170,11 @@ impl EngineUiSnapshots {
                     .pause_on_device_change
                     .load(Ordering::Relaxed),
             ),
+            spatial_panner_enabled: AtomicBool::new(sp.enabled),
+            spatial_panner_orbit: AtomicBool::new(sp.orbit),
+            spatial_panner_x_bits: AtomicU32::new(sp.x.to_bits()),
+            spatial_panner_y_bits: AtomicU32::new(sp.y.to_bits()),
+            spatial_panner_speed_bits: AtomicU32::new(sp.orbit_speed.to_bits()),
             outputs: RwLock::new(ply.output_manager.outputs.clone()),
             inputs: RwLock::new(ply.input_manager.current_inputs()),
             audio_info: RwLock::new(active_deck.get_audio_info()),
@@ -196,6 +214,7 @@ impl EngineUiSnapshots {
     /// Creates a minimal snapshot container for unit tests verifying queue synchronization.
     #[cfg(test)]
     pub fn new_for_test(queue_version: u64, emitted_queue_version: u64) -> Self {
+        let sp = crate::dsp::spatial_panner::SpatialPannerConfig::default();
         Self {
             sample_rate: 44100,
             pub_seq: AtomicU64::new(0),
@@ -222,6 +241,11 @@ impl EngineUiSnapshots {
             visualizer_enabled: AtomicBool::new(false),
             visualizer_source: AtomicI32::new(0),
             pause_on_device_change: AtomicBool::new(false),
+            spatial_panner_enabled: AtomicBool::new(sp.enabled),
+            spatial_panner_orbit: AtomicBool::new(sp.orbit),
+            spatial_panner_x_bits: AtomicU32::new(sp.x.to_bits()),
+            spatial_panner_y_bits: AtomicU32::new(sp.y.to_bits()),
+            spatial_panner_speed_bits: AtomicU32::new(sp.orbit_speed.to_bits()),
             outputs: RwLock::new(Vec::new()),
             inputs: RwLock::new(Vec::new()),
             audio_info: RwLock::new(RustAudioInfo::default()),
@@ -432,6 +456,18 @@ impl EngineUiSnapshots {
     #[inline]
     pub fn read_visualizer(&self) -> VisualizerData {
         self.visualizer_seqlock.read()
+    }
+
+    /// Returns the latest live spatial panner configuration and orbiting coordinates.
+    #[inline]
+    pub fn spatial_panner(&self) -> RustSpatialPannerConfig {
+        RustSpatialPannerConfig {
+            enabled: self.spatial_panner_enabled.load(Ordering::Acquire),
+            x: f32::from_bits(self.spatial_panner_x_bits.load(Ordering::Acquire)),
+            y: f32::from_bits(self.spatial_panner_y_bits.load(Ordering::Acquire)),
+            orbit: self.spatial_panner_orbit.load(Ordering::Acquire),
+            orbit_speed: f32::from_bits(self.spatial_panner_speed_bits.load(Ordering::Acquire)),
+        }
     }
 
     /// Updates the cached output endpoints snapshot to `outs`.
@@ -837,6 +873,16 @@ fn publish_snapshots(
             .load(Ordering::Relaxed),
         Ordering::Release,
     );
+    let sp = ply.music_dsp.spatial_panner.live_config();
+    snap.spatial_panner_enabled
+        .store(sp.enabled, Ordering::Release);
+    snap.spatial_panner_orbit.store(sp.orbit, Ordering::Release);
+    snap.spatial_panner_x_bits
+        .store(sp.x.to_bits(), Ordering::Release);
+    snap.spatial_panner_y_bits
+        .store(sp.y.to_bits(), Ordering::Release);
+    snap.spatial_panner_speed_bits
+        .store(sp.orbit_speed.to_bits(), Ordering::Release);
 
     let sr = active_deck.sample_rate.load(Ordering::Relaxed);
     let ch = active_deck.channels.load(Ordering::Relaxed);

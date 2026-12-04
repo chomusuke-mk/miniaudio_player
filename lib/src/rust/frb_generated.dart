@@ -5251,12 +5251,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   RustSpatialPannerConfig dco_decode_rust_spatial_panner_config(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 3)
-      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
     return RustSpatialPannerConfig(
       enabled: dco_decode_bool(arr[0]),
       x: dco_decode_f_32(arr[1]),
       y: dco_decode_f_32(arr[2]),
+      orbit: dco_decode_bool(arr[3]),
+      orbitSpeed: dco_decode_f_32(arr[4]),
     );
   }
 
@@ -7073,7 +7075,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_enabled = sse_decode_bool(deserializer);
     var var_x = sse_decode_f_32(deserializer);
     var var_y = sse_decode_f_32(deserializer);
-    return RustSpatialPannerConfig(enabled: var_enabled, x: var_x, y: var_y);
+    var var_orbit = sse_decode_bool(deserializer);
+    var var_orbitSpeed = sse_decode_f_32(deserializer);
+    return RustSpatialPannerConfig(
+        enabled: var_enabled,
+        x: var_x,
+        y: var_y,
+        orbit: var_orbit,
+        orbitSpeed: var_orbitSpeed);
   }
 
   @protected
@@ -8599,6 +8608,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self.enabled, serializer);
     sse_encode_f_32(self.x, serializer);
     sse_encode_f_32(self.y, serializer);
+    sse_encode_bool(self.orbit, serializer);
+    sse_encode_f_32(self.orbitSpeed, serializer);
   }
 
   @protected

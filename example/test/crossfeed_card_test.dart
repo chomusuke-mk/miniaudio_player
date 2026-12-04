@@ -845,6 +845,126 @@ void main() {
     );
 
     testWidgets(
+      'Spatial Panner Orbit button starts constant-speed Rust orbit on 0.66 ring from center, preserves outer circumference, stops cleanly via stream, and renders without overflow',
+      (tester) async {
+        controller.bindSubscriptionsForTesting();
+        await pumpDspCard(tester, size: const Size(900, 1000));
+
+        final spSubCard = subCardFor('Spatial Panner');
+        final spSwitch = find.descendant(
+          of: spSubCard,
+          matching: find.byType(Switch),
+        );
+        final spPad = find.byKey(const Key('spatial_panner_pad'));
+        final spReset = find.byKey(const Key('spatial_panner_reset_button'));
+        final spOrbit = find.byKey(const Key('spatial_panner_orbit_button'));
+
+        expect(spReset, findsOneWidget);
+        expect(spOrbit, findsOneWidget);
+        expect(
+          find.descendant(of: spOrbit, matching: find.text('Orbit')),
+          findsOneWidget,
+        );
+
+        // Orbit pill sits to the right of Center pill inside the footer
+        final resetRect = tester.getRect(spReset);
+        final orbitRect = tester.getRect(spOrbit);
+        expect(orbitRect.left, greaterThanOrEqualTo(resetRect.right));
+        expect((orbitRect.center.dy - resetRect.center.dy).abs(), lessThan(6.0));
+
+        Future<void> flushFfi() async {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 40)),
+          );
+          await tester.pump();
+        }
+
+        Future<void> waitForSpatialPanner(
+          bool Function(SpatialPanner sp) predicate,
+        ) async {
+          for (int i = 0; i < 80; i++) {
+            if (predicate(controller.spatialPanner)) break;
+            await flushFfi();
+          }
+        }
+
+        // Enable Spatial Panner at center (0, 0)
+        await tester.ensureVisible(spSwitch);
+        await tester.tap(spSwitch);
+        await tester.pump();
+        await flushFfi();
+        expect(controller.spatialPanner.enabled, isTrue);
+        expect(controller.spatialPanner.x, equals(0.0));
+        expect(controller.spatialPanner.y, equals(0.0));
+
+        // Activate Orbit from center -> transports immediately onto 0.66 ring and Rust streams progression
+        await tester.ensureVisible(spOrbit);
+        await tester.tap(spOrbit);
+        await tester.pump();
+        expect(controller.spatialPanner.orbit, isTrue);
+        expect(
+          controller.spatialPanner.distance,
+          closeTo(SpatialPanner.orbitDefaultRadius, 1e-4),
+        );
+
+        await waitForSpatialPanner(
+          (sp) => sp.enabled && sp.orbit && sp.x > 0.12,
+        );
+        expect(controller.spatialPanner.x, greaterThan(0.12));
+        expect(
+          controller.spatialPanner.distance,
+          closeTo(SpatialPanner.orbitDefaultRadius, 2e-2),
+        );
+
+        // Stop Orbit -> locks into the streamed rotated position on the 0.66 ring
+        await tester.tap(spOrbit);
+        await tester.pump();
+        await flushFfi();
+        expect(controller.spatialPanner.orbit, isFalse);
+        expect(controller.spatialPanner.x, greaterThan(0.12));
+        expect(
+          controller.spatialPanner.distance,
+          closeTo(SpatialPanner.orbitDefaultRadius, 2e-2),
+        );
+        expect(controller.stereoBalance, equals(0.0));
+        expect(controller.volume, equals(1.0));
+
+        // Drag far beyond top outer boundary (r == 1.0) and activate Orbit -> preserves r == 1.0
+        await tester.ensureVisible(spPad);
+        await tester.drag(spPad, const Offset(0, -220));
+        await tester.pump();
+        await flushFfi();
+        expect(controller.spatialPanner.distance, closeTo(1.0, 1e-3));
+
+        await tester.ensureVisible(spOrbit);
+        await tester.tap(spOrbit);
+        await tester.pump();
+        expect(controller.spatialPanner.orbit, isTrue);
+        expect(controller.spatialPanner.distance, closeTo(1.0, 1e-3));
+
+        await waitForSpatialPanner(
+          (sp) => sp.enabled && sp.orbit && sp.x > 0.15,
+        );
+        expect(controller.spatialPanner.x, greaterThan(0.15));
+        expect(controller.spatialPanner.distance, closeTo(1.0, 2e-2));
+
+        // Tapping Center stops Orbit cleanly and returns to (0, 0)
+        await tester.ensureVisible(spReset);
+        await tester.tap(spReset);
+        await tester.pump();
+        await flushFfi();
+        expect(controller.spatialPanner.orbit, isFalse);
+        expect(controller.spatialPanner.x, equals(0.0));
+        expect(controller.spatialPanner.y, equals(0.0));
+        expect(controller.stereoBalance, equals(0.0));
+        expect(controller.volume, equals(1.0));
+
+        // Narrow 280x653 @ 1.5x text scale with both Center & Orbit buttons renders cleanly
+        await pumpDspCard(tester, size: const Size(280, 653), textScale: 1.5);
+      },
+    );
+
+    testWidgets(
       'DspSubCard places icon, title, and switch in top row and description below',
       (tester) async {
         await pumpDspCard(tester, size: const Size(800, 900));

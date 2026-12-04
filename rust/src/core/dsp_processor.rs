@@ -140,8 +140,12 @@ impl DspProcessor {
         let has_input = samples.iter().any(|&s| s.abs() > 1e-6);
 
         // If dormant (reverb and spatial panner buffers empty) and no incoming signal,
-        // the entire DSP chain is a no-op: early return with zero CPU cost.
+        // advance any active idle orbit on the audio clock and return with negligible CPU cost.
         if is_dormant && !has_input {
+            if self.spatial_panner.is_orbiting() {
+                self.spatial_panner
+                    .advance_orbit_idle(samples.len() / self.channels.max(1));
+            }
             return;
         }
 

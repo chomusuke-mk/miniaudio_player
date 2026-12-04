@@ -232,7 +232,7 @@ fn test_spatial_processor_doppler_panning_and_attenuation() {
 #[test]
 fn test_music_dsp_spatial_panner_stage_preserves_master_volume_and_balance() {
     use miniaudio_player::core::dsp_processor::DspProcessor;
-    use miniaudio_player::dsp::spatial_panner::SpatialPannerConfig;
+    use miniaudio_player::dsp::spatial_panner::{ORBIT_DEFAULT_RADIUS, SpatialPannerConfig};
 
     let sr = 48000;
     let mut dsp = DspProcessor::new(sr, 2);
@@ -244,6 +244,7 @@ fn test_music_dsp_spatial_panner_stage_preserves_master_volume_and_balance() {
         enabled: true,
         x: -2.0,
         y: 0.5,
+        ..Default::default()
     });
 
     // Must never overwrite master volume or master balance
@@ -257,12 +258,28 @@ fn test_music_dsp_spatial_panner_stage_preserves_master_volume_and_balance() {
     assert!(r <= 1.0 + 1e-5);
     assert!(active_cfg.x < -0.9 && active_cfg.y > 0.2);
 
+    // Orbit from center (0, 0) transports onto r == 0.66 while leaving volume & balance untouched
+    dsp.set_spatial_panner(SpatialPannerConfig {
+        enabled: true,
+        x: 0.0,
+        y: 0.0,
+        orbit: true,
+        ..Default::default()
+    });
+    assert!((dsp.volume - 0.85).abs() < 1e-6);
+    assert!((dsp.balance - 0.15).abs() < 1e-6);
+    let orbit_cfg = dsp.spatial_panner.config();
+    assert!(orbit_cfg.orbit);
+    assert!((orbit_cfg.x - 0.0).abs() < 1e-6);
+    assert!((orbit_cfg.y - ORBIT_DEFAULT_RADIUS).abs() < 1e-6);
+
     // Reset master balance to neutral and confirm spatial panner alone shifts L > R
     let mut isolated = DspProcessor::new(sr, 2);
     isolated.set_spatial_panner(SpatialPannerConfig {
         enabled: true,
         x: -1.0,
         y: 0.0,
+        ..Default::default()
     });
     assert_eq!(isolated.balance, 0.0);
     assert_eq!(isolated.volume, 1.0);

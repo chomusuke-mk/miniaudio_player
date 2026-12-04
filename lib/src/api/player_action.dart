@@ -695,15 +695,20 @@ class PlayerAction<T> {
       enabled: spatialPanner.enabled,
       x: spatialPanner.x,
       y: spatialPanner.y,
+      orbit: spatialPanner.orbit,
+      orbitSpeed: spatialPanner.orbitSpeed,
     );
     MapLogger.debug(
-      'setSpatialPanner(enabled: ${clamped.enabled}, x: ${clamped.x}, y: ${clamped.y})',
+      'setSpatialPanner(enabled: ${clamped.enabled}, x: ${clamped.x}, y: ${clamped.y}, '
+      'orbit: ${clamped.orbit}, orbitSpeed: ${clamped.orbitSpeed})',
     );
     await _rust.setSpatialPanner(
       config: rust_types.RustSpatialPannerConfig(
         enabled: clamped.enabled,
         x: clamped.x,
         y: clamped.y,
+        orbit: clamped.orbit,
+        orbitSpeed: clamped.orbitSpeed,
       ),
     );
   }

@@ -9,8 +9,7 @@ import '../../../core/theme/studio_colors.dart';
 import '../../../shared/widgets/dsp_sub_card.dart';
 
 /// Pure presentational sub-card panel for the dedicated 2D circular **Spatial Panner**
-/// DSP stage, displaying a listener-centered stage with a draggable audio source dot
-/// strictly bounded to the unit circle.
+/// DSP stage, rendering the live listener-centered stream state emitted by Rust.
 class SpatialPannerPanel extends StatelessWidget {
   /// Maximum rendered square dimension of the circular spatial stage in logical pixels.
   static const double maxStageExtent = 164.0;
@@ -18,7 +17,7 @@ class SpatialPannerPanel extends StatelessWidget {
   /// Ratio of the active circular boundary radius to the square canvas extent.
   static const double stageRadiusFactor = 0.40;
 
-  /// Current immutable [SpatialPanner] configuration displayed by this panel.
+  /// Current immutable [SpatialPanner] configuration emitted by Rust and rendered by this panel.
   final SpatialPanner spatialPanner;
 
   /// Invoked when the user toggles the spatial panner power switch.
@@ -28,16 +27,20 @@ class SpatialPannerPanel extends StatelessWidget {
   /// inside the stage.
   final void Function(double x, double y) onPositionChanged;
 
+  /// Invoked when the user toggles automatic **Orbit** rotation on the Rust DSP stage.
+  final ValueChanged<bool> onToggleOrbit;
+
   /// Invoked when the user resets the audio source back to the listener center `(0, 0)`.
   final VoidCallback onReset;
 
   /// Creates a [SpatialPannerPanel] displaying [spatialPanner] with [onToggle],
-  /// [onPositionChanged], and [onReset] callbacks.
+  /// [onPositionChanged], [onToggleOrbit], and [onReset] callbacks.
   const SpatialPannerPanel({
     super.key,
     required this.spatialPanner,
     required this.onToggle,
     required this.onPositionChanged,
+    required this.onToggleOrbit,
     required this.onReset,
   });
 
@@ -69,6 +72,8 @@ class SpatialPannerPanel extends StatelessWidget {
       enabled: spatialPanner.enabled,
       x: nx,
       y: ny,
+      orbit: false,
+      orbitSpeed: spatialPanner.orbitSpeed,
     );
     onPositionChanged(clamped.x, clamped.y);
   }
@@ -78,16 +83,73 @@ class SpatialPannerPanel extends StatelessWidget {
     if (!spatialPanner.enabled) {
       return 'Inactive: 360° ILD/ITD circular stage panner';
     }
+    if (spatialPanner.orbit) {
+      return 'Orbit: Az ${_formatAzimuth(spatialPanner.azimuthDegrees)} • Ring ${(spatialPanner.distance * 100).round()}%';
+    }
     if (spatialPanner.distance < 0.03) {
       return 'Active: Centered • Listener origin';
     }
     return 'Active: Az ${_formatAzimuth(spatialPanner.azimuthDegrees)} • Dist ${(spatialPanner.distance * 100).round()}%';
   }
 
+  /// Builds a compact bordered action pill for footer controls (`Center`, `Orbit`).
+  Widget _buildFooterPill({
+    required Key key,
+    required IconData icon,
+    required String label,
+    required bool highlighted,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      key: key,
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(14),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        decoration: BoxDecoration(
+          color: highlighted
+              ? StudioColors.accentEmerald.withValues(alpha: 0.14)
+              : const Color(0xFF0C1424),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: highlighted
+                ? StudioColors.accentEmerald.withValues(alpha: 0.55)
+                : StudioColors.cardBorder,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              icon,
+              size: 12,
+              color: highlighted
+                  ? StudioColors.accentEmerald
+                  : StudioColors.textMuted,
+            ),
+            const SizedBox(width: 4),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 9.5,
+                fontWeight: FontWeight.w700,
+                color: highlighted
+                    ? StudioColors.accentEmerald
+                    : StudioColors.textSecondary,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final isEnabled = spatialPanner.enabled;
-    final isAtCenter = spatialPanner.distance < 0.015;
+    final isOrbiting = spatialPanner.orbit;
+    final distance = spatialPanner.distance;
+    final isAtCenter = distance < 0.015 && !isOrbiting;
 
     return DspSubCard(
       icon: Icons.radar,
@@ -102,10 +164,7 @@ class SpatialPannerPanel extends StatelessWidget {
         children: [
           Center(
             child: ConstrainedBox(
-              constraints: const BoxConstraints(
-                maxWidth: maxStageExtent,
-                maxHeight: maxStageExtent,
-              ),
+              constraints: const BoxConstraints(maxWidth: maxStageExtent),
               child: AspectRatio(
                 aspectRatio: 1.0,
                 child: Builder(
@@ -140,6 +199,8 @@ class SpatialPannerPanel extends StatelessWidget {
                             x: spatialPanner.x,
                             y: spatialPanner.y,
                             enabled: isEnabled,
+                            orbit: isOrbiting,
+                            orbitRadius: distance,
                             accentColor: StudioColors.accentEmerald,
                             radiusFactor: stageRadiusFactor,
                           ),
@@ -151,7 +212,6 @@ class SpatialPannerPanel extends StatelessWidget {
               ),
             ),
           ),
-
           const SizedBox(height: 6),
           SizedBox(
             width: double.infinity,
@@ -172,52 +232,26 @@ class SpatialPannerPanel extends StatelessWidget {
                         : StudioColors.textMuted,
                   ),
                 ),
-                InkWell(
-                  key: const Key('spatial_panner_reset_button'),
-                  onTap: onReset,
-                  borderRadius: BorderRadius.circular(14),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 4,
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    _buildFooterPill(
+                      key: const Key('spatial_panner_reset_button'),
+                      icon: Icons.center_focus_strong,
+                      label: 'Center',
+                      highlighted: !isAtCenter,
+                      onTap: onReset,
                     ),
-                    decoration: BoxDecoration(
-                      color: isAtCenter
-                          ? const Color(0xFF0C1424)
-                          : StudioColors.accentEmerald.withValues(alpha: 0.14),
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(
-                        color: isAtCenter
-                            ? StudioColors.cardBorder
-                            : StudioColors.accentEmerald.withValues(
-                                alpha: 0.55,
-                              ),
-                      ),
+                    _buildFooterPill(
+                      key: const Key('spatial_panner_orbit_button'),
+                      icon: Icons.autorenew,
+                      label: 'Orbit',
+                      highlighted: isOrbiting,
+                      onTap: () => onToggleOrbit(!isOrbiting),
                     ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          Icons.center_focus_strong,
-                          size: 12,
-                          color: isAtCenter
-                              ? StudioColors.textMuted
-                              : StudioColors.accentEmerald,
-                        ),
-                        const SizedBox(width: 4),
-                        Text(
-                          'Center',
-                          style: TextStyle(
-                            fontSize: 9.5,
-                            fontWeight: FontWeight.w700,
-                            color: isAtCenter
-                                ? StudioColors.textSecondary
-                                : StudioColors.accentEmerald,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
+                  ],
                 ),
               ],
             ),
@@ -229,7 +263,8 @@ class SpatialPannerPanel extends StatelessWidget {
 }
 
 /// Custom painter rendering the circular 360° sound stage, central listener node,
-/// cardinal orientation labels, acoustic azimuth beam, and draggable source orb.
+/// cardinal orientation labels, optional orbital ring highlight, acoustic azimuth beam,
+/// and draggable source orb.
 class _SpatialPannerPainter extends CustomPainter {
   /// Normalized horizontal coordinate (`-1.0` left to `+1.0` right).
   final double x;
@@ -239,6 +274,12 @@ class _SpatialPannerPainter extends CustomPainter {
 
   /// Whether the spatial panner stage is enabled.
   final bool enabled;
+
+  /// Whether circular Orbit mode is actively running.
+  final bool orbit;
+
+  /// Normalized orbital radius (`0.0..=1.0`).
+  final double orbitRadius;
 
   /// Accent color for the active circle boundary, acoustic beam, and source orb.
   final Color accentColor;
@@ -250,6 +291,8 @@ class _SpatialPannerPainter extends CustomPainter {
     required this.x,
     required this.y,
     required this.enabled,
+    required this.orbit,
+    required this.orbitRadius,
     required this.accentColor,
     required this.radiusFactor,
   });
@@ -280,6 +323,14 @@ class _SpatialPannerPainter extends CustomPainter {
       ..strokeWidth = 1.0;
     canvas.drawCircle(center, radius * 0.33, innerRingPaint);
     canvas.drawCircle(center, radius * 0.66, innerRingPaint);
+
+    if (enabled && orbit && orbitRadius > 0.0) {
+      final activeOrbitPaint = Paint()
+        ..color = accentColor.withValues(alpha: 0.42)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.4;
+      canvas.drawCircle(center, radius * orbitRadius, activeOrbitPaint);
+    }
 
     final outerRingPaint = Paint()
       ..color = enabled
@@ -401,12 +452,14 @@ class _SpatialPannerPainter extends CustomPainter {
     return oldDelegate.x != x ||
         oldDelegate.y != y ||
         oldDelegate.enabled != enabled ||
+        oldDelegate.orbit != orbit ||
+        oldDelegate.orbitRadius != orbitRadius ||
         oldDelegate.accentColor != accentColor ||
         oldDelegate.radiusFactor != radiusFactor;
   }
 }
 
-/// Callback stub for [spatialPannerPanelPreview].
+/// Position callback stub for [spatialPannerPanelPreview].
 void _noopPositionChanged(double _, double _) {}
 
 /// Preview rendering [SpatialPannerPanel] with an active front-right stage position.
@@ -416,6 +469,7 @@ Widget spatialPannerPanelPreview() {
     spatialPanner: SpatialPanner(enabled: true, x: 0.52, y: 0.64),
     onToggle: StudioPreviewData.noopBool,
     onPositionChanged: _noopPositionChanged,
+    onToggleOrbit: StudioPreviewData.noopBool,
     onReset: StudioPreviewData.noopVoid,
   );
 }

@@ -4,7 +4,7 @@ import '../../console/controllers/audio_engine_controller.dart';
 import 'spatial_panner_panel.dart';
 
 /// Controller-bound sub-card wiring [AudioEngineController] 2D circular
-/// **Spatial Panner** state and position/toggle setters into [SpatialPannerPanel].
+/// **Spatial Panner** stream state and action setters into [SpatialPannerPanel].
 class SpatialPannerSubCard extends StatelessWidget {
   /// Controller providing Spatial Panner state streams and real-time RPCs.
   final AudioEngineController controller;
@@ -21,6 +21,7 @@ class SpatialPannerSubCard extends StatelessWidget {
           spatialPanner: controller.spatialPanner,
           onToggle: controller.toggleSpatialPanner,
           onPositionChanged: controller.setSpatialPannerPosition,
+          onToggleOrbit: controller.setSpatialPannerOrbit,
           onReset: controller.resetSpatialPannerPosition,
         );
       },

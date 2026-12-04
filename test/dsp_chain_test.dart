@@ -118,6 +118,39 @@ void main() {
       final moved = SpatialPanner.center.copyWith(x: -1.0, y: 0.0);
       expect(moved.enabled, isTrue);
       expect(moved.azimuthDegrees, closeTo(-90.0, 1e-4));
+
+      // Orbit mode center-escape & ring preservation
+      final orbitFromCenter = SpatialPanner.clamped(
+        enabled: true,
+        x: 0.0,
+        y: 0.0,
+        orbit: true,
+      );
+      expect(orbitFromCenter.orbit, isTrue);
+      expect(orbitFromCenter.x, equals(0.0));
+      expect(
+        orbitFromCenter.y,
+        closeTo(SpatialPanner.orbitDefaultRadius, 1e-6),
+      );
+
+      final orbitNearCenter = SpatialPanner.clamped(
+        enabled: true,
+        x: 0.06,
+        y: 0.08,
+        orbit: true,
+      );
+      expect(
+        orbitNearCenter.distance,
+        closeTo(SpatialPanner.orbitDefaultRadius, 1e-6),
+      );
+
+      final orbitOuter = SpatialPanner.clamped(
+        enabled: true,
+        x: 1.0,
+        y: 0.0,
+        orbit: true,
+      );
+      expect(orbitOuter.distance, closeTo(1.0, 1e-6));
     });
   });
 
@@ -486,6 +519,41 @@ void main() {
       // Master volume and balance MUST remain completely untouched
       expect(player.state.volume, closeTo(1.0, 1e-4));
       expect(player.state.balance, closeTo(0.0, 1e-4));
+
+      // Orbit from center transports to r == 0.66 and Rust streams advancing positions
+      await performAndAwaitStream<void, SpatialPanner>(
+        action: () => player.action.setSpatialPanner(
+          const SpatialPanner(enabled: true, x: 0.0, y: 0.0, orbit: true),
+        ),
+        stream: player.stream.spatialPanner,
+        predicate: (sp) => sp.enabled && sp.orbit,
+      );
+      expect(player.state.spatialPanner.orbit, isTrue);
+      expect(
+        player.state.spatialPanner.distance,
+        closeTo(SpatialPanner.orbitDefaultRadius, 1e-3),
+      );
+
+      final rotated = await awaitStateOrStream<SpatialPanner>(
+        stream: player.stream.spatialPanner,
+        current: () => player.state.spatialPanner,
+        predicate: (sp) => sp.enabled && sp.orbit && sp.x > 0.12,
+      );
+      expect(
+        rotated.distance,
+        closeTo(SpatialPanner.orbitDefaultRadius, 2e-2),
+      );
+      expect(player.state.volume, closeTo(1.0, 1e-4));
+      expect(player.state.balance, closeTo(0.0, 1e-4));
+
+      await performAndAwaitStream<void, SpatialPanner>(
+        action: () => player.action.setSpatialPanner(
+          player.state.spatialPanner.copyWith(orbit: false),
+        ),
+        stream: player.stream.spatialPanner,
+        predicate: (sp) => !sp.orbit,
+      );
+      expect(player.state.spatialPanner.orbit, isFalse);
 
       await performAndAwaitStream<void, SpatialPanner>(
         action: () => player.action.setSpatialPanner(SpatialPanner.off),

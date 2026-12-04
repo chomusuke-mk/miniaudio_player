@@ -2605,17 +2605,30 @@ class RustSpatialPannerConfig {
   /// Sagittal normalized coordinate (`-1.0` Back to `+1.0` Front).
   final double y;
 
+  /// Whether the sound source revolves automatically at a constant speed along a circumference.
+  final bool orbit;
+
+  /// Constant orbital angular speed in radians per second (`π/4 rad/s` clockwise by default).
+  final double orbitSpeed;
+
   const RustSpatialPannerConfig({
     required this.enabled,
     required this.x,
     required this.y,
+    required this.orbit,
+    required this.orbitSpeed,
   });
 
   static Future<RustSpatialPannerConfig> default_() =>
       RustLib.instance.api.crateApiTypesRustSpatialPannerConfigDefault();
 
   @override
-  int get hashCode => enabled.hashCode ^ x.hashCode ^ y.hashCode;
+  int get hashCode =>
+      enabled.hashCode ^
+      x.hashCode ^
+      y.hashCode ^
+      orbit.hashCode ^
+      orbitSpeed.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -2624,7 +2637,9 @@ class RustSpatialPannerConfig {
           runtimeType == other.runtimeType &&
           enabled == other.enabled &&
           x == other.x &&
-          y == other.y;
+          y == other.y &&
+          orbit == other.orbit &&
+          orbitSpeed == other.orbitSpeed;
 }
 
 /// Three-dimensional Cartesian coordinate vector used in 3D spatial audio calculations.

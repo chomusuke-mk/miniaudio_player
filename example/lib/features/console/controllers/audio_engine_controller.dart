@@ -584,6 +584,9 @@ class AudioEngineController extends ChangeNotifier {
   /// Optimistic local override for [spatialPanner].
   SpatialPanner? _spatialPannerOverride;
 
+  /// Last [SpatialPanner] snapshot pushed to [_spatialPannerNotifier].
+  SpatialPanner? _lastNotifiedSpatialPanner;
+
   /// Current 2D circular Spatial Panner configuration.
   SpatialPanner get spatialPanner =>
       _spatialPannerOverride ?? engine.state.spatialPanner;
@@ -1032,9 +1035,19 @@ class AudioEngineController extends ChangeNotifier {
       a.minSilenceDuration == b.minSilenceDuration &&
       a.padding == b.padding;
 
+  /// Whether [_bindSubscriptions] has already attached engine stream listeners.
+  bool _subscriptionsBound = false;
+
+  /// Attaches engine event stream subscriptions in unit/widget tests without loading audio fixtures.
+  @visibleForTesting
+  void bindSubscriptionsForTesting() => _bindSubscriptions();
+
   /// Subscribes to all relevant [engine] streams and routes state changes to
   /// their scoped domain notifiers.
   void _bindSubscriptions() {
+    if (_subscriptionsBound) return;
+    _subscriptionsBound = true;
+    _lastNotifiedSpatialPanner = spatialPanner;
     _subscriptions.add(
       engine.stream.currentItem.listen((item) {
         final prevWaveform = _waveformPoints;
@@ -1295,13 +1308,15 @@ class AudioEngineController extends ChangeNotifier {
       }),
     );
     _subscriptions.add(
-      engine.stream.spatialPanner.listen((_) {
-        _onStreamOverrideSync(
-          rpcKey: 'spatialPanner',
-          domain: _spatialPannerNotifier,
-          readDisplayed: () => spatialPanner,
-          clearOverride: () => _spatialPannerOverride = null,
-        );
+      engine.stream.spatialPanner.listen((sp) {
+        if (_isRpcActive('spatialPanner')) return;
+        _spatialPannerOverride = null;
+        if (_lastNotifiedSpatialPanner != sp) {
+          _lastNotifiedSpatialPanner = sp;
+          _notifyDomain(_spatialPannerNotifier);
+        } else if (hasListeners) {
+          super.notifyListeners();
+        }
       }),
     );
     _subscriptions.add(
@@ -1873,16 +1888,24 @@ class AudioEngineController extends ChangeNotifier {
       enabled: sp.enabled,
       x: sp.x,
       y: sp.y,
+      orbit: sp.orbit,
+      orbitSpeed: sp.orbitSpeed,
     );
     return _setOptimisticScalar(
       rpcKey: 'spatialPanner',
       domain: _spatialPannerNotifier,
-      applyOverride: () => _spatialPannerOverride = clamped,
+      applyOverride: () {
+        _spatialPannerOverride = clamped;
+        _lastNotifiedSpatialPanner = clamped;
+      },
       send: () => engine.action.setSpatialPanner(_spatialPannerOverride ?? clamped),
       onSettled: () {
-        if (_spatialPannerOverride != null &&
-            engine.state.spatialPanner == _spatialPannerOverride) {
+        final ov = _spatialPannerOverride;
+        if (ov == null) return;
+        final st = engine.state.spatialPanner;
+        if (st == ov || (ov.orbit && st.orbit && st.enabled == ov.enabled)) {
           _spatialPannerOverride = null;
+          _lastNotifiedSpatialPanner = st;
         }
       },
     );
@@ -1896,12 +1919,15 @@ class AudioEngineController extends ChangeNotifier {
     return setSpatialPanner(spatialPanner.copyWith(enabled: enabled));
   }
 
-  /// Sets the 2D circular Spatial Panner source position to normalized ([x], [y]).
+  /// Sets the 2D circular Spatial Panner source position to normalized ([x], [y])
+  /// and cancels automatic orbit so manual placement takes control.
   Future<void> setSpatialPannerPosition(double x, double y) {
     final next = SpatialPanner.clamped(
       enabled: spatialPanner.enabled,
       x: x,
       y: y,
+      orbit: false,
+      orbitSpeed: spatialPanner.orbitSpeed,
     );
     MapLogger.debug(
       '[DSP:SPATIAL_PANNER] Position set to (${next.x.toStringAsFixed(2)}, ${next.y.toStringAsFixed(2)})',
@@ -1909,10 +1935,30 @@ class AudioEngineController extends ChangeNotifier {
     return setSpatialPanner(next);
   }
 
-  /// Resets the Spatial Panner audio source back to listener origin `(0.0, 0.0)`.
+  /// Toggles automatic constant-speed circular **Orbit** mode in the native Rust engine
+  /// according to [enabled], letting Rust stream live rotated positions back to the UI.
+  Future<void> setSpatialPannerOrbit(bool enabled) {
+    final next = SpatialPanner.clamped(
+      enabled: spatialPanner.enabled,
+      x: spatialPanner.x,
+      y: spatialPanner.y,
+      orbit: enabled,
+      orbitSpeed: spatialPanner.orbitSpeed,
+    );
+    MapLogger.info(
+      '[DSP:SPATIAL_PANNER] Orbit ${enabled ? "ENABLED" : "DISABLED"} at '
+      '(${next.x.toStringAsFixed(2)}, ${next.y.toStringAsFixed(2)})',
+    );
+    return setSpatialPanner(next);
+  }
+
+  /// Resets the Spatial Panner audio source back to listener origin `(0.0, 0.0)`
+  /// and stops any active orbital rotation.
   Future<void> resetSpatialPannerPosition() {
     MapLogger.debug('[DSP:SPATIAL_PANNER] Position reset to listener center');
-    return setSpatialPanner(spatialPanner.copyWith(x: 0.0, y: 0.0));
+    return setSpatialPanner(
+      spatialPanner.copyWith(x: 0.0, y: 0.0, orbit: false),
+    );
   }
 
   /// Sets the stereo left-right [balance] (`-1.0` to `1.0`).

@@ -7235,10 +7235,14 @@ impl SseDecode for crate::api::types::RustSpatialPannerConfig {
         let mut var_enabled = <bool>::sse_decode(deserializer);
         let mut var_x = <f32>::sse_decode(deserializer);
         let mut var_y = <f32>::sse_decode(deserializer);
+        let mut var_orbit = <bool>::sse_decode(deserializer);
+        let mut var_orbitSpeed = <f32>::sse_decode(deserializer);
         return crate::api::types::RustSpatialPannerConfig {
             enabled: var_enabled,
             x: var_x,
             y: var_y,
+            orbit: var_orbit,
+            orbit_speed: var_orbitSpeed,
         };
     }
 }
@@ -9363,6 +9367,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::RustSpatialPannerConfi
             self.enabled.into_into_dart().into_dart(),
             self.x.into_into_dart().into_dart(),
             self.y.into_into_dart().into_dart(),
+            self.orbit.into_into_dart().into_dart(),
+            self.orbit_speed.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -10745,6 +10751,8 @@ impl SseEncode for crate::api::types::RustSpatialPannerConfig {
         <bool>::sse_encode(self.enabled, serializer);
         <f32>::sse_encode(self.x, serializer);
         <f32>::sse_encode(self.y, serializer);
+        <bool>::sse_encode(self.orbit, serializer);
+        <f32>::sse_encode(self.orbit_speed, serializer);
     }
 }
 

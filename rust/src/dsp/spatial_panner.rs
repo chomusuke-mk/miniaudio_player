@@ -9,7 +9,7 @@
 //! - Gentle calibrated distance & rear attenuation
 //! - Smooth parameter interpolation, dormancy tracking, and bit-exact bypass when disabled
 
-use std::f32::consts::{FRAC_PI_4, PI, SQRT_2};
+use std::f32::consts::{FRAC_PI_4, PI, SQRT_2, TAU};
 
 /// Maximum circular delay buffer length in samples per channel (power of two).
 ///
@@ -28,6 +28,18 @@ const SMOOTH_TIME_SEC: f32 = 0.015;
 /// Extra tail frames retained after signal drops to silence before declaring dormancy.
 const DORMANCY_TAIL_MARGIN: usize = 64;
 
+/// Stride in audio frames between successive orbital target recalculations (`~0.67 ms` at 48 kHz).
+const ORBIT_UPDATE_STRIDE: usize = 32;
+
+/// Normalized radial threshold below which enabling **Orbit** transports out of the listener center.
+pub const ORBIT_CENTER_THRESHOLD: f32 = 0.20;
+
+/// Radius of the inner-outer reference circumference used when starting **Orbit** from the center.
+pub const ORBIT_DEFAULT_RADIUS: f32 = 0.66;
+
+/// Default constant clockwise orbital angular speed (`π/4 rad/s` = 45°/s, 8 s per revolution).
+pub const DEFAULT_ORBIT_SPEED_RAD_PER_SEC: f32 = FRAC_PI_4;
+
 /// Configuration parameters for the 2D circular [`SpatialPanner`] stage.
 ///
 /// Uses a listener-centered coordinate system constrained to the unit disk `x^2 + y^2 <= 1.0`:
@@ -41,6 +53,10 @@ pub struct SpatialPannerConfig {
     pub x: f32,
     /// Sagittal normalized coordinate (`-1.0` Back to `+1.0` Front).
     pub y: f32,
+    /// Whether the audio source revolves automatically at a constant speed along a circumference.
+    pub orbit: bool,
+    /// Constant angular speed in radians per second (clockwise from Front when positive).
+    pub orbit_speed: f32,
 }
 
 impl Default for SpatialPannerConfig {
@@ -50,13 +66,17 @@ impl Default for SpatialPannerConfig {
             enabled: false,
             x: 0.0,
             y: 0.0,
+            orbit: false,
+            orbit_speed: DEFAULT_ORBIT_SPEED_RAD_PER_SEC,
         }
     }
 }
 
 impl SpatialPannerConfig {
-    /// Returns a copy with non-finite coordinates reset to `0.0` and points outside the unit
-    /// circle `hypot(x, y) > 1.0` projected radially back onto the circumference.
+    /// Returns a sanitized copy with non-finite values normalized, coordinates clamped inside the
+    /// unit circle (`hypot(x, y) <= 1.0`), `orbit_speed` bounded to `[0.05, TAU]` (preserving sign),
+    /// and points within [`ORBIT_CENTER_THRESHOLD`] transported onto [`ORBIT_DEFAULT_RADIUS`] when
+    /// `orbit` is enabled.
     #[must_use]
     pub fn sanitized(self) -> Self {
         let mut x = if self.x.is_finite() { self.x } else { 0.0 };
@@ -67,10 +87,30 @@ impl SpatialPannerConfig {
             x *= inv_r;
             y *= inv_r;
         }
+        let orbit_speed = if !self.orbit_speed.is_finite() || self.orbit_speed.abs() < 1e-4 {
+            DEFAULT_ORBIT_SPEED_RAD_PER_SEC
+        } else {
+            self.orbit_speed.signum() * self.orbit_speed.abs().clamp(0.05, TAU)
+        };
+        if self.orbit {
+            let r = (x * x + y * y).sqrt();
+            if r < ORBIT_CENTER_THRESHOLD {
+                if r > 1e-4 {
+                    let scale = ORBIT_DEFAULT_RADIUS / r;
+                    x *= scale;
+                    y *= scale;
+                } else {
+                    x = 0.0;
+                    y = ORBIT_DEFAULT_RADIUS;
+                }
+            }
+        }
         Self {
             enabled: self.enabled,
             x,
             y,
+            orbit: self.orbit,
+            orbit_speed,
         }
     }
 }
@@ -132,6 +172,17 @@ pub struct SpatialPanner {
 
     /// Remaining tail frames before delay lines and filters are considered dormant.
     tail_remaining: usize,
+
+    /// Fixed radial distance preserved during orbital rotation.
+    orbit_radius: f32,
+    /// Current clockwise orbital azimuth angle in radians (`0` = Front).
+    orbit_angle: f32,
+    /// Live instantaneous source X coordinate (matches `config.x` unless orbiting).
+    live_x: f32,
+    /// Live instantaneous source Y coordinate (matches `config.y` unless orbiting).
+    live_y: f32,
+    /// Audio frames accumulated since the last orbital target update.
+    orbit_frame_accum: usize,
 }
 
 impl SpatialPanner {
@@ -142,6 +193,10 @@ impl SpatialPanner {
     pub fn new(sample_rate: u32, config: SpatialPannerConfig) -> Self {
         let sr = sample_rate.clamp(2000, 384000);
         let sanitized = config.sanitized();
+        let orbit_radius = (sanitized.x * sanitized.x + sanitized.y * sanitized.y)
+            .sqrt()
+            .clamp(0.0, 1.0);
+        let orbit_angle = sanitized.x.atan2(sanitized.y);
         let mut panner = Self {
             config: sanitized,
             sample_rate: sr,
@@ -168,8 +223,13 @@ impl SpatialPanner {
             cur_alpha_r: 1.0,
             target_alpha_r: 1.0,
             tail_remaining: 0,
+            orbit_radius,
+            orbit_angle,
+            live_x: sanitized.x,
+            live_y: sanitized.y,
+            orbit_frame_accum: 0,
         };
-        panner.recompute_targets();
+        panner.recompute_targets_for(panner.live_x, panner.live_y);
         panner.snap_to_targets();
         panner
     }
@@ -178,6 +238,43 @@ impl SpatialPanner {
     #[inline]
     pub fn config(&self) -> SpatialPannerConfig {
         self.config
+    }
+
+    /// Returns the live normalized `(x, y)` coordinates of the sound source
+    /// (which advance smoothly around the orbit circle while orbiting).
+    #[inline]
+    pub fn current_position(&self) -> (f32, f32) {
+        (self.live_x, self.live_y)
+    }
+
+    /// Returns `true` when circular Orbit motion is actively advancing.
+    #[inline]
+    pub fn is_orbiting(&self) -> bool {
+        self.config.enabled && self.config.orbit && self.orbit_radius > 1e-4
+    }
+
+    /// Returns the active [`SpatialPannerConfig`] populated with live orbiting coordinates `(live_x, live_y)`.
+    #[inline]
+    pub fn live_config(&self) -> SpatialPannerConfig {
+        SpatialPannerConfig {
+            enabled: self.config.enabled,
+            x: self.live_x,
+            y: self.live_y,
+            orbit: self.config.orbit,
+            orbit_speed: self.config.orbit_speed,
+        }
+    }
+
+    /// Advances orbital coordinates across `frames` of silent/dormant audio clock ticks so
+    /// UI telemetry stays locked to the audio clock even while paused or silent.
+    pub fn advance_orbit_idle(&mut self, frames: usize) {
+        if !self.is_orbiting() || frames == 0 {
+            return;
+        }
+        self.advance_orbit(frames);
+        if self.tail_remaining == 0 {
+            self.snap_geometry_to_targets();
+        }
     }
 
     /// Updates `config` (clamping coordinates inside the unit circle) and recomputes targets.
@@ -192,7 +289,14 @@ impl SpatialPanner {
         }
         let was_bypass_dormant = !self.config.enabled && self.cur_wet < 1e-5 && self.tail_remaining == 0;
         self.config = sanitized;
-        self.recompute_targets();
+        self.orbit_radius = (sanitized.x * sanitized.x + sanitized.y * sanitized.y)
+            .sqrt()
+            .clamp(0.0, 1.0);
+        self.orbit_angle = sanitized.x.atan2(sanitized.y);
+        self.live_x = sanitized.x;
+        self.live_y = sanitized.y;
+        self.orbit_frame_accum = 0;
+        self.recompute_targets_for(self.live_x, self.live_y);
         if was_bypass_dormant && sanitized.enabled {
             self.snap_geometry_to_targets();
             self.target_wet = 1.0;
@@ -206,7 +310,7 @@ impl SpatialPanner {
             self.sample_rate = sr;
             self.smooth_coeff = compute_smooth_coeff(sr);
             self.reset();
-            self.recompute_targets();
+            self.recompute_targets_for(self.live_x, self.live_y);
             self.snap_to_targets();
         }
     }
@@ -246,9 +350,18 @@ impl SpatialPanner {
         let frame_count = samples.len() / channels;
         let coeff = self.smooth_coeff;
         let max_tail = self.max_tail_frames();
+        let orbit_active = self.config.enabled && self.config.orbit && self.orbit_radius > 1e-4;
 
         if channels == 1 {
             for sample in samples.iter_mut().take(frame_count) {
+                if orbit_active {
+                    self.orbit_frame_accum += 1;
+                    if self.orbit_frame_accum >= ORBIT_UPDATE_STRIDE {
+                        let elapsed_frames = self.orbit_frame_accum;
+                        self.orbit_frame_accum = 0;
+                        self.advance_orbit(elapsed_frames);
+                    }
+                }
                 self.advance_smoothing(coeff);
                 let in_s = *sample;
                 if in_s.abs() > 1e-6 {
@@ -265,6 +378,14 @@ impl SpatialPanner {
             }
         } else {
             for f in 0..frame_count {
+                if orbit_active {
+                    self.orbit_frame_accum += 1;
+                    if self.orbit_frame_accum >= ORBIT_UPDATE_STRIDE {
+                        let elapsed_frames = self.orbit_frame_accum;
+                        self.orbit_frame_accum = 0;
+                        self.advance_orbit(elapsed_frames);
+                    }
+                }
                 let idx = f * channels;
                 self.advance_smoothing(coeff);
 
@@ -301,6 +422,12 @@ impl SpatialPanner {
             }
         }
 
+        if orbit_active && self.orbit_frame_accum > 0 {
+            let elapsed_frames = self.orbit_frame_accum;
+            self.orbit_frame_accum = 0;
+            self.advance_orbit(elapsed_frames);
+        }
+
         // Anti-denormal flush
         if self.lp_l.abs() < 1e-20 {
             self.lp_l = 0.0;
@@ -322,17 +449,34 @@ impl SpatialPanner {
         }
     }
 
-    /// Recomputes target acoustic parameters from sanitized [`Self::config`].
-    fn recompute_targets(&mut self) {
-        let cfg = self.config.sanitized();
-        self.config = cfg;
+    /// Advances the active circular orbit by `frames` samples at the configured constant angular speed.
+    fn advance_orbit(&mut self, frames: usize) {
+        if !self.config.enabled || !self.config.orbit || frames == 0 {
+            return;
+        }
+        let dt = frames as f32 / self.sample_rate as f32;
+        self.orbit_angle = (self.orbit_angle + self.config.orbit_speed * dt).rem_euclid(TAU);
+        self.live_x = self.orbit_radius * self.orbit_angle.sin();
+        self.live_y = self.orbit_radius * self.orbit_angle.cos();
+        self.recompute_targets_for(self.live_x, self.live_y);
+    }
 
-        let x = cfg.x;
-        let y = cfg.y;
+    /// Recomputes target acoustic parameters for normalized coordinates `(x, y)`.
+    fn recompute_targets_for(&mut self, x: f32, y: f32) {
+        let mut cx = if x.is_finite() { x } else { 0.0 };
+        let mut cy = if y.is_finite() { y } else { 0.0 };
+        let r_sq = cx * cx + cy * cy;
+        if r_sq > 1.0 {
+            let inv_r = 1.0 / r_sq.sqrt();
+            cx *= inv_r;
+            cy *= inv_r;
+        }
+        let x = cx;
+        let y = cy;
         let r = (x * x + y * y).sqrt().clamp(0.0, 1.0);
         let rear = (-y).max(0.0);
 
-        self.target_wet = if cfg.enabled { 1.0 } else { 0.0 };
+        self.target_wet = if self.config.enabled { 1.0 } else { 0.0 };
         self.target_focus = r;
 
         // Distance attenuation (1.0 at center -> ~0.625 at outer circumference) + rear warmth.
@@ -456,6 +600,7 @@ mod tests {
             enabled: true,
             x: 3.0,
             y: -4.0,
+            ..Default::default()
         }
         .sanitized();
         assert!(clamped.enabled);
@@ -467,10 +612,13 @@ mod tests {
             enabled: true,
             x: f32::NAN,
             y: f32::INFINITY,
+            orbit: false,
+            orbit_speed: f32::NAN,
         }
         .sanitized();
         assert_eq!(nan_safe.x, 0.0);
         assert_eq!(nan_safe.y, 0.0);
+        assert!((nan_safe.orbit_speed - DEFAULT_ORBIT_SPEED_RAD_PER_SEC).abs() < 1e-6);
     }
 
     #[test]
@@ -491,6 +639,7 @@ mod tests {
                 enabled: true,
                 x: 0.0,
                 y: 0.0,
+                ..Default::default()
             },
         );
         let original: Vec<f32> = (0..256)
@@ -519,6 +668,7 @@ mod tests {
                 enabled: true,
                 x: 1.0,
                 y: 0.0,
+                ..Default::default()
             },
         );
         let mut right_impulse = vec![0.0_f32; frames * 2];
@@ -555,6 +705,7 @@ mod tests {
                 enabled: true,
                 x: -1.0,
                 y: 0.0,
+                ..Default::default()
             },
         );
         let mut left_impulse = vec![0.0_f32; frames * 2];
@@ -585,6 +736,7 @@ mod tests {
                 enabled: true,
                 x: 0.0,
                 y: 1.0,
+                ..Default::default()
             },
         );
         let mut rear_panner = SpatialPanner::new(
@@ -593,6 +745,7 @@ mod tests {
                 enabled: true,
                 x: 0.0,
                 y: -1.0,
+                ..Default::default()
             },
         );
 
@@ -627,6 +780,7 @@ mod tests {
                     enabled: true,
                     x: 0.0,
                     y,
+                    ..Default::default()
                 },
             );
             let mut buf = tone.clone();
@@ -649,6 +803,7 @@ mod tests {
                 enabled: true,
                 x: -1.0,
                 y: 0.2,
+                ..Default::default()
             },
         );
         let mut prev_l = 0.0_f32;
@@ -661,18 +816,21 @@ mod tests {
                     enabled: true,
                     x: 1.0,
                     y: -0.5,
+                    ..Default::default()
                 });
             } else if block == 16 {
                 panner.set_config(SpatialPannerConfig {
                     enabled: false,
                     x: 1.0,
                     y: -0.5,
+                    ..Default::default()
                 });
             } else if block == 24 {
                 panner.set_config(SpatialPannerConfig {
                     enabled: true,
                     x: -0.6,
                     y: 0.8,
+                    ..Default::default()
                 });
             }
 
@@ -701,5 +859,138 @@ mod tests {
                 prev_r = r;
             }
         }
+    }
+
+    #[test]
+    fn orbit_from_center_and_near_center_transports_to_066_ring() {
+        let from_origin = SpatialPannerConfig {
+            enabled: true,
+            x: 0.0,
+            y: 0.0,
+            orbit: true,
+            orbit_speed: DEFAULT_ORBIT_SPEED_RAD_PER_SEC,
+        }
+        .sanitized();
+        assert!((from_origin.x - 0.0).abs() < 1e-6);
+        assert!((from_origin.y - ORBIT_DEFAULT_RADIUS).abs() < 1e-6);
+
+        let near_center = SpatialPannerConfig {
+            enabled: true,
+            x: 0.06,
+            y: 0.08,
+            orbit: true,
+            orbit_speed: DEFAULT_ORBIT_SPEED_RAD_PER_SEC,
+        }
+        .sanitized();
+        let r = (near_center.x * near_center.x + near_center.y * near_center.y).sqrt();
+        assert!((r - ORBIT_DEFAULT_RADIUS).abs() < 1e-5);
+        assert!(near_center.x > 0.0 && near_center.y > 0.0);
+        // Angle preserved along (0.6, 0.8) direction
+        assert!((near_center.x / near_center.y - 0.75).abs() < 1e-4);
+    }
+
+    #[test]
+    fn orbit_from_mid_and_outer_circumference_preserves_radius() {
+        let mid_ring = SpatialPannerConfig {
+            enabled: true,
+            x: -0.45,
+            y: 0.0,
+            orbit: true,
+            orbit_speed: DEFAULT_ORBIT_SPEED_RAD_PER_SEC,
+        }
+        .sanitized();
+        assert!((mid_ring.x + 0.45).abs() < 1e-6);
+        assert!(mid_ring.y.abs() < 1e-6);
+
+        let outer_ring = SpatialPannerConfig {
+            enabled: true,
+            x: 0.0,
+            y: -1.0,
+            orbit: true,
+            orbit_speed: DEFAULT_ORBIT_SPEED_RAD_PER_SEC,
+        }
+        .sanitized();
+        assert!(outer_ring.x.abs() < 1e-6);
+        assert!((outer_ring.y + 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn orbit_revolves_at_constant_speed_across_quadrants() {
+        let sr = 48000_usize;
+        let mut panner = SpatialPanner::new(
+            sr as u32,
+            SpatialPannerConfig {
+                enabled: true,
+                x: 0.0,
+                y: 0.0,
+                orbit: true,
+                orbit_speed: DEFAULT_ORBIT_SPEED_RAD_PER_SEC,
+            },
+        );
+
+        let mut phase = 0usize;
+        let mut render_seconds = |seconds: usize| -> (Vec<f32>, Vec<f32>, (f32, f32)) {
+            let block_frames = 512;
+            let total_frames = sr * seconds;
+            let mut last_l = Vec::new();
+            let mut last_r = Vec::new();
+            for offset in (0..total_frames).step_by(block_frames) {
+                let count = block_frames.min(total_frames - offset);
+                let mut buf = vec![0.0_f32; count * 2];
+                for f in 0..count {
+                    let s = (2.0 * PI * 440.0 * phase as f32 / sr as f32).sin() * 0.5;
+                    buf[f * 2] = s;
+                    buf[f * 2 + 1] = s;
+                    phase += 1;
+                }
+                panner.process_frames(&mut buf, 2);
+                if offset + count >= total_frames {
+                    last_l = buf.iter().step_by(2).copied().collect();
+                    last_r = buf.iter().skip(1).step_by(2).copied().collect();
+                }
+            }
+            (last_l, last_r, panner.current_position())
+        };
+
+        // At pi/4 rad/s, 2 seconds rotates +90 deg clockwise -> (+0.66, 0.0) (Right)
+        let (l_right, r_right, (x1, y1)) = render_seconds(2);
+        assert!((x1 - ORBIT_DEFAULT_RADIUS).abs() < 0.02);
+        assert!(y1.abs() < 0.02);
+        assert!(((x1 * x1 + y1 * y1).sqrt() - ORBIT_DEFAULT_RADIUS).abs() < 1e-4);
+        assert!(rms(&r_right) > rms(&l_right) * 2.0);
+
+        // 4 more seconds (total 6s = 270 deg) rotates to (-0.66, 0.0) (Left)
+        let (l_left, r_left, (x2, y2)) = render_seconds(4);
+        assert!((x2 + ORBIT_DEFAULT_RADIUS).abs() < 0.02);
+        assert!(y2.abs() < 0.02);
+        assert!(((x2 * x2 + y2 * y2).sqrt() - ORBIT_DEFAULT_RADIUS).abs() < 1e-4);
+        assert!(rms(&l_left) > rms(&r_left) * 2.0);
+    }
+
+    #[test]
+    fn orbit_idle_advances_live_config_smoothly() {
+        let sr = 48000;
+        let mut panner = SpatialPanner::new(
+            sr,
+            SpatialPannerConfig {
+                enabled: true,
+                x: 0.0,
+                y: 0.0,
+                orbit: true,
+                orbit_speed: DEFAULT_ORBIT_SPEED_RAD_PER_SEC,
+            },
+        );
+        assert!(panner.is_dormant());
+        assert!(panner.is_orbiting());
+
+        // Advance 2 seconds idle -> should reach (+0.66, 0.0) while preserving radius & dormancy
+        for _ in 0..(sr * 2 / 480) {
+            panner.advance_orbit_idle(480);
+        }
+        let cfg = panner.live_config();
+        assert!(cfg.enabled && cfg.orbit);
+        assert!((cfg.x - ORBIT_DEFAULT_RADIUS).abs() < 0.02);
+        assert!(cfg.y.abs() < 0.02);
+        assert!(panner.is_dormant());
     }
 }

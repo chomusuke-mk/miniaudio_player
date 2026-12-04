@@ -1122,6 +1122,8 @@ class MiniaudioPlayer<T> {
           enabled: field0.enabled,
           x: field0.x,
           y: field0.y,
+          orbit: field0.orbit,
+          orbitSpeed: field0.orbitSpeed,
         );
         state._spatialPanner = sp;
         stream._spatialPannerController.add(sp);

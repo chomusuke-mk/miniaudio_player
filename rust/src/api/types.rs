@@ -360,7 +360,7 @@ impl From<RustCrossfeedConfig> for crate::dsp::crossfeed::CrossfeedConfig {
 }
 
 /// Configuration settings for the dedicated 2D circular music spatial panner stage.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RustSpatialPannerConfig {
     /// Whether circular spatial panning is actively applied.
     pub enabled: bool,
@@ -368,6 +368,22 @@ pub struct RustSpatialPannerConfig {
     pub x: f32,
     /// Sagittal normalized coordinate (`-1.0` Back to `+1.0` Front).
     pub y: f32,
+    /// Whether the sound source revolves automatically at a constant speed along a circumference.
+    pub orbit: bool,
+    /// Constant orbital angular speed in radians per second (`π/4 rad/s` clockwise by default).
+    pub orbit_speed: f32,
+}
+
+impl Default for RustSpatialPannerConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            x: 0.0,
+            y: 0.0,
+            orbit: false,
+            orbit_speed: crate::dsp::spatial_panner::DEFAULT_ORBIT_SPEED_RAD_PER_SEC,
+        }
+    }
 }
 
 impl From<crate::dsp::spatial_panner::SpatialPannerConfig> for RustSpatialPannerConfig {
@@ -376,6 +392,8 @@ impl From<crate::dsp::spatial_panner::SpatialPannerConfig> for RustSpatialPanner
             enabled: c.enabled,
             x: c.x,
             y: c.y,
+            orbit: c.orbit,
+            orbit_speed: c.orbit_speed,
         }
     }
 }
@@ -386,6 +404,8 @@ impl From<RustSpatialPannerConfig> for crate::dsp::spatial_panner::SpatialPanner
             enabled: c.enabled,
             x: c.x,
             y: c.y,
+            orbit: c.orbit,
+            orbit_speed: c.orbit_speed,
         }
     }
 }

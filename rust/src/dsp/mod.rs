@@ -37,5 +37,8 @@ pub use sonic::SonicStream;
 pub use spatial::{
     DistanceModel, SpatialEmitter, SpatialEvaluation, SpatialListener, SpatialProcessor, Vector3,
 };
-pub use spatial_panner::{SpatialPanner, SpatialPannerConfig};
+pub use spatial_panner::{
+    DEFAULT_ORBIT_SPEED_RAD_PER_SEC, ORBIT_CENTER_THRESHOLD, ORBIT_DEFAULT_RADIUS, SpatialPanner,
+    SpatialPannerConfig,
+};
 pub use visualizer::{Visualizer, VisualizerData};

@@ -92,6 +92,8 @@ struct ComplexTelemetryCache {
     audio_info: Option<RustAudioInfo>,
     /// Last emitted visualizer spectrum and loudness snapshot.
     visualizer: Option<RustVisualizerData>,
+    /// Last emitted spatial panner configuration and live orbital coordinates.
+    spatial_panner: Option<RustSpatialPannerConfig>,
 }
 
 /// Lock-free (for scalar fields) deduplication filter preventing redundant telemetry emissions.
@@ -279,6 +281,25 @@ impl AtomicTelemetryFilter {
                     true
                 }
             }
+            RustPlayerEvent::SpatialPanner(sp) => {
+                let mut complex = lock_unpoisoned(&self.complex);
+                let changed = match complex.spatial_panner {
+                    Some(prev) => {
+                        prev.enabled != sp.enabled
+                            || prev.orbit != sp.orbit
+                            || (prev.orbit_speed - sp.orbit_speed).abs() > 1e-4
+                            || (prev.x - sp.x).abs() > 1e-3
+                            || (prev.y - sp.y).abs() > 1e-3
+                    }
+                    None => true,
+                };
+                if changed {
+                    complex.spatial_panner = Some(*sp);
+                    true
+                } else {
+                    false
+                }
+            }
             _ => true,
         }
     }
@@ -310,6 +331,7 @@ fn is_coalescable_pending_event(event: &RustPlayerEvent) -> bool {
             | RustPlayerEvent::MicRmsLevel(_)
             | RustPlayerEvent::CurrentIndex(_)
             | RustPlayerEvent::ReplayGain(_)
+            | RustPlayerEvent::SpatialPanner(_)
             | RustPlayerEvent::ActiveVoices(_)
             | RustPlayerEvent::Outputs(_)
             | RustPlayerEvent::Inputs(_)
@@ -1082,6 +1104,7 @@ impl RustMiniaudioPlayer {
             } else {
                 None
             };
+            let sp_snap = worker_snapshots.spatial_panner();
 
             if !worker_snapshots.is_consistent_since(read_seq) {
                 if !edge_events.is_empty() {
@@ -1140,6 +1163,9 @@ impl RustMiniaudioPlayer {
                 tick_events.push(RustPlayerEvent::Visualizer(
                     RustVisualizerData::from(vis),
                 ));
+            }
+            if sp_snap.enabled && sp_snap.orbit {
+                tick_events.push(RustPlayerEvent::SpatialPanner(sp_snap));
             }
             if worker_reporter.emit_snapshot_tick(
                 &worker_snapshots,
@@ -1849,10 +1875,12 @@ impl RustMiniaudioPlayer {
     pub fn set_spatial_panner(&self, config: RustSpatialPannerConfig) {
         let sanitized = SpatialPannerConfig::from(config).sanitized();
         if let Ok(true) = self.engine.exec(move |ply| {
-            let prev = ply.music_dsp.spatial_panner.config();
+            let prev = ply.music_dsp.spatial_panner.live_config();
             if prev.enabled != sanitized.enabled
+                || prev.orbit != sanitized.orbit
                 || (prev.x - sanitized.x).abs() > 1e-5
                 || (prev.y - sanitized.y).abs() > 1e-5
+                || (prev.orbit_speed - sanitized.orbit_speed).abs() > 1e-4
             {
                 ply.music_dsp.set_spatial_panner(sanitized);
                 ply.inherit_dsp.set_spatial_panner(sanitized);
@@ -1863,10 +1891,12 @@ impl RustMiniaudioPlayer {
         }) {
             map_log!(
                 4,
-                "[API:DSP] set_spatial_panner(enabled={}, x={:.3}, y={:.3})",
+                "[API:DSP] set_spatial_panner(enabled={}, x={:.3}, y={:.3}, orbit={}, speed={:.3})",
                 sanitized.enabled,
                 sanitized.x,
-                sanitized.y
+                sanitized.y,
+                sanitized.orbit,
+                sanitized.orbit_speed
             );
             self.emit_event(RustPlayerEvent::SpatialPanner(sanitized.into()));
         }
