@@ -1193,8 +1193,10 @@ impl RustMiniaudioPlayer {
         let monitor_thread = thread::Builder::new()
             .name("map-telemetry-monitor".to_string())
             .spawn(move || {
+                // Keep UI telemetry at `Normal` (below `AudioUrgent`/`AudioDecode`, above `Low`/`Background`)
+                // so Darwin XNU does not coalesce 16 ms wakes up to ~140 ms under `QOS_CLASS_UTILITY`.
                 let _priority_guard = crate::sync::apply_current_thread_priority(
-                    crate::sync::ThreadPriority::Low,
+                    crate::sync::ThreadPriority::Normal,
                 );
                 let mut wake_seq = 0u64;
                 loop {

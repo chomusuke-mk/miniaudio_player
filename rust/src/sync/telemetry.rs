@@ -405,8 +405,10 @@ impl TelemetryDispatcher {
         match thread::Builder::new()
             .name("map-telemetry".to_string())
             .spawn(move || {
+                // Match `map-telemetry-monitor` at `Normal` so Darwin `QOS_CLASS_UTILITY` timer
+                // coalescing cannot stall UI position/orbit/EOF telemetry delivery.
                 let _priority_guard = crate::sync::apply_current_thread_priority(
-                    crate::sync::ThreadPriority::Low,
+                    crate::sync::ThreadPriority::Normal,
                 );
                 crate::map_log!(4, "[TELEMETRY] map-telemetry worker thread started");
                 let mut last_position: i64 = -1;
