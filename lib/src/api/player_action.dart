@@ -155,7 +155,9 @@ class PlayerAction<T> {
     bool? shuffled,
     Duration? seek,
   }) async {
+    _player._ensureNotDisposed();
     final currentEpoch = ++_activePlayEpoch;
+    final seq = _rust.claimTransportSeq(isOverride: true);
     final pendingMutations = _queueTail;
     await pendingMutations;
     if (currentEpoch != _activePlayEpoch) {
@@ -176,7 +178,7 @@ class PlayerAction<T> {
         ? (seek < Duration.zero ? 0 : seek.inMilliseconds)
         : null;
     MapLogger.info(
-      'play(id: $id, position: $position, shuffled: $shuffled, seekMs: $seekMs) requested',
+      'play(id: $id, position: $position, shuffled: $shuffled, seekMs: $seekMs, seq: $seq) requested',
     );
     try {
       await _rust.play(
@@ -184,6 +186,7 @@ class PlayerAction<T> {
         position: position != null ? BigInt.from(position) : null,
         shuffled: shuffled,
         seekMs: seekMs != null ? PlatformInt64Util.from(seekMs) : null,
+        clientSeq: seq,
       );
     } catch (e) {
       MapLogger.error(
@@ -198,10 +201,11 @@ class PlayerAction<T> {
   Future<void> pause() async {
     _player._ensureNotDisposed();
     ++_activePlayEpoch;
+    final seq = _rust.claimTransportSeq(isOverride: true);
     MapLogger.info(
-        '[ACTION:PAUSE] pause() requested. Calling native rust.pause()...');
+        '[ACTION:PAUSE] pause() requested (seq: $seq). Calling native rust.pause()...');
     final sw = Stopwatch()..start();
-    await _rust.pause();
+    await _rust.pause(clientSeq: seq);
     MapLogger.info(
       '[ACTION:PAUSE] native rust.pause() returned successfully in ${sw.elapsedMilliseconds}ms',
     );
@@ -211,10 +215,11 @@ class PlayerAction<T> {
   Future<void> stop() async {
     _player._ensureNotDisposed();
     ++_activePlayEpoch;
+    final seq = _rust.claimTransportSeq(isOverride: true);
     MapLogger.info(
-        '[ACTION:STOP] stop() requested. Calling native rust.stop()...');
+        '[ACTION:STOP] stop() requested (seq: $seq). Calling native rust.stop()...');
     final sw = Stopwatch()..start();
-    await _rust.stop();
+    await _rust.stop(clientSeq: seq);
     MapLogger.info(
       '[ACTION:STOP] native rust.stop() returned successfully in ${sw.elapsedMilliseconds}ms',
     );
@@ -245,7 +250,9 @@ class PlayerAction<T> {
   ///
   /// Resets `state.currentIndex` to `null` until [play] is invoked.
   Future<void> setQueue(List<AudioSource<T>> sources) {
+    _player._ensureNotDisposed();
     ++_activePlayEpoch;
+    _rust.claimTransportSeq(isOverride: true);
     return _serializeQueue(() async {
       _player._ensureNotDisposed();
       MapLogger.info('setQueue() requested with ${sources.length} items');
@@ -358,6 +365,10 @@ class PlayerAction<T> {
   /// Clears the playlist queue, optionally preserving the playing track when [keepCurrent] is `true`.
   Future<void> clearQueue({bool keepCurrent = false}) {
     _player._ensureNotDisposed();
+    if (!keepCurrent) {
+      ++_activePlayEpoch;
+      _rust.claimTransportSeq(isOverride: true);
+    }
     return _serializeQueue(() async {
       _player._ensureNotDisposed();
       MapLogger.info('clearQueue(keepCurrent: $keepCurrent) requested');
@@ -376,26 +387,31 @@ class PlayerAction<T> {
 
   /// Advances to the next track in the playlist queue, optionally overriding [crossfadeDuration].
   Future<void> next({Duration? crossfadeDuration}) async {
+    _player._ensureNotDisposed();
+    final seq = _rust.claimTransportSeq(isOverride: false);
     final pendingMutations = _queueTail;
     await pendingMutations;
     _player._ensureNotDisposed();
     MapLogger.info(
-      'next(crossfadeMs: ${crossfadeDuration?.inMilliseconds}) requested',
+      'next(crossfadeMs: ${crossfadeDuration?.inMilliseconds}, seq: $seq) requested',
     );
     await _rust.next(
       crossfadeDurationMs: crossfadeDuration != null
           ? BigInt.from(crossfadeDuration.inMilliseconds)
           : null,
+      clientSeq: seq,
     );
   }
 
   /// Skips back to the previous track, or restarts the current track if more than 3 seconds have played.
   Future<void> previous() async {
+    _player._ensureNotDisposed();
+    final seq = _rust.claimTransportSeq(isOverride: false);
     final pendingMutations = _queueTail;
     await pendingMutations;
     _player._ensureNotDisposed();
-    MapLogger.info('previous() requested');
-    await _rust.previous();
+    MapLogger.info('previous(seq: $seq) requested');
+    await _rust.previous(clientSeq: seq);
   }
 
   /// Configures playlist repeat [mode] ([LoopMode.off], [LoopMode.one], or [LoopMode.all]).

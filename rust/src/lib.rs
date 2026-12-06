@@ -6,6 +6,8 @@
 //! ReplayGain loudness normalization, microphone capture with auto-ducking, multi-destination
 //! output matrix (speakers, DJ cue pre-listening, live recording), and real-time FFT visualizer.
 
+#![cfg_attr(target_arch = "wasm32", feature(stdarch_wasm_atomic_wait))]
+
 pub mod api;
 pub mod bridge;
 pub mod buffer;

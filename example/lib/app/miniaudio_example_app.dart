@@ -54,6 +54,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
   /// screen-level rebuilds after initial boot.
   bool _lastReady = false;
 
+  /// Tracks the last player-selected track ID so no-op updates never override
+  /// manual queue pill selection in [AudioAnalyzerView].
+  String? _lastPlayerSelectedTrackId;
+
   @override
   void initState() {
     super.initState();
@@ -65,8 +69,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   /// Synchronizes cached or analyzed waveform bars for [track] onto
   /// [_playerController].
-  void _syncWaveformForTrack(AudioTrack track) {
-    _analyzerController.selectTrack(track);
+  void _syncWaveformForTrack(
+    AudioTrack track, {
+    bool selectInAnalyzer = true,
+  }) {
+    if (selectInAnalyzer) {
+      _analyzerController.selectTrack(track);
+    }
     final res = _analyzerController.getResultForTrack(track);
     final pts = res?.waveform?.points;
     if (pts != null && pts.isNotEmpty) {
@@ -79,11 +88,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
   }
 
-  /// Re-syncs the waveform display when analysis finishes for the active track.
+  /// Re-syncs the waveform display when analysis finishes for the active track
+  /// without overriding the user's manual selection in the Analyzer tab.
   void _onAnalyzerUpdate() {
     final curTrack = _playerController.selectedTrack;
     if (curTrack != null) {
-      _syncWaveformForTrack(curTrack);
+      _syncWaveformForTrack(curTrack, selectInAnalyzer: false);
     }
   }
 
@@ -96,7 +106,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
     final curTrack = _playerController.selectedTrack;
     if (curTrack != null) {
-      _syncWaveformForTrack(curTrack);
+      final trackChanged = curTrack.id != _lastPlayerSelectedTrackId;
+      _lastPlayerSelectedTrackId = curTrack.id;
+      _syncWaveformForTrack(curTrack, selectInAnalyzer: trackChanged);
       if (curTrack.canAnalyze &&
           !_analyzerController.hasResultForTrack(curTrack) &&
           !_analyzerController.hasErrorForTrack(curTrack) &&

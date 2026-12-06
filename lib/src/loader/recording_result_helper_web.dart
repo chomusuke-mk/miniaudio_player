@@ -547,30 +547,21 @@ Future<String> saveRecordingToDestination({
     );
   }
 
-  final Uint8List payload;
-  if (memoryChunks != null) {
-    var total = 0;
-    for (final c in memoryChunks) {
-      total += c.length;
+  final Uint8List? opfsPayload;
+  if (memoryChunks == null) {
+    if (sourceIsOpfs && sourcePath.isNotEmpty) {
+      opfsPayload = await readOpfsRecordingBytes(sourcePath);
+    } else {
+      MapLogger.error(
+        'saveRecordingToDestination("$canonicalDest") failed: no source OPFS path or in-memory buffer available.',
+      );
+      throw const MiniaudioPlayerException(
+        'Cannot save recording: no source OPFS path or in-memory buffer available.',
+        errorCode: MapResult.errorInvalidState,
+      );
     }
-    payload = Uint8List(total);
-    var off = 0;
-    for (final c in memoryChunks) {
-      if (c.isNotEmpty) {
-        payload.setRange(off, off + c.length, c);
-        off += c.length;
-      }
-    }
-  } else if (sourceIsOpfs && sourcePath.isNotEmpty) {
-    payload = await readOpfsRecordingBytes(sourcePath);
   } else {
-    MapLogger.error(
-      'saveRecordingToDestination("$canonicalDest") failed: no source OPFS path or in-memory buffer available.',
-    );
-    throw const MiniaudioPlayerException(
-      'Cannot save recording: no source OPFS path or in-memory buffer available.',
-      errorCode: MapResult.errorInvalidState,
-    );
+    opfsPayload = null;
   }
 
   final destHandle = await _resolveOpfsFileHandle(canonicalDest, create: true);
@@ -589,8 +580,21 @@ Future<String> saveRecordingToDestination({
     final writable = await destHandle
         .createWritable(_OpfsCreateWritableOpts(keepExistingData: false))
         .toDart;
+    var writtenBytes = 0;
     try {
-      await writable.write(Uint8List.fromList(payload).toJS).toDart;
+      if (memoryChunks != null) {
+        for (final c in memoryChunks) {
+          if (c.isNotEmpty) {
+            await writable.write(c.toJS).toDart;
+            writtenBytes += c.length;
+          }
+        }
+      } else if (opfsPayload != null) {
+        if (opfsPayload.isNotEmpty) {
+          await writable.write(opfsPayload.toJS).toDart;
+          writtenBytes = opfsPayload.length;
+        }
+      }
       await writable.close().toDart;
     } catch (e) {
       MapLogger.warn(
@@ -606,7 +610,7 @@ Future<String> saveRecordingToDestination({
       rethrow;
     }
     MapLogger.info(
-      'Saved ${payload.length} bytes to OPFS destination "$canonicalDest".',
+      'Saved $writtenBytes bytes to OPFS destination "$canonicalDest".',
     );
     return canonicalDest;
   } catch (e) {

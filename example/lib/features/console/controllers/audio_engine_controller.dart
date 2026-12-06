@@ -459,8 +459,14 @@ class AudioEngineController extends ChangeNotifier {
   /// Whether a track selection operation is currently in progress.
   bool get isLoadingTrack => _isLoadingTrack;
 
-  /// Locally tracked active [AudioTrack] during transitions or fallback.
+  /// Locally tracked active [AudioTrack] during optimistic transitions.
   AudioTrack? _currentTrack;
+
+  /// Last verified committed [AudioTrack] observed from [engine].
+  AudioTrack? _committedTrack;
+
+  /// Target track ID while [selectTrack] is loading; null for [_stepTrack].
+  String? _loadingTargetTrackId;
 
   /// Identifier of the last track broadcast through [_trackSelectionNotifier].
   String? _lastNotifiedTrackId;
@@ -1053,8 +1059,20 @@ class AudioEngineController extends ChangeNotifier {
         final prevWaveform = _waveformPoints;
         if (item?.data != null && item!.data is AudioTrack) {
           final track = item.data as AudioTrack;
+          _committedTrack = track;
+          if (_isLoadingTrack &&
+              _loadingTargetTrackId != null &&
+              track.id != _loadingTargetTrackId) {
+            return;
+          }
           _currentTrack = track;
           _waveformPoints = _waveformCache[track.id];
+        } else if (item == null) {
+          _committedTrack = null;
+          if (!_isLoadingTrack) {
+            _currentTrack = null;
+            _waveformPoints = null;
+          }
         }
         final curTrackId = selectedTrack?.id;
         if (curTrackId != _lastNotifiedTrackId) {
@@ -1642,22 +1660,61 @@ class AudioEngineController extends ChangeNotifier {
   /// Monotonic counter used to discard stale async [selectTrack] operations.
   int _trackSelectionEpoch = 0;
 
+  /// Reconciles optimistic track/waveform selection after an async transport
+  /// operation completes, reverting cleanly if an open failed or stayed stopped.
+  void _reconcileSelection({
+    required AudioTrack? fallbackTrack,
+    required List<double>? shownWaveform,
+    required List<double>? fallbackWaveform,
+  }) {
+    _isLoadingTrack = false;
+    _loadingTargetTrackId = null;
+    final activeTrack = engine.state.currentItem?.data;
+    if (activeTrack is AudioTrack) {
+      _committedTrack = activeTrack;
+      if (activeTrack.id != _currentTrack?.id) {
+        _currentTrack = activeTrack;
+        _waveformPoints = _waveformCache[activeTrack.id];
+      }
+    } else if (engine.state.currentItem == null) {
+      _currentTrack = fallbackTrack;
+      _waveformPoints = fallbackTrack != null
+          ? _waveformCache[fallbackTrack.id] ?? fallbackWaveform
+          : fallbackWaveform;
+    }
+    if (!listEquals(shownWaveform, _waveformPoints)) {
+      _notifyDomain(_waveformNotifier);
+    }
+    final nextTrackId = selectedTrack?.id;
+    if (nextTrackId != _lastNotifiedTrackId) {
+      _lastNotifiedTrackId = nextTrackId;
+      _notifyDomain(_trackSelectionNotifier);
+    } else if (hasListeners) {
+      super.notifyListeners();
+    }
+  }
+
   /// Selects [track] for playback, inserting it next if absent from the queue.
   ///
   /// When [autoPlay] is `true` and [track] is newly inserted, playback starts
   /// immediately after advancing to it.
   Future<void> selectTrack(AudioTrack track, {bool autoPlay = false}) async {
     final currentEpoch = ++_trackSelectionEpoch;
-    final prevWaveform = _waveformPoints;
+    final prevCommitted = engine.state.currentItem?.data ?? _committedTrack;
+    final prevWaveform = prevCommitted != null
+        ? (_waveformCache[prevCommitted.id] ?? _waveformPoints)
+        : _waveformPoints;
     _isLoadingTrack = true;
+    _loadingTargetTrackId = track.id;
     _currentTrack = track;
     _lastNotifiedTrackId = track.id;
     _waveformPoints = _waveformCache[track.id];
+    final shownWaveform = _waveformPoints;
     MapLogger.info(
       '[TRACK:SELECT] Selecting "${track.title}" (id=${track.id}, autoPlay=$autoPlay)',
     );
     _notifyDomain(_trackSelectionNotifier);
-    if (!listEquals(prevWaveform, _waveformPoints)) {
+    if (!listEquals(prevWaveform, shownWaveform)) {
       _notifyDomain(_waveformNotifier);
     }
 
@@ -1667,7 +1724,12 @@ class AudioEngineController extends ChangeNotifier {
       if (currentEpoch != _trackSelectionEpoch) return;
 
       if (idx != -1) {
-        await engine.action.play(position: idx);
+        final targetId = queue[idx].id;
+        if (targetId != null) {
+          await engine.action.play(id: targetId);
+        } else {
+          await engine.action.play(position: idx);
+        }
       } else {
         final item = track.source.withData<AudioTrack>(track);
         if (currentEpoch != _trackSelectionEpoch) return;
@@ -1685,8 +1747,11 @@ class AudioEngineController extends ChangeNotifier {
       );
     } finally {
       if (currentEpoch == _trackSelectionEpoch) {
-        _isLoadingTrack = false;
-        _notifyDomain(_trackSelectionNotifier);
+        _reconcileSelection(
+          fallbackTrack: prevCommitted,
+          shownWaveform: shownWaveform,
+          fallbackWaveform: prevWaveform,
+        );
       }
     }
   }
@@ -1737,30 +1802,62 @@ class AudioEngineController extends ChangeNotifier {
     _notifyDomain();
   }
 
-  /// Skips playback to the next track in the queue.
-  Future<void> nextTrack() async {
-    MapLogger.debug('[TRACK:NEXT] Skipping to next track');
-    _currentTrack = null;
-    resetWaveformToSinusoidal();
-    try {
-      await engine.action.next();
-    } catch (e) {
-      MapLogger.error('[TRACK:NEXT] Error skipping to next track: $e');
+  /// Executes [stepAction] for [nextTrack] or [previousTrack] while keeping
+  /// [_trackSelectionEpoch] and [_isLoadingTrack] synchronized with [selectTrack].
+  Future<void> _stepTrack(
+    Future<void> Function() stepAction,
+    String logTag, {
+    required bool canStep,
+  }) async {
+    final currentEpoch = ++_trackSelectionEpoch;
+    final fallbackTrack = engine.state.currentItem?.data ?? _committedTrack;
+    final prevWaveform = fallbackTrack != null
+        ? (_waveformCache[fallbackTrack.id] ?? _waveformPoints)
+        : _waveformPoints;
+    _isLoadingTrack = true;
+    _loadingTargetTrackId = null;
+    if (canStep) {
+      _currentTrack = null;
+      resetWaveformToSinusoidal();
     }
-    _notifyDomain(_trackSelectionNotifier);
+    final shownWaveform = _waveformPoints;
+    try {
+      await stepAction();
+    } catch (e) {
+      MapLogger.error('$logTag Error switching track: $e');
+    } finally {
+      if (currentEpoch == _trackSelectionEpoch) {
+        _reconcileSelection(
+          fallbackTrack: fallbackTrack,
+          shownWaveform: shownWaveform,
+          fallbackWaveform: prevWaveform,
+        );
+      }
+    }
+  }
+
+  /// Skips playback to the next track in the queue.
+  Future<void> nextTrack() {
+    MapLogger.debug('[TRACK:NEXT] Skipping to next track');
+    final st = engine.state;
+    final canStep = st.queue.isEmpty ||
+        st.loopMode != LoopMode.off ||
+        st.hasNext;
+    return _stepTrack(engine.action.next, '[TRACK:NEXT]', canStep: canStep);
   }
 
   /// Skips playback to the previous track in the queue.
-  Future<void> previousTrack() async {
+  Future<void> previousTrack() {
     MapLogger.debug('[TRACK:PREV] Skipping to previous track');
-    _currentTrack = null;
-    resetWaveformToSinusoidal();
-    try {
-      await engine.action.previous();
-    } catch (e) {
-      MapLogger.error('[TRACK:PREV] Error skipping to previous track: $e');
-    }
-    _notifyDomain(_trackSelectionNotifier);
+    final st = engine.state;
+    final canStep = st.queue.isEmpty ||
+        st.loopMode != LoopMode.off ||
+        st.hasPrevious;
+    return _stepTrack(
+      engine.action.previous,
+      '[TRACK:PREV]',
+      canStep: canStep,
+    );
   }
 
   /// Optimistically applies [target] as the active [CrossfadeConfig] and sends

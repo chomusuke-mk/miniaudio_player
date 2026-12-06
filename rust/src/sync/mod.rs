@@ -31,8 +31,20 @@ pub use telemetry::{
 use std::sync::{Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 /// Acquires a guard on mutex `m` even if a previous holder panicked (poison recovery).
+///
+/// On `wasm32`, avoids invoking `Atomics.wait` when called on the browser main UI thread.
 #[inline]
 pub fn lock_unpoisoned<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    #[cfg(target_arch = "wasm32")]
+    if !can_block_current_thread() {
+        loop {
+            match m.try_lock() {
+                Ok(guard) => return guard,
+                Err(std::sync::TryLockError::Poisoned(p)) => return p.into_inner(),
+                Err(std::sync::TryLockError::WouldBlock) => std::hint::spin_loop(),
+            }
+        }
+    }
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -162,14 +174,38 @@ impl<T> Default for WakeQueue<T> {
 }
 
 /// Acquires a read lock on `rw`, recovering gracefully from poisoning.
+///
+/// On `wasm32`, avoids invoking `Atomics.wait` when called on the browser main UI thread.
 #[inline]
 pub fn read_unpoisoned<T>(rw: &RwLock<T>) -> RwLockReadGuard<'_, T> {
+    #[cfg(target_arch = "wasm32")]
+    if !can_block_current_thread() {
+        loop {
+            match rw.try_read() {
+                Ok(guard) => return guard,
+                Err(std::sync::TryLockError::Poisoned(p)) => return p.into_inner(),
+                Err(std::sync::TryLockError::WouldBlock) => std::hint::spin_loop(),
+            }
+        }
+    }
     rw.read().unwrap_or_else(|e| e.into_inner())
 }
 
 /// Acquires a write lock on `rw`, recovering gracefully from poisoning.
+///
+/// On `wasm32`, avoids invoking `Atomics.wait` when called on the browser main UI thread.
 #[inline]
 pub fn write_unpoisoned<T>(rw: &RwLock<T>) -> RwLockWriteGuard<'_, T> {
+    #[cfg(target_arch = "wasm32")]
+    if !can_block_current_thread() {
+        loop {
+            match rw.try_write() {
+                Ok(guard) => return guard,
+                Err(std::sync::TryLockError::Poisoned(p)) => return p.into_inner(),
+                Err(std::sync::TryLockError::WouldBlock) => std::hint::spin_loop(),
+            }
+        }
+    }
     rw.write().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -233,14 +269,22 @@ pub mod thread {
         static SPAWNER_SETUP_FN: RefCell<Option<Function>> = const { RefCell::new(None) };
         /// Cached JS function posting a spawn request pointer to the main thread over `BroadcastChannel`.
         static POST_CHANNEL_FN: RefCell<Option<Function>> = const { RefCell::new(None) };
+        /// Cached main-thread check result so hot lock/wait paths avoid JS boundary crossings.
+        static IS_MAIN_THREAD_CACHE: std::cell::Cell<Option<bool>> =
+            const { std::cell::Cell::new(None) };
     }
 
     /// Returns `true` when executing on the browser's main UI thread (`window` and `document` present).
     #[inline]
     pub fn is_web_main_thread() -> bool {
+        if let Ok(Some(cached)) = IS_MAIN_THREAD_CACHE.try_with(|c| c.get()) {
+            return cached;
+        }
         let global = js_sys::global();
-        Reflect::has(&global, &JsValue::from_str("window")).unwrap_or(false)
-            && Reflect::has(&global, &JsValue::from_str("document")).unwrap_or(false)
+        let is_main = Reflect::has(&global, &JsValue::from_str("window")).unwrap_or(false)
+            && Reflect::has(&global, &JsValue::from_str("document")).unwrap_or(false);
+        let _ = IS_MAIN_THREAD_CACHE.try_with(|c| c.set(Some(is_main)));
+        is_main
     }
 
     /// Suspends the current worker thread for `dur` via `Condvar::wait_timeout` (no-op on the main thread).
@@ -377,7 +421,99 @@ pub mod thread {
             if borrow.is_none() {
                 let code = r#"
                     if (!self.__miniaudioDispatchWorkerTask) {
+                        var MAX_IDLE = 6;
+                        var MIN_WARM = (typeof window !== 'undefined') ? 2 : 0;
+                        var IDLE_TTL_MS = 5000;
+                        var WORKER_STACK_BYTES = 524288;
                         self.__miniaudioIdleWorkers = self.__miniaudioIdleWorkers || [];
+                        self.__miniaudioTrimTimer = self.__miniaudioTrimTimer || null;
+
+                        self.__miniaudioRetireWorker = function(w) {
+                            return new Promise(function(resolve) {
+                                if (!w || w.__mapRetired) {
+                                    resolve();
+                                    return;
+                                }
+                                w.__mapRetired = true;
+                                var settled = false;
+                                var finish = function() {
+                                    if (settled) return;
+                                    settled = true;
+                                    clearTimeout(fallbackTimer);
+                                    try { w.onmessage = null; w.onerror = null; } catch (_) {}
+                                    try { w.terminate(); } catch (_) {}
+                                    resolve();
+                                };
+                                var fallbackTimer = setTimeout(finish, 5000);
+                                w.onmessage = function(ev) {
+                                    if (ev && (ev.data === 2 || ev.data === 1)) {
+                                        finish();
+                                    }
+                                };
+                                w.onerror = function() {
+                                    finish();
+                                };
+                                try {
+                                    w.postMessage({ __mapCmd: 'shutdown' });
+                                } catch (_) {
+                                    finish();
+                                }
+                            });
+                        };
+
+                        self.__miniaudioTrimIdleWorkers = function(maxKeep) {
+                            var pool = self.__miniaudioIdleWorkers;
+                            if (!pool || pool.length === 0) return Promise.resolve();
+                            var retirePromises = [];
+                            var now = Date.now();
+                            if (typeof maxKeep === 'number') {
+                                var keep = Math.max(0, maxKeep | 0);
+                                while (pool.length > keep) {
+                                    var w = pool.shift();
+                                    retirePromises.push(self.__miniaudioRetireWorker(w));
+                                }
+                            } else {
+                                while (pool.length > MIN_WARM) {
+                                    var head = pool[0];
+                                    if (!head || (now - (head.__mapIdleSince || 0)) >= IDLE_TTL_MS) {
+                                        pool.shift();
+                                        retirePromises.push(self.__miniaudioRetireWorker(head));
+                                    } else {
+                                        break;
+                                    }
+                                }
+                            }
+                            if (pool.length <= MIN_WARM && self.__miniaudioTrimTimer) {
+                                clearTimeout(self.__miniaudioTrimTimer);
+                                self.__miniaudioTrimTimer = null;
+                            }
+                            return retirePromises.length ? Promise.all(retirePromises) : Promise.resolve();
+                        };
+
+                        self.__miniaudioShutdownAllIdle = function() {
+                            if (self.__miniaudioTrimTimer) {
+                                clearTimeout(self.__miniaudioTrimTimer);
+                                self.__miniaudioTrimTimer = null;
+                            }
+                            return self.__miniaudioTrimIdleWorkers(0);
+                        };
+
+                        var scheduleTrim = function() {
+                            if (self.__miniaudioIdleWorkers.length <= MIN_WARM || self.__miniaudioTrimTimer) {
+                                return;
+                            }
+                            var head = self.__miniaudioIdleWorkers[0];
+                            var elapsed = Date.now() - ((head && head.__mapIdleSince) || 0);
+                            var delay = Math.max(25, IDLE_TTL_MS - elapsed + 25);
+                            self.__miniaudioTrimTimer = setTimeout(function() {
+                                self.__miniaudioTrimTimer = null;
+                                self.__miniaudioTrimIdleWorkers();
+                                if (self.__miniaudioIdleWorkers.length > MIN_WARM) {
+                                    scheduleTrim();
+                                }
+                            }, delay);
+                        };
+
                         self.__miniaudioDispatchWorkerTask = function(ptr, src, wasmMod, wasmMem) {
                             if (ptr === 0) return true;
                             var pool = self.__miniaudioIdleWorkers;
@@ -386,11 +522,41 @@ pub mod thread {
                                 var workerCode = "importScripts('" + src + "');\n" +
                                     "onmessage = function(e) {\n" +
                                     "  var d = e.data;\n" +
-                                    "  var initP = wasm_bindgen({ module_or_path: d[0], memory: d[1] });\n" +
+                                    "  var initP = wasm_bindgen({ module_or_path: d[0], memory: d[1], thread_stack_size: d[2] });\n" +
                                     "  onmessage = async function(ev) {\n" +
-                                    "    await initP;\n" +
-                                    "    try { wasm_bindgen.wasm_thread_entry_point(ev.data); postMessage(0); }\n" +
-                                    "    catch (err) { postMessage(1); throw err; }\n" +
+                                    "    var exports = await initP;\n" +
+                                    "    var msg = ev.data;\n" +
+                                    "    if (msg && typeof msg === 'object' && msg.__mapCmd === 'shutdown') {\n" +
+                                    "      try {\n" +
+                                    "        if (typeof self.__miniaudioShutdownAllIdle === 'function') {\n" +
+                                    "          await self.__miniaudioShutdownAllIdle();\n" +
+                                    "        }\n" +
+                                    "      } catch (_) {}\n" +
+                                    "      try {\n" +
+                                    "        if (self.__miniaudioWasmNetCh) { self.__miniaudioWasmNetCh.close(); self.__miniaudioWasmNetCh = null; }\n" +
+                                    "        if (self.__miniaudioWasmOpfsCh) { self.__miniaudioWasmOpfsCh.close(); self.__miniaudioWasmOpfsCh = null; }\n" +
+                                    "        if (self.__miniaudioWebCapCh) { self.__miniaudioWebCapCh.close(); self.__miniaudioWebCapCh = null; }\n" +
+                                    "        if (self.__miniaudioSpawnerPostCh) { self.__miniaudioSpawnerPostCh.close(); self.__miniaudioSpawnerPostCh = null; }\n" +
+                                    "      } catch (_) {}\n" +
+                                    "      try {\n" +
+                                    "        var destroyFn = (exports && exports.__wbindgen_thread_destroy) || wasm_bindgen.__wbindgen_thread_destroy;\n" +
+                                    "        if (typeof destroyFn === 'function') destroyFn();\n" +
+                                    "      } catch (e) { try { console.error('[WASM_WORKER] destroy error:', e); } catch (_) {} }\n" +
+                                    "      postMessage(2);\n" +
+                                    "      try { close(); } catch (_) {}\n" +
+                                    "      return;\n" +
+                                    "    }\n" +
+                                    "    try {\n" +
+                                    "      wasm_bindgen.wasm_thread_entry_point(msg);\n" +
+                                    "      postMessage(0);\n" +
+                                    "    } catch (err) {\n" +
+                                    "      try {\n" +
+                                    "        var destroyFn = (exports && exports.__wbindgen_thread_destroy) || wasm_bindgen.__wbindgen_thread_destroy;\n" +
+                                    "        if (typeof destroyFn === 'function') destroyFn();\n" +
+                                    "      } catch (e) { try { console.error('[WASM_WORKER] destroy error:', e); } catch (_) {} }\n" +
+                                    "      postMessage(1);\n" +
+                                    "      throw err;\n" +
+                                    "    }\n" +
                                     "  };\n" +
                                     "};";
                                 var blob = new Blob([workerCode], { type: 'text/javascript' });
@@ -398,13 +564,27 @@ pub mod thread {
                                 worker = new Worker(url);
                                 URL.revokeObjectURL(url);
                                 worker.onmessage = function(ev) {
+                                    if (worker.__mapRetired) return;
                                     if (ev && ev.data === 0) {
-                                        pool.push(worker);
+                                        if (pool.length >= MAX_IDLE) {
+                                            self.__miniaudioRetireWorker(worker);
+                                        } else {
+                                            worker.__mapIdleSince = Date.now();
+                                            pool.push(worker);
+                                            scheduleTrim();
+                                        }
                                     } else {
+                                        try { worker.onmessage = null; worker.onerror = null; } catch (_) {}
                                         try { worker.terminate(); } catch (_) {}
                                     }
                                 };
-                                worker.postMessage([wasmMod, wasmMem]);
+                                worker.onerror = function(ev) {
+                                    if (worker.__mapRetired) return;
+                                    try { console.error('[WASM_WORKER] uncaught error:', ev && ev.message ? ev.message : ev); } catch (_) {}
+                                    try { worker.onmessage = null; worker.onerror = null; } catch (_) {}
+                                    try { worker.terminate(); } catch (_) {}
+                                };
+                                worker.postMessage([wasmMod, wasmMem, WORKER_STACK_BYTES]);
                             }
                             worker.postMessage(ptr);
                             return true;
@@ -506,6 +686,7 @@ pub mod thread {
                 && self.started.load(Ordering::Acquire)
             {
                 let mut guard = super::lock_unpoisoned(&self.state.result);
+                let mut timeouts = 0u32;
                 while guard.is_none() && !self.state.done.load(Ordering::Acquire) {
                     let (g, timeout_res) = super::wait_timeout_unpoisoned(
                         &self.state.cvar,
@@ -514,7 +695,10 @@ pub mod thread {
                     );
                     guard = g;
                     if timeout_res.timed_out() {
-                        break;
+                        timeouts += 1;
+                        if timeouts >= 4 {
+                            break;
+                        }
                     }
                 }
             }

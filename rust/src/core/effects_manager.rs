@@ -56,6 +56,10 @@ impl EffectsControl {
         if buffers.is_empty() {
             return;
         }
+        if cfg!(target_arch = "wasm32") {
+            drop(buffers);
+            return;
+        }
         let reaper_opt = read_unpoisoned(&self.reaper).clone();
         if let Some(reaper) = reaper_opt {
             reaper.reap_sound_buffers(buffers);
@@ -73,6 +77,11 @@ impl EffectsControl {
     /// Returns an error string if preparing or decoding any catalog item fails.
     pub fn set_effects(&self, effects: Vec<EffectCatalogItem>) -> Result<(), String> {
         crate::map_log!(3, "[SFX] Updating effect catalog ({} entries)", effects.len());
+        let pre_displaced = {
+            let mut cat = lock_unpoisoned(&self.catalog);
+            cat.take_superseded_buffers(&effects)
+        };
+        drop(pre_displaced);
         let resolver = read_unpoisoned(&self.dart_resolver).clone();
         let prepared = match prepare_catalog_items(effects, resolver.as_ref()) {
             Ok(p) => p,

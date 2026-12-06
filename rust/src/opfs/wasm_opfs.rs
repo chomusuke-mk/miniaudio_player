@@ -21,9 +21,8 @@ use crate::sync::{lock_unpoisoned, wait_timeout_unpoisoned, MonotonicInstant};
 use super::protocol::{
     pack_u64, unpack_u64, OpfsSlotShared, CTRL_ARG0_HI, CTRL_ARG0_LO, CTRL_ARG1_LEN, CTRL_ERR_LEN,
     CTRL_OP, CTRL_RES0_HI, CTRL_RES0_LO, CTRL_SEQ, CTRL_STATE, CTRL_STATUS, CTRL_VFD,
-    CTRL_WAKE_RUST, OPFS_CTRL_WORDS, OPFS_ERR_CAP, OPFS_XFER_CAP, OP_CLOSE, OP_FLUSH, OP_OPEN_READ,
-    OP_OPEN_WRITE, OP_READ_AT, OP_TRUNCATE, OP_WRITE_AT, STATE_DONE, STATE_ERROR, STATE_IDLE,
-    STATE_PENDING,
+    CTRL_WAKE_RUST, OPFS_ERR_CAP, OPFS_XFER_CAP, OP_CLOSE, OP_FLUSH, OP_OPEN_READ, OP_OPEN_WRITE,
+    OP_READ_AT, OP_TRUNCATE, OP_WRITE_AT, STATE_DONE, STATE_ERROR, STATE_IDLE, STATE_PENDING,
 };
 
 /// `BroadcastChannel` name shared between WASM threads and `miniaudio-opfs-worker`.
@@ -41,8 +40,6 @@ static NEXT_OPFS_SEQ: AtomicU32 = AtomicU32::new(1);
 thread_local! {
     /// Cached JS trampoline posting RPC payloads over `BroadcastChannel`.
     static POST_OPFS_CMD_FN: RefCell<Option<Function>> = const { RefCell::new(None) };
-    /// Cached JS trampoline invoking `Atomics.wait` on an OPFS control word.
-    static ATOMICS_WAIT_FN: RefCell<Option<Function>> = const { RefCell::new(None) };
 }
 
 /// Internal state of the reusable [`OpfsSlotPool`].
@@ -149,30 +146,13 @@ fn wasm_atomics_wait(ctrl_ptr: u32, word_idx: usize, expected: i32, timeout_ms: 
         std::hint::spin_loop();
         return;
     }
-    let func = ATOMICS_WAIT_FN.with(|cell| {
-        let mut slot = cell.borrow_mut();
-        if slot.is_none() {
-            let code = r#"
-                try {
-                    var view = new Int32Array(mem.buffer, ptr, words);
-                    Atomics.wait(view, idx, expected, timeoutMs);
-                } catch (_) {}
-            "#;
-            *slot = Some(Function::new_with_args(
-                "mem, ptr, words, idx, expected, timeoutMs",
-                code,
-            ));
-        }
-        slot.clone().unwrap()
-    });
-    let args = Array::new();
-    args.push(&wasm_bindgen::memory());
-    args.push(&JsValue::from_f64(ctrl_ptr as f64));
-    args.push(&JsValue::from_f64(OPFS_CTRL_WORDS as f64));
-    args.push(&JsValue::from_f64(word_idx as f64));
-    args.push(&JsValue::from_f64(expected as f64));
-    args.push(&JsValue::from_f64(timeout_ms as f64));
-    let _ = func.apply(&JsValue::NULL, &args);
+    let ptr = (ctrl_ptr as usize + word_idx * std::mem::size_of::<i32>()) as *mut i32;
+    let timeout_ns = (timeout_ms.min((i64::MAX / 1_000_000) as u64) as i64) * 1_000_000;
+    // Safety: `ptr` addresses an aligned atomic `i32` control word in WASM linear memory,
+    // and we only block off the browser main UI thread.
+    unsafe {
+        let _ = core::arch::wasm32::memory_atomic_wait32(ptr, expected, timeout_ns);
+    }
 }
 
 /// Inline JavaScript source executed inside the dedicated pure-JS OPFS Worker.
@@ -214,11 +194,24 @@ var scratch = new Uint8Array(OPFS_XFER_CAP);
 var textDecoder = new TextDecoder();
 var textEncoder = new TextEncoder();
 
+var cachedMemBuf = null;
+var cachedI32 = null;
+var cachedU8 = null;
+function ensureMemViews() {
+    var b = wasmMem.buffer;
+    if (cachedMemBuf !== b || !cachedU8 || cachedU8.byteLength !== b.byteLength) {
+        cachedMemBuf = b;
+        cachedI32 = new Int32Array(b);
+        cachedU8 = new Uint8Array(b);
+    }
+}
 function getCtrl(ptr) {
-    return new Int32Array(wasmMem.buffer, ptr, OPFS_CTRL_WORDS);
+    ensureMemViews();
+    return cachedI32.subarray(ptr >> 2, (ptr >> 2) + OPFS_CTRL_WORDS);
 }
 function getBuf(ptr, len) {
-    return new Uint8Array(wasmMem.buffer, ptr, len);
+    ensureMemViews();
+    return cachedU8.subarray(ptr, ptr + len);
 }
 function readU64(c) {
     var lo = Atomics.load(c, CTRL_ARG0_LO) >>> 0;
@@ -238,8 +231,8 @@ function wakeRustDone(ctrlPtr, vfd, resU64) {
     storeResU64(c, resU64);
     Atomics.store(c, CTRL_STATUS, 0);
     Atomics.store(c, CTRL_ERR_LEN, 0);
-    Atomics.store(c, CTRL_STATE, STATE_DONE);
     Atomics.store(c, CTRL_WAKE_RUST, 1);
+    Atomics.store(c, CTRL_STATE, STATE_DONE);
     Atomics.notify(c, CTRL_WAKE_RUST);
 }
 function mapOpfsErrorCode(err) {
@@ -280,8 +273,8 @@ function wakeRustError(ctrlPtr, errPtr, code, err) {
     var c = getCtrl(ctrlPtr);
     Atomics.store(c, CTRL_ERR_LEN, copyLen);
     Atomics.store(c, CTRL_STATUS, code | 0);
-    Atomics.store(c, CTRL_STATE, STATE_ERROR);
     Atomics.store(c, CTRL_WAKE_RUST, 1);
+    Atomics.store(c, CTRL_STATE, STATE_ERROR);
     Atomics.notify(c, CTRL_WAKE_RUST);
 }
 async function resolveOpfsFileHandle(canonicalPath, create) {

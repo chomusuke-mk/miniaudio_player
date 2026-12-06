@@ -27,6 +27,9 @@ use crate::sync::{lock_unpoisoned, read_unpoisoned, CancelToken};
 /// or active track replacement after `removeAt`) so UI telemetry stays synchronized.
 pub type AsyncCommitCallback = Arc<dyn Fn(TrackTransitionSnapshot) + Send + Sync>;
 
+/// Callback invoked when a non-superseded background open fails with an error code and detail.
+pub type AsyncErrorCallback = Arc<dyn Fn(i32, String) + Send + Sync>;
+
 /// Internal wake messages sent to the `map-ctrl-coord` coordinator thread.
 enum CoordWake {
     /// Triggers an asynchronous standby prewarm evaluation.
@@ -83,10 +86,17 @@ struct CoordInner {
     last_prewarm: Mutex<Option<PrewarmDedupKey>>,
     /// Deduplication key for an in-flight auto-advance open: `(deck_id, open_gen, seek_epoch)`.
     auto_advance_inflight: Mutex<Option<(usize, u64, u64)>>,
+    /// Monotonic client-initiation sequence tracking all transport/queue commands.
+    latest_play_seq: AtomicU64,
+    /// Monotonic client-initiation sequence tracking absolute override commands (`play`, `pause`,
+    /// `stop`, `setQueue`, `clearQueue`).
+    latest_override_seq: AtomicU64,
     /// Indicates whether [`ControlCoordinator::shutdown`] has been invoked.
     disposed: AtomicBool,
     /// Callback invoked on asynchronous background commits and provisional dispatches.
     on_async_commit: AsyncCommitCallback,
+    /// Callback invoked when a non-stale active track open fails.
+    on_error: AsyncErrorCallback,
     /// Bounded wake channel driving `map-ctrl-coord`.
     wake_tx: Sender<CoordWake>,
 }
@@ -124,6 +134,24 @@ impl ControlCoordinator {
         hint_rx: Receiver<RtControlHint>,
         on_async_commit: AsyncCommitCallback,
     ) -> Self {
+        Self::spawn_with_error(
+            engine,
+            custom_registry,
+            hint_rx,
+            on_async_commit,
+            Arc::new(|_, _| {}),
+        )
+    }
+
+    /// Spawns the `map-ctrl-coord` thread and its backing [`IoWorkerPool`], additionally reporting
+    /// non-superseded active open failures via `on_error`.
+    pub fn spawn_with_error(
+        engine: EngineActorHandle,
+        custom_registry: CustomSourceRegistry,
+        hint_rx: Receiver<RtControlHint>,
+        on_async_commit: AsyncCommitCallback,
+        on_error: AsyncErrorCallback,
+    ) -> Self {
         crate::map_log!(3, "[COORD] Spawning ControlCoordinator");
         let (wake_tx, wake_rx) = crossbeam_channel::bounded::<CoordWake>(64);
         let reaper = engine.reaper().clone();
@@ -139,8 +167,11 @@ impl ControlCoordinator {
             prewarm_lock: Mutex::new(()),
             last_prewarm: Mutex::new(None),
             auto_advance_inflight: Mutex::new(None),
+            latest_play_seq: AtomicU64::new(0),
+            latest_override_seq: AtomicU64::new(0),
             disposed: AtomicBool::new(false),
             on_async_commit,
+            on_error,
             wake_tx,
         });
 
@@ -247,6 +278,17 @@ impl ControlCoordinator {
         }
     }
 
+    /// Lock-free claim of a monotonic client transport sequence used to reject out-of-order
+    /// concurrent RPC arrivals (e.g. parallel Web Worker bridges).
+    #[inline]
+    pub fn claim_transport_seq(&self, is_override: bool) -> u64 {
+        let seq = self.inner.latest_play_seq.fetch_add(1, Ordering::AcqRel) + 1;
+        if is_override {
+            self.inner.latest_override_seq.fetch_max(seq, Ordering::AcqRel);
+        }
+        seq
+    }
+
     /// Triggers an asynchronous pre-warm evaluation on `map-ctrl-coord`.
     pub fn schedule_prewarm(&self) {
         self.inner.schedule_prewarm(false);
@@ -281,12 +323,12 @@ impl ControlCoordinator {
         let queue_len = items.len();
         crate::map_log!(3, "[COORD] set_queue(len={})", queue_len);
         let sr = self.inner.engine.snapshots().sample_rate;
-        let clean_a = StreamingDeck::new_deck(sr, 2, 1024).map_err(|e| {
+        let clean_a = StreamingDeck::new_idle_deck(sr, 2, 1024).map_err(|e| {
             let msg = format!("Failed to allocate clean deck A: {}", e);
             crate::map_log!(1, "[COORD] {}", msg);
             msg
         })?;
-        let clean_b = StreamingDeck::new_deck(sr, 2, 1024).map_err(|e| {
+        let clean_b = StreamingDeck::new_idle_deck(sr, 2, 1024).map_err(|e| {
             let msg = format!("Failed to allocate clean deck B: {}", e);
             crate::map_log!(1, "[COORD] {}", msg);
             msg
@@ -521,6 +563,8 @@ impl ControlCoordinator {
     fn execute_planned_transition<F>(
         &self,
         include_meta: bool,
+        client_seq: Option<u64>,
+        seq_kind: bool,
         plan_fn: F,
     ) -> Result<Option<TrackTransitionSnapshot>, String>
     where
@@ -528,8 +572,14 @@ impl ControlCoordinator {
             + Send
             + 'static,
     {
+        if self.inner.is_seq_stale(client_seq, seq_kind) {
+            return Ok(None);
+        }
         let waiter = {
             let _guard = lock_unpoisoned(&self.inner.dispatch_lock);
+            if self.inner.is_seq_stale(client_seq, seq_kind) {
+                return Ok(None);
+            }
             let has_inflight = self.inner.has_active_io();
             let dispatch = self
                 .inner
@@ -583,15 +633,30 @@ impl ControlCoordinator {
         seek_ms: Option<i64>,
         include_meta: bool,
     ) -> Result<Option<TrackTransitionSnapshot>, String> {
+        self.play_with_seq(id, position, shuffled, seek_ms, include_meta, None)
+    }
+
+    /// Sequence-ordered variant of [`Self::play`] that skips execution if a newer transport
+    /// command already claimed a higher sequence on the calling side.
+    pub fn play_with_seq(
+        &self,
+        id: Option<i64>,
+        position: Option<usize>,
+        shuffled: Option<bool>,
+        seek_ms: Option<i64>,
+        include_meta: bool,
+        client_seq: Option<u64>,
+    ) -> Result<Option<TrackTransitionSnapshot>, String> {
         crate::map_log!(
             3,
-            "[COORD] play(id={:?}, pos={:?}, shuffled={:?}, seek_ms={:?})",
+            "[COORD] play(id={:?}, pos={:?}, shuffled={:?}, seek_ms={:?}, seq={:?})",
             id,
             position,
             shuffled,
-            seek_ms
+            seek_ms,
+            client_seq
         );
-        self.execute_planned_transition(include_meta, move |ply, has_inflight| {
+        self.execute_planned_transition(include_meta, client_seq, true, move |ply, has_inflight| {
             let prev_ids = snapshot_queue_ids(ply).0;
             let prev_ver = ply.music_manager.inner.queue_version.load(Ordering::Acquire);
             let plan = ply
@@ -639,8 +704,23 @@ impl ControlCoordinator {
         manual_crossfade_ms: Option<u64>,
         include_meta: bool,
     ) -> Result<Option<TrackTransitionSnapshot>, String> {
-        crate::map_log!(3, "[COORD] next(crossfade_ms={:?})", manual_crossfade_ms);
-        self.execute_planned_transition(include_meta, move |ply, has_inflight| {
+        self.next_with_seq(manual_crossfade_ms, include_meta, None)
+    }
+
+    /// Sequence-ordered variant of [`Self::next`] rejecting arrivals older than `latest_override_seq`.
+    pub fn next_with_seq(
+        &self,
+        manual_crossfade_ms: Option<u64>,
+        include_meta: bool,
+        client_seq: Option<u64>,
+    ) -> Result<Option<TrackTransitionSnapshot>, String> {
+        crate::map_log!(
+            3,
+            "[COORD] next(crossfade_ms={:?}, seq={:?})",
+            manual_crossfade_ms,
+            client_seq
+        );
+        self.execute_planned_transition(include_meta, client_seq, true, move |ply, has_inflight| {
             let plan = ply
                 .music_manager
                 .inner
@@ -676,8 +756,17 @@ impl ControlCoordinator {
 
     /// Steps back to the previous queue track, returning metadata when `include_meta` is `true`.
     pub fn previous(&self, include_meta: bool) -> Result<Option<TrackTransitionSnapshot>, String> {
-        crate::map_log!(3, "[COORD] previous()");
-        self.execute_planned_transition(include_meta, move |ply, has_inflight| {
+        self.previous_with_seq(include_meta, None)
+    }
+
+    /// Sequence-ordered variant of [`Self::previous`] rejecting arrivals older than `latest_override_seq`.
+    pub fn previous_with_seq(
+        &self,
+        include_meta: bool,
+        client_seq: Option<u64>,
+    ) -> Result<Option<TrackTransitionSnapshot>, String> {
+        crate::map_log!(3, "[COORD] previous(seq={:?})", client_seq);
+        self.execute_planned_transition(include_meta, client_seq, true, move |ply, has_inflight| {
             let plan = ply.music_manager.inner.plan_previous(has_inflight);
             match plan {
                 PlanOutcome::Immediate(Ok(())) => {
@@ -741,51 +830,87 @@ impl ControlCoordinator {
 
     /// Cancels any pending opens immediately without waiting and pauses the active deck.
     pub fn pause(&self) -> Result<(i32, bool), String> {
-        crate::map_log!(3, "[COORD] pause()");
-        let pre_epoch = self.inner.bump_epochs();
-        self.inner.cancel_all_io(pre_epoch);
+        self.pause_with_seq(None)?
+            .ok_or_else(|| "Superseded pause".to_string())
+    }
+
+    /// Sequence-ordered variant of [`Self::pause`]; returns `Ok(None)` without side effects if a
+    /// newer override command already claimed a higher sequence.
+    pub fn pause_with_seq(&self, client_seq: Option<u64>) -> Result<Option<(i32, bool)>, String> {
+        if self.inner.is_seq_stale(client_seq, true) {
+            return Ok(None);
+        }
+        crate::map_log!(3, "[COORD] pause(seq={:?})", client_seq);
+        if client_seq.is_none() {
+            let pre_epoch = self.inner.bump_epochs();
+            self.inner.cancel_all_io(pre_epoch);
+        }
 
         let _guard = lock_unpoisoned(&self.inner.dispatch_lock);
+        if self.inner.is_seq_stale(client_seq, true) {
+            return Ok(None);
+        }
         let epoch = self.inner.bump_epochs();
         self.inner.cancel_all_io(epoch);
-        self.inner.engine.exec(|ply| {
-            ply.music_manager.pause();
-            ply.music_manager.inner.sync_planned_index_to_current();
-            (
-                ply.music_manager
-                    .inner
-                    .playback_state
-                    .load(Ordering::Relaxed),
-                ply.music_manager.inner.crossfade.is_active(),
-            )
-        })
+        self.inner
+            .engine
+            .exec(|ply| {
+                ply.music_manager.pause();
+                ply.music_manager.inner.sync_planned_index_to_current();
+                (
+                    ply.music_manager
+                        .inner
+                        .playback_state
+                        .load(Ordering::Relaxed),
+                    ply.music_manager.inner.crossfade.is_active(),
+                )
+            })
+            .map(Some)
     }
 
     /// Cancels any pending opens immediately without waiting and stops playback.
     pub fn stop(&self) -> Result<(i32, bool), String> {
-        crate::map_log!(3, "[COORD] stop()");
-        let pre_epoch = self.inner.bump_epochs();
-        self.inner.cancel_all_io(pre_epoch);
-        self.inner.custom_registry.abort_all();
+        self.stop_with_seq(None)?
+            .ok_or_else(|| "Superseded stop".to_string())
+    }
+
+    /// Sequence-ordered variant of [`Self::stop`]; returns `Ok(None)` without side effects if a
+    /// newer override command already claimed a higher sequence.
+    pub fn stop_with_seq(&self, client_seq: Option<u64>) -> Result<Option<(i32, bool)>, String> {
+        if self.inner.is_seq_stale(client_seq, true) {
+            return Ok(None);
+        }
+        crate::map_log!(3, "[COORD] stop(seq={:?})", client_seq);
+        if client_seq.is_none() {
+            let pre_epoch = self.inner.bump_epochs();
+            self.inner.cancel_all_io(pre_epoch);
+            self.inner.custom_registry.abort_all();
+        }
 
         let _guard = lock_unpoisoned(&self.inner.dispatch_lock);
+        if self.inner.is_seq_stale(client_seq, true) {
+            return Ok(None);
+        }
         let epoch = self.inner.bump_epochs();
         self.inner.cancel_all_io(epoch);
         self.inner.custom_registry.abort_all();
-        self.inner.engine.exec(|ply| {
-            ply.music_manager.stop();
-            ply.music_manager.inner.sync_planned_index_to_current();
-            ply.output_manager
-                .visualizer_seqlock
-                .write(|d| *d = VisualizerData::default());
-            (
-                ply.music_manager
-                    .inner
-                    .playback_state
-                    .load(Ordering::Relaxed),
-                ply.music_manager.inner.crossfade.is_active(),
-            )
-        })
+        self.inner
+            .engine
+            .exec(|ply| {
+                ply.music_manager.stop();
+                ply.music_manager.inner.sync_planned_index_to_current();
+                ply.output_manager
+                    .visualizer_seqlock
+                    .write(|d| *d = VisualizerData::default());
+                (
+                    ply.music_manager
+                        .inner
+                        .playback_state
+                        .load(Ordering::Relaxed),
+                    ply.music_manager.inner.crossfade.is_active(),
+                )
+            })
+            .map(Some)
     }
 
     /// Shuts down `map-ctrl-coord`, cancels all pending/active I/O opens, and joins pool threads.
@@ -808,6 +933,20 @@ impl ControlCoordinator {
 }
 
 impl CoordInner {
+    /// Returns `true` when `client_seq` has been superseded by a newer client command.
+    #[inline]
+    fn is_seq_stale(&self, client_seq: Option<u64>, check_override_only: bool) -> bool {
+        let Some(seq) = client_seq else {
+            return false;
+        };
+        let floor = if check_override_only {
+            self.latest_override_seq.load(Ordering::Acquire)
+        } else {
+            self.latest_play_seq.load(Ordering::Acquire)
+        };
+        seq < floor
+    }
+
     /// Advances prewarm, auto-advance, and transport epochs, clearing in-flight auto-advance
     /// tracking and returning the new `transport_epoch`.
     fn bump_epochs(&self) -> u64 {
@@ -1217,6 +1356,8 @@ impl CoordInner {
                             code,
                             detail_msg
                         );
+                        let err_message = detail_msg
+                            .unwrap_or_else(|| format!("Failed to open track: error {}", code));
                         let auto_params = match job.kind {
                             ActiveOpenKind::AutoAdvance {
                                 expected_deck_id,
@@ -1235,35 +1376,42 @@ impl CoordInner {
                         let coord = self.clone();
                         let expected_epoch = job.epoch;
                         let include_meta = job.include_meta;
-                        {
+                        let (emit_error, reconcile_snap) = {
                             let _guard = lock_unpoisoned(&self.dispatch_lock);
                             if expected_epoch == self.transport_epoch.load(Ordering::Acquire)
                                 && !self.disposed.load(Ordering::Acquire)
                             {
-                                let reconcile_snap = self
+                                let (should_emit, snap_opt) = self
                                     .engine
                                     .exec(move |ply| {
                                         if expected_epoch
                                             != coord.transport_epoch.load(Ordering::Acquire)
                                         {
-                                            return None;
+                                            return (false, None);
                                         }
-                                        ply.music_manager
-                                            .inner
-                                            .pending_open_active
-                                            .store(false, Ordering::Release);
-                                        ply.music_manager
-                                            .inner
-                                            .pending_open_seek_ms
-                                            .store(0, Ordering::Release);
-                                        let prev_auto = ply
-                                            .music_manager
-                                            .inner
-                                            .pending_auto_advance_prev_index
-                                            .swap(-1, Ordering::AcqRel);
                                         if let Some((exp_deck, exp_gen, exp_seek, exp_auto)) =
                                             auto_params
                                         {
+                                            if exp_auto
+                                                != coord.auto_advance_epoch.load(Ordering::Acquire)
+                                            {
+                                                // Seek/loop-change preempted this auto-advance; leave
+                                                // any newer pending auto-advance state intact.
+                                                return (false, None);
+                                            }
+                                            ply.music_manager
+                                                .inner
+                                                .pending_open_active
+                                                .store(false, Ordering::Release);
+                                            ply.music_manager
+                                                .inner
+                                                .pending_open_seek_ms
+                                                .store(0, Ordering::Release);
+                                            let prev_auto = ply
+                                                .music_manager
+                                                .inner
+                                                .pending_auto_advance_prev_index
+                                                .swap(-1, Ordering::AcqRel);
                                             let active = ply.music_manager.active_deck_ref();
                                             let cur_playback = PlaybackState::from_i32(
                                                 ply.music_manager
@@ -1271,9 +1419,7 @@ impl CoordInner {
                                                     .playback_state
                                                     .load(Ordering::Relaxed),
                                             );
-                                            if exp_auto
-                                                == coord.auto_advance_epoch.load(Ordering::Acquire)
-                                                && cur_playback == PlaybackState::Playing
+                                            if cur_playback == PlaybackState::Playing
                                                 && active.deck_id == exp_deck
                                                 && active.open_generation.load(Ordering::Acquire)
                                                     == exp_gen
@@ -1296,15 +1442,30 @@ impl CoordInner {
                                                 ply.music_manager
                                                     .active_deck_mut()
                                                     .finish_at_end();
-                                                return Some(capture_track_snapshot(
-                                                    ply,
-                                                    false,
-                                                    include_meta,
-                                                    false,
-                                                ));
+                                                return (
+                                                    true,
+                                                    Some(capture_track_snapshot(
+                                                        ply,
+                                                        false,
+                                                        include_meta,
+                                                        false,
+                                                    )),
+                                                );
                                             }
-                                            None
+                                            (false, None)
                                         } else {
+                                            ply.music_manager
+                                                .inner
+                                                .pending_open_active
+                                                .store(false, Ordering::Release);
+                                            ply.music_manager
+                                                .inner
+                                                .pending_open_seek_ms
+                                                .store(0, Ordering::Release);
+                                            ply.music_manager
+                                                .inner
+                                                .pending_auto_advance_prev_index
+                                                .store(-1, Ordering::Release);
                                             let item_id_opt = {
                                                 let active = ply.music_manager.active_deck_ref();
                                                 if active.state.load(Ordering::Acquire)
@@ -1328,22 +1489,52 @@ impl CoordInner {
                                                     ply.music_manager
                                                         .inner
                                                         .sync_planned_index_to_current();
-                                                    return Some(capture_track_snapshot(
-                                                        ply,
-                                                        false,
-                                                        include_meta,
+                                                    return (
                                                         true,
-                                                    ));
+                                                        Some(capture_track_snapshot(
+                                                            ply,
+                                                            false,
+                                                            include_meta,
+                                                            true,
+                                                        )),
+                                                    );
                                                 }
                                             }
-                                            None
+                                            ply.music_manager.inner.playback_state.store(
+                                                PlaybackState::Stopped.as_i32(),
+                                                Ordering::Release,
+                                            );
+                                            ply.music_manager
+                                                .inner
+                                                .sync_planned_index_to_current();
+                                            (
+                                                true,
+                                                Some(TrackTransitionSnapshot {
+                                                    queue_changed: false,
+                                                    queue_ids: None,
+                                                    queue_version: None,
+                                                    emit_shuffle: false,
+                                                    cur_idx: ply.music_manager.current_index(),
+                                                    is_shuffled: ply.music_manager.is_shuffled(),
+                                                    playback_state: PlaybackState::Stopped
+                                                        .as_i32(),
+                                                    is_playing: false,
+                                                    is_xfading: ply
+                                                        .music_manager
+                                                        .inner
+                                                        .crossfade
+                                                        .is_active(),
+                                                    initial_pos: 0,
+                                                    initial_info:
+                                                        crate::api::types::RustAudioInfo::default(),
+                                                    initial_meta: None,
+                                                    buffered_range: Some((0, 0, false)),
+                                                    replay_gain: None,
+                                                }),
+                                            )
                                         }
                                     })
-                                    .ok()
-                                    .flatten();
-                                if let Some(snap) = reconcile_snap {
-                                    (self.on_async_commit)(snap);
-                                }
+                                    .unwrap_or((false, None));
                                 if let Some((exp_deck, exp_gen, exp_seek, exp_auto)) = auto_params {
                                     if exp_auto == self.auto_advance_epoch.load(Ordering::Acquire) {
                                         let mut inflight =
@@ -1353,11 +1544,21 @@ impl CoordInner {
                                         }
                                     }
                                 }
+                                (should_emit, snap_opt)
+                            } else {
+                                (false, None)
                             }
+                        };
+                        if let Some(snap) = reconcile_snap {
+                            (self.on_async_commit)(snap);
                         }
-                        if let Some(ref w) = waiter {
-                            w.resolve(Err(detail_msg
-                                .unwrap_or_else(|| format!("Failed to open track: error {}", code))));
+                        if emit_error {
+                            (self.on_error)(code, err_message.clone());
+                            if let Some(ref w) = waiter {
+                                w.resolve(Err(err_message));
+                            }
+                        } else {
+                            resolve_ok_none();
                         }
                     }
                     IoOpenOutcome::Opened(deck) => {

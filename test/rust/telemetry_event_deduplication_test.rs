@@ -110,11 +110,11 @@ fn test_metadata_single_emission_guarantee() {
         .expect("set_queue failed");
 
     player
-        .play(Some(1), None, None, Some(100))
+        .play(Some(1), None, None, Some(100), None)
         .expect("play failed");
     player.set_metadata_enabled(false);
     player.set_metadata_enabled(true);
-    player.stop();
+    player.stop(None);
     player.dispose();
 }
 
@@ -133,8 +133,8 @@ fn test_visualizer_deduplication_guarantee() {
     player.set_visualizer_enabled(true);
 
     // When stopped or paused, visualizer filter deduplicates identical default/zero events.
-    player.pause();
-    player.stop();
+    player.pause(None);
+    player.stop(None);
     player.set_visualizer_enabled(false);
     player.dispose();
 }

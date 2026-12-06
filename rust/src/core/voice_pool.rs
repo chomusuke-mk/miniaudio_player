@@ -1579,6 +1579,34 @@ impl EffectCatalog {
         displaced_buffers
     }
 
+    /// Evicts cached buffers from entries that will be dropped or re-decoded by `incoming` so
+    /// heap memory can be freed before decoding replacements.
+    pub fn take_superseded_buffers(&mut self, incoming: &[EffectCatalogItem]) -> Vec<SoundBuffer> {
+        let mut taken = Vec::new();
+        for entry in &mut self.entries {
+            if entry.inner.buffer.is_none() {
+                continue;
+            }
+            let reusable = incoming.iter().any(|item| {
+                item.id == entry.inner.id
+                    && item.source.data_bytes.is_none()
+                    && item.source.source == entry.inner.source.source
+            });
+            if !reusable {
+                if let Some(buf) = entry.inner.buffer.take() {
+                    self.allocated_ram_bytes =
+                        self.allocated_ram_bytes.saturating_sub(entry.inner.byte_size);
+                    entry.inner.byte_size = 0;
+                    taken.push(buf);
+                }
+            }
+        }
+        if !taken.is_empty() {
+            self.sync_metrics_ram();
+        }
+        taken
+    }
+
     /// Evicts lowest-scoring evictable entries (skipping `exclude_idx`) until
     /// `allocated_ram_bytes <= target_bytes` or no evictable buffers remain, returning
     /// `(evicted_any, evicted_buffers)`.

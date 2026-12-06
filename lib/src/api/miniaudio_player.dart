@@ -1812,7 +1812,7 @@ class MiniaudioPlayer<T> {
     await _disposeAudioTaps();
     await _closeManagedProviders();
     try {
-      _rustPlayer.dispose();
+      await _rustPlayer.dispose();
     } catch (e) {
       MapLogger.warn('Failed disposing native RustMiniaudioPlayer: $e');
     }

@@ -326,3 +326,61 @@ fn test_analysis_sequential_library_50_files() {
         proj_1500_s / 60.0
     );
 }
+
+#[test]
+#[ignore = "utility generator consumed by test/web/run_web_memory_perf_test.mjs"]
+fn print_web_analysis_ground_truth_json() {
+    use std::fmt::Write;
+    const WEB_PARITY_TRACKS: &[&str] = &[
+        "01_Apex_Momentum.mp3",
+        "02_Bailando_con_tu_recuerdo.opus",
+        "04_Belaya_Tishina.flac",
+        "05_Burning_in_the_Electric_Light.ogg",
+        "06_Calculated_Motion_aac.m4a",
+        "07_Fevered_Strings_alac.m4a",
+        "09_Flesh_and_Chrome.wv",
+        "10_La_cicatriz_del_andén.aac",
+        "11_Mar_de_cristal.mka",
+        "13_Overture_for_the_Floor.webm",
+        "17_Running_To_Meet_The_Sun.wav",
+        "18_Running_With_Daylight.aif",
+        "25_Velocity_of_One.ape",
+        "27_\u{00a1}Yo_me_opongo_.caf",
+        "29_駆け抜けて、この空を.dsf",
+        "hls/28_Разводят_мосты.m3u8",
+    ];
+
+    let mut json = String::from("{");
+    for (idx, &rel) in WEB_PARITY_TRACKS.iter().enumerate() {
+        let path_buf = FixtureResolver::resolve(rel);
+        let path_str = path_buf.to_string_lossy().into_owned();
+        let res = analyze_audio_source(make_source(idx as i64 + 1, path_str), cfg(true, true, true, true))
+            .unwrap_or_else(|e| panic!("Ground truth analyze failed for {}: {}", rel, e));
+
+        if idx > 0 {
+            json.push(',');
+        }
+        let escaped_key = rel.replace('\\', "\\\\").replace('"', "\\\"");
+        let dur_ms = res.audio_info.duration_ms.unwrap_or(0);
+        let _ = write!(
+            json,
+            "\"{}\":{{\"durationMs\":{},\"sampleRate\":{},\"channels\":{},\"lufs\":{:.6},\"peak\":{:.6},\"hasChromaprint\":{},\"waveform\":[",
+            escaped_key,
+            dur_ms,
+            res.audio_info.sample_rate,
+            res.audio_info.channels,
+            res.integrated_lufs,
+            res.replay_gain_peak,
+            res.has_chromaprint
+        );
+        for (wi, &w) in res.waveform_peaks.iter().enumerate() {
+            if wi > 0 {
+                json.push(',');
+            }
+            let _ = write!(json, "{:.6}", w);
+        }
+        json.push_str("]}");
+    }
+    json.push('}');
+    println!("WEB_GROUND_TRUTH_JSON:{}", json);
+}

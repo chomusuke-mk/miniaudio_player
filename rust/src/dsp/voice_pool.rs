@@ -6,8 +6,8 @@ use std::sync::Arc;
 /// Pre-decoded PCM audio buffer in memory, shared across multiple voices with zero copies.
 #[derive(Debug, Clone)]
 pub struct SoundBuffer {
-    /// Shared reference to interleaved float PCM audio samples.
-    pub samples: Arc<[f32]>,
+    /// Shared immutable reference to interleaved float PCM audio samples.
+    pub samples: Arc<Box<[f32]>>,
     /// Sample rate in Hz.
     pub sample_rate: u32,
     /// Channel count.
@@ -24,7 +24,7 @@ impl SoundBuffer {
         let total_frames = samples.len() / ch;
         let duration_ms = (total_frames as u64 * 1000) / sr as u64;
         Self {
-            samples: samples.into(),
+            samples: Arc::new(samples.into_boxed_slice()),
             sample_rate: sr,
             channels: ch,
             duration_ms,
@@ -82,17 +82,37 @@ impl SoundBuffer {
             format!("Failed to probe audio format: {:?}", e)
         })?;
 
-        let sr = engine.sample_rate();
-        let ch = engine.channels() as usize;
-        let mut pcm = Vec::with_capacity(32768);
-        let mut packet_pcm = Vec::with_capacity(4096);
+        let sr = engine.sample_rate().max(8000);
+        let ch = (engine.channels() as usize).max(1);
+        let has_duration_hint = matches!(engine.duration_ms(), Some(dur_ms) if dur_ms > 0);
+        let initial_cap = match engine.duration_ms() {
+            Some(dur_ms) if dur_ms > 0 => {
+                let est_frames = dur_ms.saturating_mul(sr as u64) / 1000;
+                let est_samples = est_frames.saturating_mul(ch as u64);
+                let max_samples: u64 = 64 * 1024 * 1024;
+                (est_samples.min(max_samples) as usize).max(32768)
+            }
+            _ => (sr as usize).saturating_mul(ch).saturating_mul(4).clamp(32768, 1_048_576),
+        };
+        let mut pcm = Vec::with_capacity(initial_cap);
 
-        while engine.decode_next_frame(&mut packet_pcm).map_err(|e| {
-            crate::map_log!(1, "[SFX_DECODE] Decoding error (sr={}, ch={}): {:?}", sr, ch, e);
-            format!("Decoding error: {:?}", e)
-        })? {
-            pcm.extend_from_slice(&packet_pcm);
+        loop {
+            if pcm.capacity().saturating_sub(pcm.len()) < 8192 {
+                let extra = if has_duration_hint {
+                    65_536
+                } else {
+                    (pcm.len() / 2).max(65_536)
+                };
+                pcm.reserve_exact(extra);
+            }
+            if !engine.decode_next_frame_append(&mut pcm).map_err(|e| {
+                crate::map_log!(1, "[SFX_DECODE] Decoding error (sr={}, ch={}): {:?}", sr, ch, e);
+                format!("Decoding error: {:?}", e)
+            })? {
+                break;
+            }
         }
+        drop(engine);
 
         if pcm.is_empty() {
             crate::map_log!(1, "[SFX_DECODE] Decoded stream contained zero PCM frames (hint={:?})", hint);

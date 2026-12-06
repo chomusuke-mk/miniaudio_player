@@ -372,19 +372,20 @@ fn scenario_1_16_thread_control_queue_navigation_chaos_matrix() {
                                     Some(rng.random_range(0..5)),
                                     Some(rng.random_bool(0.3)),
                                     Some(rng.random_range(0..400)),
+                                    None,
                                 );
                             }
                             1 => {
-                                let _ = p.next(Some(rng.random_range(0..100)));
+                                let _ = p.next(Some(rng.random_range(0..100)), None);
                             }
                             2 => {
-                                let _ = p.previous();
+                                let _ = p.previous(None);
                             }
                             3 => {
                                 let _ = p.seek(rng.random_range(0..800));
                             }
-                            4 => p.pause(),
-                            5 => p.stop(),
+                            4 => p.pause(None),
+                            5 => p.stop(None),
                             6 => p.set_loop_mode(rng.random_range(0..=2)),
                             7 => p.set_shuffle(rng.random_bool(0.5)),
                             _ => p.set_crossfade(RustCrossfadeConfig {
@@ -426,7 +427,7 @@ fn scenario_1_16_thread_control_queue_navigation_chaos_matrix() {
     assert_eq!(total_ops.load(Ordering::Acquire), 16 * 40);
 
     // Deterministic clean recovery after chaos matrix.
-    player.stop();
+    player.stop(None);
     player
         .set_queue(vec![RustAudioSource {
             id: 99_999,
@@ -439,9 +440,9 @@ fn scenario_1_16_thread_control_queue_navigation_chaos_matrix() {
         }])
         .expect("Post-chaos set_queue failed");
     player
-        .play(Some(99_999), None, None, Some(50))
+        .play(Some(99_999), None, None, Some(50), None)
         .expect("Post-chaos play recovery failed");
-    player.stop();
+    player.stop(None);
     player.dispose();
 }
 
@@ -524,7 +525,7 @@ fn scenario_2_high_frequency_dsp_storm_during_decode_seek_crossfade() {
         .start_recording(rec_path.to_string_lossy().to_string(), 1 /* Float32 */, 0 /* All */)
         .expect("start_recording failed");
     player
-        .play(Some(1), None, None, Some(0))
+        .play(Some(1), None, None, Some(0), None)
         .expect("play failed");
 
     let voice_id = player
@@ -611,9 +612,9 @@ fn scenario_2_high_frequency_dsp_storm_during_decode_seek_crossfade() {
                 // 2 threads driving seeks, crossfades, and navigation simultaneously
                 for _ in 0..35 {
                     let _ = p.seek(rng.random_range(0..1500));
-                    let _ = p.next(Some(rng.random_range(20..180)));
+                    let _ = p.next(Some(rng.random_range(20..180)), None);
                     let _ = p.seek(rng.random_range(0..1200));
-                    let _ = p.previous();
+                    let _ = p.previous(None);
                 }
             } else {
                 // 2 threads modulating 3D spatial listener, Doppler, and SFX voice parameters
@@ -678,7 +679,7 @@ fn scenario_2_high_frequency_dsp_storm_during_decode_seek_crossfade() {
         }
     }
 
-    player.stop();
+    player.stop(None);
     player.dispose();
     let _ = std::fs::remove_dir_all(&temp_dir);
 }
@@ -1043,7 +1044,7 @@ fn scenario_5_hardware_routing_capture_ducking_and_mid_crossfade_recording() {
             },
         ])
         .expect("set_queue failed");
-    player.play(Some(1), None, None, Some(0)).expect("play failed");
+    player.play(Some(1), None, None, Some(0), None).expect("play failed");
     player
         .start_recording(rec_pub_path.to_string_lossy().to_string(), 0 /* Pcm16 */, 0)
         .expect("start_recording failed");
@@ -1122,9 +1123,9 @@ fn scenario_5_hardware_routing_capture_ducking_and_mid_crossfade_recording() {
                     }
                     _ => {
                         if step % 2 == 0 {
-                            let _ = p.next(Some(80));
+                            let _ = p.next(Some(80), None);
                         } else {
-                            let _ = p.previous();
+                            let _ = p.previous(None);
                         }
                         p.set_visualizer_source(step % 5);
                     }
@@ -1139,7 +1140,7 @@ fn scenario_5_hardware_routing_capture_ducking_and_mid_crossfade_recording() {
     let pub_rec = player.stop_recording().expect("stop_recording failed");
     assert!(pub_rec.bytes_written >= 44);
     assert!(rec_pub_path.exists());
-    player.stop();
+    player.stop(None);
     player.dispose();
 
     // Part B: Deterministic mid-crossfade EngineActorHandle + HardwareDeviceSupervisor recording flush
@@ -1392,12 +1393,12 @@ fn scenario_7_rapid_lifecycle_churn_25_cycles() {
                 b.wait();
                 match wid {
                     0 => {
-                        let _ = p.play(None, Some(0), Some(cycle % 2 == 0), Some(0));
-                        let _ = p.next(Some(50));
+                        let _ = p.play(None, Some(0), Some(cycle % 2 == 0), Some(0), None);
+                        let _ = p.next(Some(50), None);
                     }
                     1 => {
                         let _ = p.seek(50);
-                        p.pause();
+                        p.pause(None);
                     }
                     2 => {
                         let _ = p.play_effect(

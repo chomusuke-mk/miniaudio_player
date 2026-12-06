@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::time::Duration;
 use crate::sync::thread::{self, JoinHandle};
 use crate::sync::MonotonicInstant as Instant;
@@ -204,6 +204,10 @@ struct PoolMailbox {
     shutdown: bool,
     /// Next unique identifier assigned to queued prewarm jobs.
     next_prewarm_uid: u64,
+    /// Whether the local fast-lane worker thread has been spawned.
+    local_workers_spawned: bool,
+    /// Whether the network-lane worker threads have been spawned.
+    net_workers_spawned: bool,
     /// Latest queued active job for the local fast lane.
     local_active: Option<ActiveOpenJob>,
     /// Latest queued active job for the network lane.
@@ -294,7 +298,7 @@ enum WorkerLane {
 /// Bounded interruptible thread pool separating fast local opens from slow network opens.
 ///
 /// Runs `1` dedicated `map-io-local` worker for file/memory/`custom://` tracks (0 ms wait)
-/// and `4` (`2` on `wasm32`) `map-io-net-*` workers for `http://`, `https://`, and `icy://`
+/// and `4` (`3` on `wasm32`) `map-io-net-*` workers for `http://`, `https://`, and `icy://`
 /// tracks with rapid-skip epoch coalescing.
 pub struct IoWorkerPool {
     /// Synchronized job mailbox and condition variable shared across all worker lanes.
@@ -315,12 +319,14 @@ pub struct IoWorkerPool {
     pub active_opens_executed: Arc<AtomicU64>,
     /// Total number of active track open requests coalesced or superseded before completion.
     pub active_opens_coalesced: Arc<AtomicU64>,
+    /// Weak self-reference enabling lazy worker spawning on demand.
+    self_weak: Weak<Self>,
 }
 
 impl IoWorkerPool {
     /// Number of worker threads dedicated to network (`http://`, `https://`, `icy://`) opens.
     #[cfg(target_arch = "wasm32")]
-    const NET_WORKERS: usize = 2;
+    const NET_WORKERS: usize = 3;
     /// Number of worker threads dedicated to network (`http://`, `https://`, `icy://`) opens.
     #[cfg(not(target_arch = "wasm32"))]
     const NET_WORKERS: usize = 4;
@@ -342,15 +348,19 @@ impl IoWorkerPool {
     /// Spawns the `IoWorkerPool` (`1` local worker and `NET_WORKERS` network workers) backed by
     /// `reaper` and delivering completed opens to `on_complete`.
     pub fn spawn(reaper: ReaperHandle, on_complete: CompletionCallback) -> Arc<Self> {
+        let eager_spawn = !cfg!(target_arch = "wasm32");
         crate::map_log!(
             3,
-            "[IO_POOL] Spawning IoWorkerPool (local=1, net={})",
+            "[IO_POOL] Initializing IoWorkerPool (eager={}, local=1, net={})",
+            eager_spawn,
             Self::NET_WORKERS
         );
         let state = Arc::new((
             Mutex::new(PoolMailbox {
                 shutdown: false,
                 next_prewarm_uid: 1,
+                local_workers_spawned: eager_spawn,
+                net_workers_spawned: eager_spawn,
                 local_active: None,
                 net_active: None,
                 local_prewarm: None,
@@ -368,7 +378,7 @@ impl IoWorkerPool {
 
         let active_workers = Arc::new((Mutex::new(0usize), Condvar::new()));
 
-        let pool = Arc::new(Self {
+        let pool = Arc::new_cyclic(|weak| Self {
             state,
             shutdown_token: CancelToken::new(),
             reaper,
@@ -378,9 +388,10 @@ impl IoWorkerPool {
             latest_epoch: Arc::new(AtomicU64::new(0)),
             active_opens_executed: Arc::new(AtomicU64::new(0)),
             active_opens_coalesced: Arc::new(AtomicU64::new(0)),
+            self_weak: weak.clone(),
         });
 
-        {
+        if eager_spawn {
             let mut handles = lock_unpoisoned(&pool.workers_done_flags);
             Self::spawn_worker_thread(&pool, "map-io-local", WorkerLane::Local, &mut handles);
             for i in 0..Self::NET_WORKERS {
@@ -390,6 +401,29 @@ impl IoWorkerPool {
         }
 
         pool
+    }
+
+    /// Spawns requested I/O worker lane threads lazily when first needed (used on WebAssembly).
+    fn ensure_lane_workers(&self, spawn_local: bool, spawn_net: bool) {
+        if !spawn_local && !spawn_net {
+            return;
+        }
+        let Some(pool) = self.self_weak.upgrade() else {
+            return;
+        };
+        let mut handles = lock_unpoisoned(&pool.workers_done_flags);
+        if pool.shutdown_token.is_cancelled() {
+            return;
+        }
+        if spawn_local {
+            Self::spawn_worker_thread(&pool, "map-io-local", WorkerLane::Local, &mut handles);
+        }
+        if spawn_net {
+            for i in 0..Self::NET_WORKERS {
+                let name = format!("map-io-net-{}", i);
+                Self::spawn_worker_thread(&pool, &name, WorkerLane::Network, &mut handles);
+            }
+        }
     }
 
     /// Spawns a single worker thread named `name` servicing `lane` on `pool`, recording its
@@ -610,6 +644,8 @@ impl IoWorkerPool {
 
         let mut tokens_to_cancel: Vec<CancelToken> = Vec::new();
         let mut waiters_to_resolve: Vec<OpenWaiter> = Vec::new();
+        let mut spawn_local = false;
+        let mut spawn_net = false;
         let is_local = Self::is_local_item(&job.item);
         let job_epoch = job.epoch;
         let job_track_id = job.item.id;
@@ -710,10 +746,18 @@ impl IoWorkerPool {
                 }
 
                 if is_local {
+                    if !guard.local_workers_spawned {
+                        guard.local_workers_spawned = true;
+                        spawn_local = true;
+                    }
                     guard.net_coalesce_until = None;
                     guard.net_burst_cap = None;
                     guard.local_active = Some(job);
                 } else {
+                    if !guard.net_workers_spawned {
+                        guard.net_workers_spawned = true;
+                        spawn_net = true;
+                    }
                     if guard.inflight_net_active.is_empty() {
                         guard.net_coalesce_until = None;
                         guard.net_burst_cap = None;
@@ -738,6 +782,8 @@ impl IoWorkerPool {
             cv.notify_all();
         }
 
+        self.ensure_lane_workers(spawn_local, spawn_net);
+
         for tok in tokens_to_cancel {
             tok.cancel();
         }
@@ -749,6 +795,8 @@ impl IoWorkerPool {
     /// Submits a background prewarm `job` unless an active track transition is already underway.
     pub fn submit_prewarm(&self, job: PrewarmJob) {
         let mut tokens_to_cancel: Vec<CancelToken> = Vec::new();
+        let mut spawn_local = false;
+        let mut spawn_net = false;
         let is_local = Self::is_local_item(&job.item);
         let track_id = job.item.id;
         {
@@ -804,8 +852,16 @@ impl IoWorkerPool {
             guard.next_prewarm_uid = uid.wrapping_add(1).max(1);
             let queued = QueuedPrewarm { uid, job };
             if is_local {
+                if !guard.local_workers_spawned {
+                    guard.local_workers_spawned = true;
+                    spawn_local = true;
+                }
                 guard.local_prewarm = Some(queued);
             } else {
+                if !guard.net_workers_spawned {
+                    guard.net_workers_spawned = true;
+                    spawn_net = true;
+                }
                 guard.net_prewarm = Some(queued);
             }
             crate::map_log!(
@@ -817,6 +873,7 @@ impl IoWorkerPool {
             );
             cv.notify_all();
         }
+        self.ensure_lane_workers(spawn_local, spawn_net);
         for tok in tokens_to_cancel {
             tok.cancel();
         }
@@ -994,6 +1051,7 @@ impl IoWorkerPool {
                     &job.template,
                     &job.cancel,
                     &self.shutdown_token,
+                    &self.reaper,
                     prebuffer_pcm,
                 );
                 self.finish_inflight_active(lane, epoch);
@@ -1021,6 +1079,7 @@ impl IoWorkerPool {
                     &job.template,
                     &job.cancel,
                     &self.shutdown_token,
+                    &self.reaper,
                     false,
                 );
                 if let Some(active_job) =
@@ -1087,6 +1146,7 @@ impl IoWorkerPool {
     /// Opens `item` onto a fresh [`StreamingDeck`] configured from `template`, using optional
     /// `custom_factory` and `dart_resolver`, cooperatively observing `cancel` and `shutdown_token`,
     /// and optionally waiting for an initial PCM cushion when `prebuffer_pcm` is `true`.
+    #[allow(clippy::too_many_arguments)]
     fn run_open(
         item: &AudioSourceCore,
         custom_factory: Option<&CustomSourceFactory>,
@@ -1094,6 +1154,7 @@ impl IoWorkerPool {
         template: &DeckDspTemplate,
         cancel: &CancelToken,
         shutdown_token: &CancelToken,
+        reaper: &ReaperHandle,
         prebuffer_pcm: bool,
     ) -> IoOpenOutcome {
         if cancel.is_cancelled() || shutdown_token.is_cancelled() {
@@ -1101,7 +1162,7 @@ impl IoWorkerPool {
         }
         let _shutdown_guard = shutdown_token.link_child(cancel);
 
-        let Ok(mut deck) = StreamingDeck::new_deck(
+        let Ok(mut deck) = StreamingDeck::new_idle_deck(
             template.sample_rate,
             template.channels,
             template.period_size,
@@ -1125,7 +1186,7 @@ impl IoWorkerPool {
         );
         if res == MAP_ERROR_ABORTED || cancel.is_cancelled() || shutdown_token.is_cancelled() {
             crate::map_log!(4, "[IO_POOL] Open aborted for track id={}", item.id);
-            drop(deck);
+            reaper.reap_value(deck);
             return IoOpenOutcome::Aborted;
         }
         if res != MAP_SUCCESS {
@@ -1137,7 +1198,7 @@ impl IoWorkerPool {
                 res,
                 err_msg
             );
-            drop(deck);
+            reaper.reap_value(deck);
             return IoOpenOutcome::Failed(res, err_msg);
         }
         if prebuffer_pcm {
@@ -1149,7 +1210,7 @@ impl IoWorkerPool {
                     "[IO_POOL] Open aborted during prebuffer for track id={}",
                     item.id
                 );
-                drop(deck);
+                reaper.reap_value(deck);
                 return IoOpenOutcome::Aborted;
             }
         }

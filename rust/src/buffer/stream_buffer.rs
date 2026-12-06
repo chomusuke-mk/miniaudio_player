@@ -667,7 +667,11 @@ impl StreamBuffer {
     pub const DEFAULT_HEAD_INITIAL_SIZE: usize = 64 * 1024;
     /// Default minimum growth increment for linear/sparse buffers (32 KB).
     pub const DEFAULT_MIN_GROWTH: usize = 32 * 1024;
-    /// Default capacity for circular audio body buffers (8 MB).
+    /// Default capacity for circular audio body buffers (4 MB on WebAssembly, 8 MB on native).
+    #[cfg(target_arch = "wasm32")]
+    pub const DEFAULT_BODY_CAPACITY: usize = 4 * 1024 * 1024;
+    /// Default capacity for circular audio body buffers (8 MB on native, 4 MB on WebAssembly).
+    #[cfg(not(target_arch = "wasm32"))]
     pub const DEFAULT_BODY_CAPACITY: usize = 8 * 1024 * 1024;
     /// Default free-space hysteresis threshold (256 KB) before waking a throttled producer.
     pub const DEFAULT_FREE_SPACE_RESUME_BYTES: usize = 256 * 1024;

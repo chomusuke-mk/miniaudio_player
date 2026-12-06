@@ -498,6 +498,9 @@ impl OutputManager {
         let ch = channels.max(1);
         let effective_period = period_size.clamp(64, 8192);
         let prefill_frames = target_output_cushion_frames(sample_rate, effective_period as usize);
+        #[cfg(target_arch = "wasm32")]
+        let buffer_capacity = (sample_rate as usize * ch / 2).max(prefill_frames * ch * 2);
+        #[cfg(not(target_arch = "wasm32"))]
         let buffer_capacity = (sample_rate as usize * ch * 2).max(prefill_frames * ch * 2);
         #[allow(unused_mut)]
         let (mut prod, cons) = rtrb::RingBuffer::new(buffer_capacity);

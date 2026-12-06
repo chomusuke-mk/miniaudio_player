@@ -17,9 +17,9 @@ use flutter_rust_bridge::for_generated::wasm_bindgen::prelude::*;
 use super::wasm_ureq_protocol::{
     advance_ring_pos, decode_header_wire_bytes, ring_available, WasmStreamShared, CTRL_ABORTED,
     CTRL_HDR_LEN, CTRL_JS_EXITED, CTRL_JS_WAIT_FALLBACK, CTRL_READ_POS, CTRL_STATE, CTRL_STATUS,
-    CTRL_WAKE_JS, CTRL_WAKE_RUST, CTRL_WORDS, CTRL_WRITE_POS, ERR_CORS_ICY_BLOCKED,
-    ERR_CORS_RANGE_BLOCKED, HDR_CAP, RING_CAP, STATE_CONNECTING, STATE_EOF, STATE_ERROR,
-    STATUS_CORS_ICY_BLOCKED, STATUS_CORS_RANGE_BLOCKED,
+    CTRL_WAKE_JS, CTRL_WAKE_RUST, CTRL_WRITE_POS, ERR_CORS_ICY_BLOCKED, ERR_CORS_RANGE_BLOCKED,
+    HDR_CAP, RING_CAP, STATE_CONNECTING, STATE_EOF, STATE_ERROR, STATUS_CORS_ICY_BLOCKED,
+    STATUS_CORS_RANGE_BLOCKED,
 };
 use crate::sync::{lock_unpoisoned, MonotonicInstant};
 
@@ -38,10 +38,6 @@ static ACTIVE_STREAMS: OnceLock<Mutex<HashMap<u32, Arc<WasmStreamShared>>>> = On
 thread_local! {
     /// Cached JS trampoline posting command payloads over `BroadcastChannel`.
     static POST_NET_CMD_FN: RefCell<Option<Function>> = const { RefCell::new(None) };
-    /// Cached JS trampoline invoking `Atomics.wait` on a shared control word.
-    static ATOMICS_WAIT_FN: RefCell<Option<Function>> = const { RefCell::new(None) };
-    /// Cached JS trampoline invoking `Atomics.notify` on a shared control word.
-    static ATOMICS_NOTIFY_FN: RefCell<Option<Function>> = const { RefCell::new(None) };
 }
 
 /// Returns the global mutex-guarded map of in-flight [`WasmStreamShared`] instances.
@@ -50,12 +46,22 @@ fn streams_registry() -> &'static Mutex<HashMap<u32, Arc<WasmStreamShared>>> {
 }
 
 /// Drops completed streams from [`ACTIVE_STREAMS`] once both Rust and JS have released them.
-fn reap_exited_streams() {
+pub(crate) fn reap_exited_streams() {
     if let Ok(mut map) = streams_registry().try_lock() {
         map.retain(|_, shared| {
             Arc::strong_count(shared) > 1
                 || shared.ctrl[CTRL_JS_EXITED].load(Ordering::Acquire) == 0
         });
+    }
+}
+
+/// Waits briefly off the browser main thread for JS cleanup before reaping completed streams.
+fn wait_js_exit_briefly(shared: &WasmStreamShared) {
+    if !crate::sync::can_block_current_thread() {
+        return;
+    }
+    if shared.ctrl[CTRL_JS_EXITED].load(Ordering::Acquire) == 0 {
+        wasm_atomics_wait(shared.ctrl_ptr(), CTRL_JS_EXITED, 0, 5);
     }
 }
 
@@ -84,26 +90,11 @@ fn post_net_command(cmd_obj: &Object) -> std::result::Result<(), JsValue> {
 
 /// Wakes any JS waiter blocked on control word `word_idx` at linear-memory offset `ctrl_ptr`.
 fn wasm_atomics_notify(ctrl_ptr: u32, word_idx: usize) {
-    let func = ATOMICS_NOTIFY_FN.with(|cell| {
-        let mut slot = cell.borrow_mut();
-        if slot.is_none() {
-            let code = r#"
-                try {
-                    var view = new Int32Array(mem.buffer, ptr, words);
-                    Atomics.notify(view, idx);
-                } catch (_) {}
-            "#;
-            *slot = Some(Function::new_with_args("mem, ptr, words, idx", code));
-        }
-        slot.clone().unwrap()
-    });
-    let _ = func.call4(
-        &JsValue::NULL,
-        &wasm_bindgen::memory(),
-        &JsValue::from_f64(ctrl_ptr as f64),
-        &JsValue::from_f64(CTRL_WORDS as f64),
-        &JsValue::from_f64(word_idx as f64),
-    );
+    let ptr = (ctrl_ptr as usize + word_idx * std::mem::size_of::<i32>()) as *mut i32;
+    // Safety: `ptr` addresses an aligned atomic `i32` control word in WASM linear memory.
+    unsafe {
+        let _ = core::arch::wasm32::memory_atomic_notify(ptr, u32::MAX);
+    }
 }
 
 /// Blocks the current worker thread on `ctrl_ptr[word_idx]` while its value equals `expected`, up to `timeout_ms`.
@@ -112,30 +103,13 @@ fn wasm_atomics_wait(ctrl_ptr: u32, word_idx: usize, expected: i32, timeout_ms: 
         std::hint::spin_loop();
         return;
     }
-    let func = ATOMICS_WAIT_FN.with(|cell| {
-        let mut slot = cell.borrow_mut();
-        if slot.is_none() {
-            let code = r#"
-                try {
-                    var view = new Int32Array(mem.buffer, ptr, words);
-                    Atomics.wait(view, idx, expected, timeoutMs);
-                } catch (_) {}
-            "#;
-            *slot = Some(Function::new_with_args(
-                "mem, ptr, words, idx, expected, timeoutMs",
-                code,
-            ));
-        }
-        slot.clone().unwrap()
-    });
-    let args = Array::new();
-    args.push(&wasm_bindgen::memory());
-    args.push(&JsValue::from_f64(ctrl_ptr as f64));
-    args.push(&JsValue::from_f64(CTRL_WORDS as f64));
-    args.push(&JsValue::from_f64(word_idx as f64));
-    args.push(&JsValue::from_f64(expected as f64));
-    args.push(&JsValue::from_f64(timeout_ms as f64));
-    let _ = func.apply(&JsValue::NULL, &args);
+    let ptr = (ctrl_ptr as usize + word_idx * std::mem::size_of::<i32>()) as *mut i32;
+    let timeout_ns = (timeout_ms.min((i64::MAX / 1_000_000) as u64) as i64) * 1_000_000;
+    // Safety: `ptr` addresses an aligned atomic `i32` control word in WASM linear memory,
+    // and we only block off the browser main UI thread.
+    unsafe {
+        let _ = core::arch::wasm32::memory_atomic_wait32(ptr, expected, timeout_ns);
+    }
 }
 
 /// Inline JavaScript source executed inside the dedicated pure-JS Network Worker.
@@ -222,11 +196,24 @@ function isCrossOrigin(url) {
         return false;
     }
 }
+var cachedMemBuf = null;
+var cachedI32 = null;
+var cachedU8 = null;
+function ensureMemViews() {
+    var b = wasmMem.buffer;
+    if (cachedMemBuf !== b || !cachedU8 || cachedU8.byteLength !== b.byteLength) {
+        cachedMemBuf = b;
+        cachedI32 = new Int32Array(b);
+        cachedU8 = new Uint8Array(b);
+    }
+}
 function getCtrl(ptr) {
-    return new Int32Array(wasmMem.buffer, ptr, CTRL_WORDS);
+    ensureMemViews();
+    return cachedI32.subarray(ptr >> 2, (ptr >> 2) + CTRL_WORDS);
 }
 function getBuf(ptr, len) {
-    return new Uint8Array(wasmMem.buffer, ptr, len);
+    ensureMemViews();
+    return cachedU8.subarray(ptr, ptr + len);
 }
 function wakeRust(ctrlPtr) {
     var c = getCtrl(ctrlPtr);
@@ -563,9 +550,9 @@ async function pumpStream(d) {
         }
         streams.delete(d.id);
         var cEnd = getCtrl(d.ctrlPtr);
+        wakeRust(d.ctrlPtr);
         Atomics.store(cEnd, CTRL_JS_EXITED, 1);
         Atomics.notify(cEnd, CTRL_JS_EXITED);
-        wakeRust(d.ctrlPtr);
     }
 }
 function handleCommand(ev) {
@@ -1083,7 +1070,8 @@ impl<S> RequestBuilder<S> {
                     open_timeout
                 )));
             }
-            let rem_ms = (open_timeout - elapsed).as_millis().clamp(1, 100) as u64;
+            let max_slice = if self.external_abort.is_some() { 20 } else { 100 };
+            let rem_ms = (open_timeout - elapsed).as_millis().clamp(1, max_slice) as u64;
             wasm_atomics_wait(shared.ctrl_ptr(), CTRL_WAKE_RUST, wake_seq, rem_ms);
         }
 
@@ -1207,6 +1195,7 @@ impl Drop for Body {
     fn drop(&mut self) {
         if let Some(shared) = self.shared.take() {
             abort_shared_stream(&shared);
+            wait_js_exit_briefly(&shared);
             drop(shared);
             reap_exited_streams();
         }
@@ -1321,7 +1310,8 @@ impl Read for WasmHttpReader {
                     "wasm fetch stream read timeout",
                 ));
             }
-            let rem_ms = (self.per_read_timeout - elapsed).as_millis().clamp(1, 100) as u64;
+            let max_slice = if self.external_abort.is_some() { 20 } else { 100 };
+            let rem_ms = (self.per_read_timeout - elapsed).as_millis().clamp(1, max_slice) as u64;
             wasm_atomics_wait(shared.ctrl_ptr(), CTRL_WAKE_RUST, wake_seq, rem_ms);
         }
     }
@@ -1331,6 +1321,7 @@ impl Drop for WasmHttpReader {
     fn drop(&mut self) {
         if let Some(shared) = self.shared.take() {
             abort_shared_stream(&shared);
+            wait_js_exit_briefly(&shared);
             drop(shared);
             reap_exited_streams();
         }

@@ -73,8 +73,8 @@ impl MiniaudioPlayer {
     /// Disposes underlying music and output managers, releasing hardware resources.
     pub fn dispose(&mut self) {
         crate::map_log!(4, "[PLAYER] Disposing MiniaudioPlayer subsystems");
-        self.music_manager.dispose();
         self.output_manager.dispose();
+        self.music_manager.dispose();
     }
 
     /// Creates and initializes the master `MiniaudioPlayer` engine with all modular domains.

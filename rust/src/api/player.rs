@@ -666,7 +666,7 @@ impl RustMiniaudioPlayer {
         }
         let monitor_running = Arc::new(AtomicBool::new(true));
         let metadata_enabled = Arc::new(AtomicBool::new(false));
-        let coordinator = ControlCoordinator::spawn(
+        let coordinator = ControlCoordinator::spawn_with_error(
             engine.clone(),
             custom_registry.clone(),
             hint_rx,
@@ -681,6 +681,12 @@ impl RustMiniaudioPlayer {
                         coord_meta.load(Ordering::Relaxed),
                         snap,
                     );
+                })
+            },
+            {
+                let coord_err_reporter = reporter.clone();
+                Arc::new(move |code, message| {
+                    coord_err_reporter.emit(RustPlayerEvent::Error { code, message });
                 })
             },
         );
@@ -713,10 +719,14 @@ impl RustMiniaudioPlayer {
                 let mut last_default_in_id: Option<String> = None;
 
                 while watcher_running.load(Ordering::Relaxed) {
+                    #[cfg(target_arch = "wasm32")]
+                    const WATCHER_POLL_MS: u64 = 2000;
+                    #[cfg(not(target_arch = "wasm32"))]
+                    const WATCHER_POLL_MS: u64 = 200;
                     let mut triggered = lock_unpoisoned(lock);
                     while !*triggered && watcher_running.load(Ordering::Relaxed) {
                         let (new_triggered, _) = cvar
-                            .wait_timeout(triggered, Duration::from_millis(200))
+                            .wait_timeout(triggered, Duration::from_millis(WATCHER_POLL_MS))
                             .unwrap_or_else(|e| e.into_inner());
                         triggered = new_triggered;
                         if *triggered {
@@ -1313,8 +1323,14 @@ impl RustMiniaudioPlayer {
     // Transport & Playback Methods
     // =========================================================================
 
+    /// Claims a monotonic lock-free client transport sequence for ordering concurrent worker RPCs.
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn claim_transport_seq(&self, is_override: bool) -> u64 {
+        self.coordinator.claim_transport_seq(is_override)
+    }
+
     /// Universal playback command: starts, resumes, or switches tracks by `id` or `position`,
-    /// optionally toggling `shuffled` mode and/or seeking to `seek_ms`.
+    /// optionally toggling `shuffled` mode, seeking to `seek_ms`, and enforcing `client_seq`.
     ///
     /// # Errors
     ///
@@ -1325,19 +1341,21 @@ impl RustMiniaudioPlayer {
         position: Option<usize>,
         shuffled: Option<bool>,
         seek_ms: Option<i64>,
+        client_seq: Option<u64>,
     ) -> Result<(), String> {
         map_log!(
             4,
-            "[API:PLAY] play(id={:?}, position={:?}, shuffled={:?}, seek_ms={:?})",
+            "[API:PLAY] play(id={:?}, position={:?}, shuffled={:?}, seek_ms={:?}, seq={:?})",
             id,
             position,
             shuffled,
-            seek_ms
+            seek_ms,
+            client_seq
         );
         let include_meta = self.metadata_enabled.load(Ordering::Relaxed);
         if let Err(e) = self
             .coordinator
-            .play(id, position, shuffled, seek_ms, include_meta)
+            .play_with_seq(id, position, shuffled, seek_ms, include_meta, client_seq)
         {
             map_log!(1, "[API:PLAY] play() failed: {}", e);
             return Err(e);
@@ -1345,12 +1363,12 @@ impl RustMiniaudioPlayer {
         Ok(())
     }
 
-    /// Pauses playback on the active audio deck without releasing resources.
-    pub fn pause(&self) {
-        map_log!(3, "[NATIVE:PAUSE:START] pause() requested from Dart. Cancelling pending opens and dispatching to engine actor...");
+    /// Pauses playback on the active audio deck without releasing resources, honoring `client_seq`.
+    pub fn pause(&self, client_seq: Option<u64>) {
+        map_log!(3, "[NATIVE:PAUSE:START] pause(seq={:?}) requested from Dart...", client_seq);
         let t0 = Instant::now();
-        match self.coordinator.pause() {
-            Ok((state, is_xfading)) => {
+        match self.coordinator.pause_with_seq(client_seq) {
+            Ok(Some((state, is_xfading))) => {
                 map_log!(
                     3,
                     "[NATIVE:PAUSE:DONE] pause() completed in {}ms. Emitting events...",
@@ -1362,18 +1380,21 @@ impl RustMiniaudioPlayer {
                     RustPlayerEvent::IsCrossfading(is_xfading),
                 ]);
             }
+            Ok(None) => {
+                map_log!(4, "[API:PAUSE] skipped superseded pause(seq={:?})", client_seq);
+            }
             Err(e) => {
                 map_log!(2, "[API:PAUSE] pause() failed: {}", e);
             }
         }
     }
 
-    /// Stops playback and resets elapsed position to the beginning.
-    pub fn stop(&self) {
-        map_log!(3, "[NATIVE:STOP:START] stop() requested from Dart. Cancelling pending opens and dispatching to engine actor...");
+    /// Stops playback and resets elapsed position to the beginning, honoring `client_seq`.
+    pub fn stop(&self, client_seq: Option<u64>) {
+        map_log!(3, "[NATIVE:STOP:START] stop(seq={:?}) requested from Dart...", client_seq);
         let t0 = Instant::now();
-        match self.coordinator.stop() {
-            Ok((state, is_xfading)) => {
+        match self.coordinator.stop_with_seq(client_seq) {
+            Ok(Some((state, is_xfading))) => {
                 map_log!(
                     3,
                     "[NATIVE:STOP:DONE] stop() completed in {}ms. Emitting events...",
@@ -1386,6 +1407,9 @@ impl RustMiniaudioPlayer {
                     RustPlayerEvent::IsCrossfading(is_xfading),
                     RustPlayerEvent::Visualizer(RustVisualizerData::default()),
                 ]);
+            }
+            Ok(None) => {
+                map_log!(4, "[API:STOP] skipped superseded stop(seq={:?})", client_seq);
             }
             Err(e) => {
                 map_log!(2, "[API:STOP] stop() failed: {}", e);
@@ -1623,30 +1647,43 @@ impl RustMiniaudioPlayer {
         }
     }
 
-    /// Skips to the next track in the queue, optionally overriding crossfade with `crossfade_duration_ms`.
+    /// Skips to the next track in the queue, optionally overriding crossfade with
+    /// `crossfade_duration_ms` and enforcing optional `client_seq`.
     ///
     /// # Errors
     ///
     /// Returns an error string if advancing to the next track fails.
-    pub fn next(&self, crossfade_duration_ms: Option<u64>) -> Result<(), String> {
-        map_log!(4, "[API:PLAY] next(crossfade_duration_ms={:?})", crossfade_duration_ms);
+    pub fn next(
+        &self,
+        crossfade_duration_ms: Option<u64>,
+        client_seq: Option<u64>,
+    ) -> Result<(), String> {
+        map_log!(
+            4,
+            "[API:PLAY] next(crossfade_duration_ms={:?}, seq={:?})",
+            crossfade_duration_ms,
+            client_seq
+        );
         let include_meta = self.metadata_enabled.load(Ordering::Relaxed);
-        if let Err(e) = self.coordinator.next(crossfade_duration_ms, include_meta) {
+        if let Err(e) = self
+            .coordinator
+            .next_with_seq(crossfade_duration_ms, include_meta, client_seq)
+        {
             map_log!(1, "[API:PLAY] next() failed: {}", e);
             return Err(e);
         }
         Ok(())
     }
 
-    /// Rewinds or skips to the previous track in the queue.
+    /// Rewinds or skips to the previous track in the queue, enforcing optional `client_seq`.
     ///
     /// # Errors
     ///
     /// Returns an error string if rewinding or switching to the previous track fails.
-    pub fn previous(&self) -> Result<(), String> {
-        map_log!(4, "[API:PLAY] previous()");
+    pub fn previous(&self, client_seq: Option<u64>) -> Result<(), String> {
+        map_log!(4, "[API:PLAY] previous(seq={:?})", client_seq);
         let include_meta = self.metadata_enabled.load(Ordering::Relaxed);
-        if let Err(e) = self.coordinator.previous(include_meta) {
+        if let Err(e) = self.coordinator.previous_with_seq(include_meta, client_seq) {
             map_log!(1, "[API:PLAY] previous() failed: {}", e);
             return Err(e);
         }
@@ -2977,7 +3014,6 @@ impl RustMiniaudioPlayer {
     // =========================================================================
 
     /// Releases all native audio devices, worker threads, DSP chains, and memory.
-    #[flutter_rust_bridge::frb(sync)]
     pub fn dispose(&self) {
         if self.disposed.swap(true, Ordering::AcqRel) {
             return;
@@ -2998,6 +3034,8 @@ impl RustMiniaudioPlayer {
             let _ = jh.join();
         }
         self.engine.shutdown();
+        #[cfg(target_arch = "wasm32")]
+        crate::net::wasm_ureq::reap_exited_streams();
         // Re-clear after all background threads and the engine actor have stopped
         // so late shutdown ticks cannot leave unconsumed events queued.
         self.reporter.clear_sink();

@@ -435,6 +435,7 @@ mod wasm_device_bridge {
     };
     use flutter_rust_bridge::for_generated::wasm_bindgen;
     use flutter_rust_bridge::for_generated::wasm_bindgen::prelude::*;
+    use crate::sync::lock_unpoisoned;
     use std::cell::UnsafeCell;
     use std::ffi::CStr;
     use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -675,7 +676,7 @@ mod wasm_device_bridge {
     /// Invokes closure `f` on the capture slot at `slot_idx`, returning `None` if unavailable.
     fn with_capture_slot<R>(slot_idx: usize, f: impl FnOnce(&WasmWebCaptureSlot) -> R) -> Option<R> {
         let slots = CAPTURE_SLOTS.get()?;
-        let guard = slots.lock().ok()?;
+        let guard = lock_unpoisoned(slots);
         guard.get(slot_idx).map(|s| f(s))
     }
 
@@ -683,7 +684,7 @@ mod wasm_device_bridge {
     /// `(slot_idx, generation, ctrl_ptr, data_ptr)`.
     fn acquire_capture_slot(default_sr: u32) -> Option<(usize, u32, u32, u32)> {
         let slots_mtx = CAPTURE_SLOTS.get_or_init(|| Mutex::new(Vec::new()));
-        let mut slots = slots_mtx.lock().ok()?;
+        let mut slots = lock_unpoisoned(slots_mtx);
         let gen = NEXT_CAPTURE_GENERATION.fetch_add(1, Ordering::AcqRel).max(1);
 
         if let Some((idx, slot)) = slots
@@ -821,10 +822,9 @@ mod wasm_device_bridge {
     /// Registers a hardware-watcher `trigger` pair to wake on Web capture device list or failure updates.
     pub fn register_web_device_trigger(trigger: Arc<(Mutex<bool>, Condvar)>) {
         let triggers = WEB_DEVICE_TRIGGERS.get_or_init(|| Mutex::new(Vec::new()));
-        if let Ok(mut guard) = triggers.lock() {
-            guard.retain(|w| w.strong_count() > 0);
-            guard.push(Arc::downgrade(&trigger));
-        }
+        let mut guard = lock_unpoisoned(triggers);
+        guard.retain(|w| w.strong_count() > 0);
+        guard.push(Arc::downgrade(&trigger));
     }
 
     /// Wakes all live registered Web device watcher triggers and prunes expired weak references.
@@ -832,20 +832,27 @@ mod wasm_device_bridge {
         let Some(triggers) = WEB_DEVICE_TRIGGERS.get() else {
             return;
         };
-        if let Ok(mut guard) = triggers.lock() {
-            guard.retain(|w| {
-                if let Some(arc) = w.upgrade() {
-                    let (lock, cvar) = &*arc;
-                    if let Ok(mut triggered) = lock.lock() {
-                        *triggered = true;
-                        cvar.notify_all();
-                    }
-                    true
-                } else {
-                    false
-                }
-            });
-        }
+        let mut guard = lock_unpoisoned(triggers);
+        guard.retain(|w| {
+            if let Some(arc) = w.upgrade() {
+                let (lock, cvar) = &*arc;
+                let mut triggered = lock_unpoisoned(lock);
+                *triggered = true;
+                cvar.notify_all();
+                true
+            } else {
+                false
+            }
+        });
+    }
+
+    thread_local! {
+        /// Cached JS trampoline forwarding capture commands via `BroadcastChannel`.
+        static POST_CAPTURE_CMD_FN: std::cell::RefCell<Option<Function>> =
+            const { std::cell::RefCell::new(None) };
+        /// Reusable scratch buffer avoiding per-quantum heap allocations on audio capture.
+        static CAPTURE_PCM_SCRATCH: std::cell::RefCell<Vec<f32>> =
+            const { std::cell::RefCell::new(Vec::new()) };
     }
 
     /// Posts a JS capture control command `obj` directly on the main thread or via `BroadcastChannel`.
@@ -860,11 +867,17 @@ mod wasm_device_bridge {
         // Background Web Worker path: forward command to window main thread via BroadcastChannel.
         if let Ok(bc_ctor) = Reflect::get(&global, &JsValue::from_str("BroadcastChannel")) {
             if bc_ctor.is_function() {
-                let _ = Function::new_with_args(
-                    "channelName, msg",
-                    "var ch = new BroadcastChannel(channelName); ch.postMessage(msg); ch.close();",
-                )
-                .call2(&JsValue::NULL, &JsValue::from_str(WEB_CAPTURE_CHANNEL_NAME), obj);
+                let func = POST_CAPTURE_CMD_FN.with(|cell| {
+                    let mut slot = cell.borrow_mut();
+                    if slot.is_none() {
+                        *slot = Some(Function::new_with_args(
+                            "channelName, msg",
+                            "if (!self.__miniaudioWebCapCh) { self.__miniaudioWebCapCh = new BroadcastChannel(channelName); } self.__miniaudioWebCapCh.postMessage(msg);",
+                        ));
+                    }
+                    slot.clone().unwrap()
+                });
+                let _ = func.call2(&JsValue::NULL, &JsValue::from_str(WEB_CAPTURE_CHANNEL_NAME), obj);
             }
         }
     }
@@ -943,9 +956,7 @@ mod wasm_device_bridge {
 
     /// Returns the currently cached browser microphone capture devices as [`MapDeviceInfo`] entries.
     pub fn cached_capture_device_infos() -> Vec<MapDeviceInfo> {
-        let Ok(guard) = web_capture_devices_cache().lock() else {
-            return Vec::new();
-        };
+        let guard = lock_unpoisoned(web_capture_devices_cache());
         guard
             .iter()
             .map(|d| {
@@ -988,15 +999,14 @@ mod wasm_device_bridge {
         }
 
         let dev_count = next.len();
-        let changed = if let Ok(mut guard) = web_capture_devices_cache().lock() {
+        let changed = {
+            let mut guard = lock_unpoisoned(web_capture_devices_cache());
             if *guard != next {
                 *guard = next;
                 true
             } else {
                 false
             }
-        } else {
-            false
         };
 
         if changed {
@@ -1029,17 +1039,21 @@ mod wasm_device_bridge {
         samples: &Float32Array,
         sample_rate: u32,
     ) {
-        let mut buf = vec![0.0f32; samples.length() as usize];
-        samples.copy_to(&mut buf);
-        let _ = with_capture_slot(slot_idx as usize, |slot| {
-            if slot.ctrl.generation.load(Ordering::Acquire) == generation {
-                if sample_rate >= 8000 {
-                    slot.ctrl
-                        .host_sample_rate
-                        .store(sample_rate.clamp(8000, 192000), Ordering::Release);
+        let len = samples.length() as usize;
+        CAPTURE_PCM_SCRATCH.with(|cell| {
+            let mut buf = cell.borrow_mut();
+            buf.resize(len, 0.0f32);
+            samples.copy_to(&mut buf[..len]);
+            let _ = with_capture_slot(slot_idx as usize, |slot| {
+                if slot.ctrl.generation.load(Ordering::Acquire) == generation {
+                    if sample_rate >= 8000 {
+                        slot.ctrl
+                            .host_sample_rate
+                            .store(sample_rate.clamp(8000, 192000), Ordering::Release);
+                    }
+                    slot.push_mono(generation, &buf[..len]);
                 }
-                slot.push_mono(generation, &buf);
-            }
+            });
         });
     }
 
@@ -1053,7 +1067,8 @@ mod wasm_device_bridge {
             generation,
             error_message
         );
-        if let Ok(devs) = capture_devices_registry().lock() {
+        {
+            let devs = lock_unpoisoned(capture_devices_registry());
             for dev in devs.iter() {
                 if dev.slot_idx == slot_idx as usize && dev.generation == generation {
                     dev.failed.store(true, Ordering::Release);
@@ -1068,7 +1083,8 @@ mod wasm_device_bridge {
             }
         }
         let msgs = FAILED_CAPTURE_MESSAGES.get_or_init(|| Mutex::new(Vec::new()));
-        if let Ok(mut guard) = msgs.lock() {
+        {
+            let mut guard = lock_unpoisoned(msgs);
             guard.push(error_message);
         }
         wake_web_device_watchers();
@@ -1101,9 +1117,7 @@ mod wasm_device_bridge {
         let Some(msgs) = FAILED_CAPTURE_MESSAGES.get() else {
             return Vec::new();
         };
-        let Ok(mut guard) = msgs.lock() else {
-            return Vec::new();
-        };
+        let mut guard = lock_unpoisoned(msgs);
         std::mem::take(&mut *guard)
     }
 
@@ -1304,13 +1318,9 @@ mod wasm_device_bridge {
     /// Called from the dedicated `map-engine-clock` Web Worker thread with `consumer_active`
     /// indicating whether the browser `AudioWorklet` is actively draining frames.
     pub fn wasm_pump_web_audio_ring(consumer_active: bool) {
-        let Ok(mut devs_guard) = devices_registry().lock() else {
-            return;
-        };
+        let mut devs_guard = lock_unpoisoned(devices_registry());
         devs_guard.retain(|d| d.is_alive());
-        let Ok(mut st) = pump_state().lock() else {
-            return;
-        };
+        let mut st = lock_unpoisoned(pump_state());
         pump_devices_locked(&devs_guard, &mut st, consumer_active);
     }
 
@@ -1494,10 +1504,9 @@ mod wasm_device_bridge {
         });
 
         if !rust_user_data.is_null() {
-            if let Ok(mut devs) = devices_registry().lock() {
-                devs.retain(|d| d.is_alive());
-                devs.push(state.clone());
-            }
+            let mut devs = lock_unpoisoned(devices_registry());
+            devs.retain(|d| d.is_alive());
+            devs.push(state.clone());
         }
 
         crate::map_log!(
@@ -1578,7 +1587,8 @@ mod wasm_device_bridge {
             pump: Mutex::new(WasmCapturePumpState::new()),
         });
 
-        if let Ok(mut devs) = capture_devices_registry().lock() {
+        {
+            let mut devs = lock_unpoisoned(capture_devices_registry());
             devs.retain(|d| d.is_alive());
             devs.push(state.clone());
         }
@@ -1628,7 +1638,14 @@ mod wasm_device_bridge {
         if !ctx.is_null() {
             match &*(ctx as *const WasmDeviceHandle) {
                 WasmDeviceHandle::Output(state) => {
+                    let devs = lock_unpoisoned(devices_registry());
                     state.active.store(false, Ordering::Release);
+                    let any_active = devs.iter().any(|d| d.is_active());
+                    if !any_active {
+                        let mut st = lock_unpoisoned(pump_state());
+                        st.activity_hangover = 0;
+                        web_audio_ring().ctrl.playing_hint.store(0, Ordering::Release);
+                    }
                     crate::map_log!(3, "[WASM_DEV] Stopped Web playback device");
                 }
                 WasmDeviceHandle::Capture(cap) => {
@@ -1663,13 +1680,24 @@ mod wasm_device_bridge {
             match *handle {
                 WasmDeviceHandle::Output(state) => {
                     crate::map_log!(3, "[WASM_DEV] Destroying Web playback device");
-                    if let Ok(mut devs) = devices_registry().lock() {
-                        state.active.store(false, Ordering::Release);
-                        state.alive.store(false, Ordering::Release);
-                        devs.retain(|d| d.is_alive());
-                    } else {
-                        state.active.store(false, Ordering::Release);
-                        state.alive.store(false, Ordering::Release);
+                    let mut devs = lock_unpoisoned(devices_registry());
+                    state.active.store(false, Ordering::Release);
+                    state.alive.store(false, Ordering::Release);
+                    devs.retain(|d| d.is_alive());
+                    let any_active = devs.iter().any(|d| d.is_active());
+                    let any_alive = !devs.is_empty();
+                    if !any_active {
+                        let mut st = lock_unpoisoned(pump_state());
+                        st.activity_hangover = 0;
+                        if !any_alive {
+                            st.dev_scratch.clear();
+                            st.dev_scratch.shrink_to_fit();
+                            st.mix_buf.clear();
+                            st.mix_buf.shrink_to_fit();
+                            st.resampled_buf.clear();
+                            st.resampled_buf.shrink_to_fit();
+                        }
+                        web_audio_ring().ctrl.playing_hint.store(0, Ordering::Release);
                     }
                 }
                 WasmDeviceHandle::Capture(cap) => {
@@ -1688,7 +1716,8 @@ mod wasm_device_bridge {
                             slot.in_use.store(false, Ordering::Release);
                         }
                     });
-                    if let Ok(mut devs) = capture_devices_registry().lock() {
+                    {
+                        let mut devs = lock_unpoisoned(capture_devices_registry());
                         devs.retain(|d| d.is_alive());
                     }
                     dispatch_stop_capture_cmd(cap.slot_idx, cap.generation);

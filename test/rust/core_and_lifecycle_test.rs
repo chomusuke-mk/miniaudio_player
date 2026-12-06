@@ -1490,8 +1490,8 @@ fn test_replay_gain_modes_and_live_updates_preserve_per_deck_isolation_during_cr
         ])
         .unwrap();
         ply.set_shuffle(true);
-        ply.play(Some(901), None, None, None).unwrap();
-        ply.next(Some(400)).unwrap();
+        ply.play(Some(901), None, None, None, None).unwrap();
+        ply.next(Some(400), None).unwrap();
 
         // Updating outgoing track 901 by id under shuffle + crossfade must succeed cleanly.
         ply.set_replay_gain(

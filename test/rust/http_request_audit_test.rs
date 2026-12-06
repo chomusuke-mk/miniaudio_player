@@ -861,3 +861,136 @@ fn test_analysis_http_request_budget_and_metadata_integrity() {
         violations.join("\n")
     );
 }
+
+#[test]
+fn test_http_analysis_ground_truth_parity_with_local_files() {
+    fn pearson(a: &[f32], b: &[f32]) -> f64 {
+        let n = a.len().min(b.len());
+        if n == 0 {
+            return 0.0;
+        }
+        let mean_a = a[..n].iter().map(|&x| x as f64).sum::<f64>() / n as f64;
+        let mean_b = b[..n].iter().map(|&x| x as f64).sum::<f64>() / n as f64;
+        let mut num = 0.0;
+        let mut da = 0.0;
+        let mut db = 0.0;
+        for i in 0..n {
+            let xa = a[i] as f64 - mean_a;
+            let xb = b[i] as f64 - mean_b;
+            num += xa * xb;
+            da += xa * xa;
+            db += xb * xb;
+        }
+        let denom = (da * db).sqrt();
+        if denom <= 1e-12 {
+            0.0
+        } else {
+            num / denom
+        }
+    }
+
+    let music_dir = FixtureResolver::fixtures_dir();
+    let server = AuditHttpServer::start(music_dir.clone());
+    server.set_profile(0, 0);
+
+    let targets: &[(&str, &str)] = &[
+        ("01_Apex_Momentum.mp3", "MP3 VBR"),
+        ("02_Bailando_con_tu_recuerdo.opus", "Opus"),
+        ("04_Belaya_Tishina.flac", "FLAC 24b"),
+        ("05_Burning_in_the_Electric_Light.ogg", "Vorbis"),
+        ("06_Calculated_Motion_aac.m4a", "M4A AAC"),
+        ("07_Fevered_Strings_alac.m4a", "M4A ALAC"),
+        ("09_Flesh_and_Chrome.wv", "WavPack"),
+        ("10_La_cicatriz_del_andén.aac", "AAC ADTS"),
+        ("11_Mar_de_cristal.mka", "MKA FLAC"),
+        ("13_Overture_for_the_Floor.webm", "WebM Opus"),
+        ("17_Running_To_Meet_The_Sun.wav", "WAV 16b"),
+        ("25_Velocity_of_One.ape", "APE"),
+        ("27_¡Yo_me_opongo_.caf", "CAF"),
+        ("29_駆け抜けて、この空を.dsf", "DSF DSD64"),
+    ];
+
+    eprintln!("\n=== FULL-TRACK HTTP vs LOCAL ANALYSIS GROUND-TRUTH PARITY ===");
+    for &(rel_path, label) in targets {
+        let cfg = RustAnalysisConfig {
+            replay_gain: true,
+            waveform: true,
+            chromaprint: true,
+            metadata: true,
+            waveform_points: 100,
+            target_lufs: -18.0,
+            max_duration_ms: None,
+        };
+        let local_src = RustAudioSource {
+            id: 1,
+            source: music_dir.join(rel_path).to_string_lossy().to_string(),
+            headers: None,
+            data_bytes: None,
+            replay_gain_db: None,
+            replay_peak: None,
+            resolve_in_dart: false,
+        };
+        let http_src = RustAudioSource {
+            id: 2,
+            source: format!(
+                "http://127.0.0.1:{}/{}",
+                server.port,
+                percent_encode_rel(rel_path)
+            ),
+            headers: None,
+            data_bytes: None,
+            replay_gain_db: None,
+            replay_peak: None,
+            resolve_in_dart: false,
+        };
+
+        let local = analyze_audio_source(local_src.into(), cfg.clone())
+            .unwrap_or_else(|e| panic!("local analyze failed for {}: {}", rel_path, e));
+        let http = analyze_audio_source(http_src.into(), cfg)
+            .unwrap_or_else(|e| panic!("http analyze failed for {}: {}", rel_path, e));
+
+        let loc_dur = local.audio_info.duration_ms.unwrap_or(0);
+        let http_dur = http.audio_info.duration_ms.unwrap_or(0);
+        let dur_diff = (loc_dur - http_dur).abs();
+        let lufs_diff = (local.integrated_lufs - http.integrated_lufs).abs();
+        let peak_diff = (local.replay_gain_peak - http.replay_gain_peak).abs();
+
+        assert_eq!(http.waveform_peaks.len(), 100, "{}: expected 100 wf pts", rel_path);
+        assert_eq!(local.waveform_peaks.len(), 100, "{}: local 100 wf pts", rel_path);
+        let r = pearson(&local.waveform_peaks, &http.waveform_peaks);
+        let mae = local
+            .waveform_peaks
+            .iter()
+            .zip(http.waveform_peaks.iter())
+            .map(|(a, b)| (a - b).abs() as f64)
+            .sum::<f64>()
+            / 100.0;
+        let max_diff = local
+            .waveform_peaks
+            .iter()
+            .zip(http.waveform_peaks.iter())
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0f32, f32::max);
+
+        let tail_nonzero_local = local.waveform_peaks[80..].iter().any(|&v| v > 0.01);
+        let tail_nonzero_http = http.waveform_peaks[80..].iter().any(|&v| v > 0.01);
+
+        eprintln!(
+            "  {:<10} dur=({} vs {}) lufs=({:.2} vs {:.2}) r={:.5} mae={:.4} max={:.4}",
+            label, loc_dur, http_dur, local.integrated_lufs, http.integrated_lufs, r, mae, max_diff
+        );
+
+        assert!(dur_diff <= 100, "{}: duration mismatch {}ms vs {}ms", rel_path, loc_dur, http_dur);
+        assert!(lufs_diff <= 0.15, "{}: LUFS mismatch {:.3}", rel_path, lufs_diff);
+        assert!(peak_diff <= 0.02, "{}: peak mismatch {:.4}", rel_path, peak_diff);
+        assert!(r >= 0.99, "{}: waveform correlation too low ({:.4})", rel_path, r);
+        assert!(mae <= 0.03, "{}: waveform MAE too high ({:.4})", rel_path, mae);
+        assert!(max_diff <= 0.08, "{}: waveform max diff too high ({:.4})", rel_path, max_diff);
+        assert_eq!(
+            tail_nonzero_local, tail_nonzero_http,
+            "{}: waveform tail mismatch (truncated?)",
+            rel_path
+        );
+        assert_eq!(local.has_chromaprint, http.has_chromaprint, "{}: chromaprint presence mismatch", rel_path);
+    }
+}

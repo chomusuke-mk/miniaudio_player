@@ -40,7 +40,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -847193114;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1420868717;
 
 // Section: executor
 
@@ -400,6 +400,58 @@ fn wire__crate__api__player__RustMiniaudioPlayer_append_impl(
         },
     )
 }
+fn wire__crate__api__player__RustMiniaudioPlayer_claim_transport_seq_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "RustMiniaudioPlayer_claim_transport_seq",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<RustMiniaudioPlayer>,
+            >>::sse_decode(&mut deserializer);
+            let api_is_override = <bool>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let mut api_that_guard = None;
+                let decode_indices_ =
+                    flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                        flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                            &api_that, 0, false,
+                        ),
+                    ]);
+                for i in decode_indices_ {
+                    match i {
+                        0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                        _ => unreachable!(),
+                    }
+                }
+                let api_that_guard = api_that_guard.unwrap();
+                let output_ok = Ok::<_, ()>(
+                    crate::api::player::RustMiniaudioPlayer::claim_transport_seq(
+                        &*api_that_guard,
+                        api_is_override,
+                    ),
+                )?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
 fn wire__crate__api__player__RustMiniaudioPlayer_clear_queue_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -673,15 +725,16 @@ fn wire__crate__api__player__RustMiniaudioPlayer_create_pull_audio_tap_impl(
     )
 }
 fn wire__crate__api__player__RustMiniaudioPlayer_dispose_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
     data_len_: i32,
-) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
-    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
         flutter_rust_bridge::for_generated::TaskInfo {
             debug_name: "RustMiniaudioPlayer_dispose",
-            port: None,
-            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
         },
         move || {
             let message = unsafe {
@@ -697,26 +750,28 @@ fn wire__crate__api__player__RustMiniaudioPlayer_dispose_impl(
                 flutter_rust_bridge::for_generated::RustAutoOpaqueInner<RustMiniaudioPlayer>,
             >>::sse_decode(&mut deserializer);
             deserializer.end();
-            transform_result_sse::<_, ()>((move || {
-                let mut api_that_guard = None;
-                let decode_indices_ =
-                    flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
-                        flutter_rust_bridge::for_generated::LockableOrderInfo::new(
-                            &api_that, 0, false,
-                        ),
-                    ]);
-                for i in decode_indices_ {
-                    match i {
-                        0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
-                        _ => unreachable!(),
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
                     }
-                }
-                let api_that_guard = api_that_guard.unwrap();
-                let output_ok = Ok::<_, ()>({
-                    crate::api::player::RustMiniaudioPlayer::dispose(&*api_that_guard);
-                })?;
-                std::result::Result::Ok(output_ok)
-            })())
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok = Ok::<_, ()>({
+                        crate::api::player::RustMiniaudioPlayer::dispose(&*api_that_guard);
+                    })?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
         },
     )
 }
@@ -1164,6 +1219,7 @@ fn wire__crate__api__player__RustMiniaudioPlayer_next_impl(
                 flutter_rust_bridge::for_generated::RustAutoOpaqueInner<RustMiniaudioPlayer>,
             >>::sse_decode(&mut deserializer);
             let api_crossfade_duration_ms = <Option<u64>>::sse_decode(&mut deserializer);
+            let api_client_seq = <Option<u64>>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, String>((move || {
@@ -1184,6 +1240,7 @@ fn wire__crate__api__player__RustMiniaudioPlayer_next_impl(
                     let output_ok = crate::api::player::RustMiniaudioPlayer::next(
                         &*api_that_guard,
                         api_crossfade_duration_ms,
+                        api_client_seq,
                     )?;
                     std::result::Result::Ok(output_ok)
                 })())
@@ -1280,6 +1337,7 @@ fn wire__crate__api__player__RustMiniaudioPlayer_pause_impl(
             let api_that = <RustOpaqueMoi<
                 flutter_rust_bridge::for_generated::RustAutoOpaqueInner<RustMiniaudioPlayer>,
             >>::sse_decode(&mut deserializer);
+            let api_client_seq = <Option<u64>>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, ()>((move || {
@@ -1298,7 +1356,10 @@ fn wire__crate__api__player__RustMiniaudioPlayer_pause_impl(
                     }
                     let api_that_guard = api_that_guard.unwrap();
                     let output_ok = Ok::<_, ()>({
-                        crate::api::player::RustMiniaudioPlayer::pause(&*api_that_guard);
+                        crate::api::player::RustMiniaudioPlayer::pause(
+                            &*api_that_guard,
+                            api_client_seq,
+                        );
                     })?;
                     std::result::Result::Ok(output_ok)
                 })())
@@ -1335,6 +1396,7 @@ fn wire__crate__api__player__RustMiniaudioPlayer_play_impl(
             let api_position = <Option<usize>>::sse_decode(&mut deserializer);
             let api_shuffled = <Option<bool>>::sse_decode(&mut deserializer);
             let api_seek_ms = <Option<i64>>::sse_decode(&mut deserializer);
+            let api_client_seq = <Option<u64>>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, String>((move || {
@@ -1358,6 +1420,7 @@ fn wire__crate__api__player__RustMiniaudioPlayer_play_impl(
                         api_position,
                         api_shuffled,
                         api_seek_ms,
+                        api_client_seq,
                     )?;
                     std::result::Result::Ok(output_ok)
                 })())
@@ -1445,6 +1508,7 @@ fn wire__crate__api__player__RustMiniaudioPlayer_previous_impl(
             let api_that = <RustOpaqueMoi<
                 flutter_rust_bridge::for_generated::RustAutoOpaqueInner<RustMiniaudioPlayer>,
             >>::sse_decode(&mut deserializer);
+            let api_client_seq = <Option<u64>>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, String>((move || {
@@ -1462,8 +1526,10 @@ fn wire__crate__api__player__RustMiniaudioPlayer_previous_impl(
                         }
                     }
                     let api_that_guard = api_that_guard.unwrap();
-                    let output_ok =
-                        crate::api::player::RustMiniaudioPlayer::previous(&*api_that_guard)?;
+                    let output_ok = crate::api::player::RustMiniaudioPlayer::previous(
+                        &*api_that_guard,
+                        api_client_seq,
+                    )?;
                     std::result::Result::Ok(output_ok)
                 })())
             }
@@ -3977,6 +4043,7 @@ fn wire__crate__api__player__RustMiniaudioPlayer_stop_impl(
             let api_that = <RustOpaqueMoi<
                 flutter_rust_bridge::for_generated::RustAutoOpaqueInner<RustMiniaudioPlayer>,
             >>::sse_decode(&mut deserializer);
+            let api_client_seq = <Option<u64>>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, ()>((move || {
@@ -3995,7 +4062,10 @@ fn wire__crate__api__player__RustMiniaudioPlayer_stop_impl(
                     }
                     let api_that_guard = api_that_guard.unwrap();
                     let output_ok = Ok::<_, ()>({
-                        crate::api::player::RustMiniaudioPlayer::stop(&*api_that_guard);
+                        crate::api::player::RustMiniaudioPlayer::stop(
+                            &*api_that_guard,
+                            api_client_seq,
+                        );
                     })?;
                     std::result::Result::Ok(output_ok)
                 })())
@@ -7369,575 +7439,581 @@ fn pde_ffi_dispatcher_primary_impl(
             rust_vec_len,
             data_len,
         ),
-        8 => wire__crate__api__player__RustMiniaudioPlayer_clear_queue_impl(
+        9 => wire__crate__api__player__RustMiniaudioPlayer_clear_queue_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        9 => wire__crate__api__player__RustMiniaudioPlayer_close_pull_audio_tap_impl(
+        10 => wire__crate__api__player__RustMiniaudioPlayer_close_pull_audio_tap_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        10 => wire__crate__api__player__RustMiniaudioPlayer_close_push_audio_tap_impl(
+        11 => wire__crate__api__player__RustMiniaudioPlayer_close_push_audio_tap_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        11 => wire__crate__api__player__RustMiniaudioPlayer_configure_input_impl(
+        12 => wire__crate__api__player__RustMiniaudioPlayer_configure_input_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        12 => wire__crate__api__player__RustMiniaudioPlayer_create_pull_audio_tap_impl(
+        13 => wire__crate__api__player__RustMiniaudioPlayer_create_pull_audio_tap_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        17 => wire__crate__api__player__RustMiniaudioPlayer_get_input_devices_impl(
+        14 => wire__crate__api__player__RustMiniaudioPlayer_dispose_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        20 => wire__crate__api__player__RustMiniaudioPlayer_get_output_devices_impl(
+        18 => wire__crate__api__player__RustMiniaudioPlayer_get_input_devices_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        22 => wire__crate__api__player__RustMiniaudioPlayer_insert_next_impl(
+        21 => wire__crate__api__player__RustMiniaudioPlayer_get_output_devices_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        24 => wire__crate__api__player__RustMiniaudioPlayer_next_impl(
+        23 => wire__crate__api__player__RustMiniaudioPlayer_insert_next_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        25 => wire__crate__api__player__RustMiniaudioPlayer_open_push_audio_tap_impl(
+        25 => wire__crate__api__player__RustMiniaudioPlayer_next_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        26 => wire__crate__api__player__RustMiniaudioPlayer_pause_impl(
+        26 => wire__crate__api__player__RustMiniaudioPlayer_open_push_audio_tap_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        27 => wire__crate__api__player__RustMiniaudioPlayer_play_impl(
+        27 => wire__crate__api__player__RustMiniaudioPlayer_pause_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        28 => wire__crate__api__player__RustMiniaudioPlayer_play_effect_impl(
+        28 => wire__crate__api__player__RustMiniaudioPlayer_play_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        29 => wire__crate__api__player__RustMiniaudioPlayer_previous_impl(
+        29 => wire__crate__api__player__RustMiniaudioPlayer_play_effect_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        30 => wire__crate__api__player__RustMiniaudioPlayer_remove_at_impl(
+        30 => wire__crate__api__player__RustMiniaudioPlayer_previous_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        31 => wire__crate__api__player__RustMiniaudioPlayer_remove_input_impl(
+        31 => wire__crate__api__player__RustMiniaudioPlayer_remove_at_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        32 => wire__crate__api__player__RustMiniaudioPlayer_remove_output_impl(
+        32 => wire__crate__api__player__RustMiniaudioPlayer_remove_input_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        33 => wire__crate__api__player__RustMiniaudioPlayer_reorder_impl(
+        33 => wire__crate__api__player__RustMiniaudioPlayer_remove_output_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        34 => wire__crate__api__player__RustMiniaudioPlayer_reorder_by_ids_impl(
+        34 => wire__crate__api__player__RustMiniaudioPlayer_reorder_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        37 => wire__crate__api__player__RustMiniaudioPlayer_seek_impl(
+        35 => wire__crate__api__player__RustMiniaudioPlayer_reorder_by_ids_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        38 => wire__crate__api__player__RustMiniaudioPlayer_set_balance_impl(
+        38 => wire__crate__api__player__RustMiniaudioPlayer_seek_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        39 => wire__crate__api__player__RustMiniaudioPlayer_set_buffer_size_impl(
+        39 => wire__crate__api__player__RustMiniaudioPlayer_set_balance_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        40 => wire__crate__api__player__RustMiniaudioPlayer_set_crossfade_impl(
+        40 => wire__crate__api__player__RustMiniaudioPlayer_set_buffer_size_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        41 => wire__crate__api__player__RustMiniaudioPlayer_set_crossfeed_impl(
+        41 => wire__crate__api__player__RustMiniaudioPlayer_set_crossfade_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        42 => wire__crate__api__player__RustMiniaudioPlayer_set_default_replay_gain_impl(
+        42 => wire__crate__api__player__RustMiniaudioPlayer_set_crossfeed_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        43 => wire__crate__api__player__RustMiniaudioPlayer_set_doppler_parameters_impl(
+        43 => wire__crate__api__player__RustMiniaudioPlayer_set_default_replay_gain_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        44 => wire__crate__api__player__RustMiniaudioPlayer_set_effect_balance_impl(
+        44 => wire__crate__api__player__RustMiniaudioPlayer_set_doppler_parameters_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        45 => wire__crate__api__player__RustMiniaudioPlayer_set_effect_emitter_impl(
+        45 => wire__crate__api__player__RustMiniaudioPlayer_set_effect_balance_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        46 => wire__crate__api__player__RustMiniaudioPlayer_set_effect_pitch_impl(
+        46 => wire__crate__api__player__RustMiniaudioPlayer_set_effect_emitter_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        47 => wire__crate__api__player__RustMiniaudioPlayer_set_effect_volume_impl(
+        47 => wire__crate__api__player__RustMiniaudioPlayer_set_effect_pitch_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        48 => wire__crate__api__player__RustMiniaudioPlayer_set_effects_impl(
+        48 => wire__crate__api__player__RustMiniaudioPlayer_set_effect_volume_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        49 => wire__crate__api__player__RustMiniaudioPlayer_set_equalizer_impl(
+        49 => wire__crate__api__player__RustMiniaudioPlayer_set_effects_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        50 => wire__crate__api__player__RustMiniaudioPlayer_set_infinite_mix_impl(
+        50 => wire__crate__api__player__RustMiniaudioPlayer_set_equalizer_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        51 => wire__crate__api__player__RustMiniaudioPlayer_set_inputs_impl(
+        51 => wire__crate__api__player__RustMiniaudioPlayer_set_infinite_mix_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        52 => wire__crate__api__player__RustMiniaudioPlayer_set_limiter_impl(
+        52 => wire__crate__api__player__RustMiniaudioPlayer_set_inputs_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        53 => wire__crate__api__player__RustMiniaudioPlayer_set_listener_impl(
+        53 => wire__crate__api__player__RustMiniaudioPlayer_set_limiter_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        54 => wire__crate__api__player__RustMiniaudioPlayer_set_loop_mode_impl(
+        54 => wire__crate__api__player__RustMiniaudioPlayer_set_listener_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        55 => wire__crate__api__player__RustMiniaudioPlayer_set_metadata_enabled_impl(
+        55 => wire__crate__api__player__RustMiniaudioPlayer_set_loop_mode_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        56 => wire__crate__api__player__RustMiniaudioPlayer_set_mono_impl(
+        56 => wire__crate__api__player__RustMiniaudioPlayer_set_metadata_enabled_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        57 => wire__crate__api__player__RustMiniaudioPlayer_set_outputs_impl(
+        57 => wire__crate__api__player__RustMiniaudioPlayer_set_mono_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        58 => wire__crate__api__player__RustMiniaudioPlayer_set_pause_on_device_change_impl(
+        58 => wire__crate__api__player__RustMiniaudioPlayer_set_outputs_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        59 => wire__crate__api__player__RustMiniaudioPlayer_set_pitch_impl(
+        59 => wire__crate__api__player__RustMiniaudioPlayer_set_pause_on_device_change_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        60 => wire__crate__api__player__RustMiniaudioPlayer_set_preamp_impl(
+        60 => wire__crate__api__player__RustMiniaudioPlayer_set_pitch_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        61 => wire__crate__api__player__RustMiniaudioPlayer_set_queue_impl(
+        61 => wire__crate__api__player__RustMiniaudioPlayer_set_preamp_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        62 => wire__crate__api__player__RustMiniaudioPlayer_set_rate_impl(
+        62 => wire__crate__api__player__RustMiniaudioPlayer_set_queue_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        63 => wire__crate__api__player__RustMiniaudioPlayer_set_replay_gain_impl(
+        63 => wire__crate__api__player__RustMiniaudioPlayer_set_rate_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        64 => wire__crate__api__player__RustMiniaudioPlayer_set_replay_gain_mode_impl(
+        64 => wire__crate__api__player__RustMiniaudioPlayer_set_replay_gain_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        65 => wire__crate__api__player__RustMiniaudioPlayer_set_reverb_impl(
+        65 => wire__crate__api__player__RustMiniaudioPlayer_set_replay_gain_mode_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        66 => wire__crate__api__player__RustMiniaudioPlayer_set_shuffle_impl(
+        66 => wire__crate__api__player__RustMiniaudioPlayer_set_reverb_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        67 => wire__crate__api__player__RustMiniaudioPlayer_set_silence_config_impl(
+        67 => wire__crate__api__player__RustMiniaudioPlayer_set_shuffle_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        68 => wire__crate__api__player__RustMiniaudioPlayer_set_spatial_panner_impl(
+        68 => wire__crate__api__player__RustMiniaudioPlayer_set_silence_config_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        69 => wire__crate__api__player__RustMiniaudioPlayer_set_spatializer_impl(
+        69 => wire__crate__api__player__RustMiniaudioPlayer_set_spatial_panner_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        70 => wire__crate__api__player__RustMiniaudioPlayer_set_visualizer_enabled_impl(
+        70 => wire__crate__api__player__RustMiniaudioPlayer_set_spatializer_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        71 => wire__crate__api__player__RustMiniaudioPlayer_set_visualizer_source_impl(
+        71 => wire__crate__api__player__RustMiniaudioPlayer_set_visualizer_enabled_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        72 => wire__crate__api__player__RustMiniaudioPlayer_set_volume_impl(
+        72 => wire__crate__api__player__RustMiniaudioPlayer_set_visualizer_source_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        73 => wire__crate__api__player__RustMiniaudioPlayer_start_recording_impl(
+        73 => wire__crate__api__player__RustMiniaudioPlayer_set_volume_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        74 => wire__crate__api__player__RustMiniaudioPlayer_start_recording_fd_impl(
+        74 => wire__crate__api__player__RustMiniaudioPlayer_start_recording_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        75 => wire__crate__api__player__RustMiniaudioPlayer_stop_impl(
+        75 => wire__crate__api__player__RustMiniaudioPlayer_start_recording_fd_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        76 => wire__crate__api__player__RustMiniaudioPlayer_stop_all_effects_impl(
+        76 => wire__crate__api__player__RustMiniaudioPlayer_stop_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        77 => wire__crate__api__player__RustMiniaudioPlayer_stop_effect_impl(
+        77 => wire__crate__api__player__RustMiniaudioPlayer_stop_all_effects_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        78 => wire__crate__api__player__RustMiniaudioPlayer_stop_recording_impl(
+        78 => wire__crate__api__player__RustMiniaudioPlayer_stop_effect_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        79 => wire__crate__api__player__RustMiniaudioPlayer_subscribe_events_impl(
+        79 => wire__crate__api__player__RustMiniaudioPlayer_stop_recording_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        80 => {
+        80 => wire__crate__api__player__RustMiniaudioPlayer_subscribe_events_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        81 => {
             wire__crate__api__player__analyze_audio_source_impl(port, ptr, rust_vec_len, data_len)
         }
-        82 => {
+        83 => {
             wire__crate__api__player__encode_wavpack_block_impl(port, ptr, rust_vec_len, data_len)
         }
-        83 => wire__crate__api__types__rust_analysis_config_default_impl(
+        84 => wire__crate__api__types__rust_analysis_config_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        84 => wire__crate__api__types__rust_audio_analysis_result_default_impl(
+        85 => wire__crate__api__types__rust_audio_analysis_result_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        85 => wire__crate__api__types__rust_audio_chapter_default_impl(
+        86 => wire__crate__api__types__rust_audio_chapter_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        86 => wire__crate__api__types__rust_audio_device_default_impl(
+        87 => wire__crate__api__types__rust_audio_device_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        87 => {
+        88 => {
             wire__crate__api__types__rust_audio_info_default_impl(port, ptr, rust_vec_len, data_len)
         }
-        88 => wire__crate__api__types__rust_audio_input_config_default_impl(
+        89 => wire__crate__api__types__rust_audio_input_config_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        89 => wire__crate__api__types__rust_audio_metadata_default_impl(
+        90 => wire__crate__api__types__rust_audio_metadata_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        90 => wire__crate__api__types__rust_audio_picture_default_impl(
+        91 => wire__crate__api__types__rust_audio_picture_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        91 => wire__crate__api__types__rust_audio_source_default_impl(
+        92 => wire__crate__api__types__rust_audio_source_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        92 => wire__crate__api__types__rust_bitrate_mode_default_impl(
+        93 => wire__crate__api__types__rust_bitrate_mode_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        93 => wire__crate__api__types__rust_buffer_default_impl(port, ptr, rust_vec_len, data_len),
-        94 => wire__crate__api__types__rust_chromaprint_result_default_impl(
+        94 => wire__crate__api__types__rust_buffer_default_impl(port, ptr, rust_vec_len, data_len),
+        95 => wire__crate__api__types__rust_chromaprint_result_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        95 => wire__crate__api__types__rust_crossfade_config_default_impl(
+        96 => wire__crate__api__types__rust_crossfade_config_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        96 => wire__crate__api__types__rust_crossfeed_config_default_impl(
+        97 => wire__crate__api__types__rust_crossfeed_config_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        97 => wire__crate__api__types__rust_custom_tag_field_default_impl(
+        98 => wire__crate__api__types__rust_custom_tag_field_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        98 => wire__crate__api__types__rust_distance_model_default_impl(
+        99 => wire__crate__api__types__rust_distance_model_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        99 => wire__crate__api__types__rust_ducking_config_default_impl(
+        100 => wire__crate__api__types__rust_ducking_config_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        100 => wire__crate__api__types__rust_effect_config_default_impl(
+        101 => wire__crate__api__types__rust_effect_config_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        101 => wire__crate__api__types__rust_equalizer_params_default_impl(
+        102 => wire__crate__api__types__rust_equalizer_params_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        102 => wire__crate__api__types__rust_extended_metadata_default_impl(
+        103 => wire__crate__api__types__rust_extended_metadata_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        103 => wire__crate__api__types__rust_http_header_default_impl(
+        104 => wire__crate__api__types__rust_http_header_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        104 => wire__crate__api__types__rust_icy_metadata_default_impl(
+        105 => wire__crate__api__types__rust_icy_metadata_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        105 => wire__crate__api__types__rust_infinite_mix_config_default_impl(
+        106 => wire__crate__api__types__rust_infinite_mix_config_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        106 => {
+        107 => {
             wire__crate__api__types__rust_mime_type_default_impl(port, ptr, rust_vec_len, data_len)
         }
-        107 => wire__crate__api__types__rust_picture_type_default_impl(
+        108 => wire__crate__api__types__rust_picture_type_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        108 => wire__crate__api__types__rust_player_config_default_impl(
+        109 => wire__crate__api__types__rust_player_config_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        109 => wire__crate__api__types__rust_replay_gain_config_default_impl(
+        110 => wire__crate__api__types__rust_replay_gain_config_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        110 => wire__crate__api__types__rust_reverb_params_default_impl(
+        111 => wire__crate__api__types__rust_reverb_params_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        111 => wire__crate__api__types__rust_silence_config_default_impl(
+        112 => wire__crate__api__types__rust_silence_config_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        112 => wire__crate__api__types__rust_spatial_emitter_default_impl(
+        113 => wire__crate__api__types__rust_spatial_emitter_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        113 => wire__crate__api__types__rust_spatial_listener_default_impl(
+        114 => wire__crate__api__types__rust_spatial_listener_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        114 => wire__crate__api__types__rust_spatial_panner_config_default_impl(
+        115 => wire__crate__api__types__rust_spatial_panner_config_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        115 => {
+        116 => {
             wire__crate__api__types__rust_vector_3_default_impl(port, ptr, rust_vec_len, data_len)
         }
-        116 => wire__crate__api__types__rust_visualizer_data_default_impl(
+        117 => wire__crate__api__types__rust_visualizer_data_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        117 => {
+        118 => {
             wire__crate__api__types__rust_wav_format_default_impl(port, ptr, rust_vec_len, data_len)
         }
         _ => unreachable!(),
@@ -7952,52 +8028,54 @@ fn pde_ffi_dispatcher_sync_impl(
 ) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
     // Codec=Pde (Serialization + dispatch), see doc to use other codecs
     match func_id {
-        13 => {
-            wire__crate__api__player__RustMiniaudioPlayer_dispose_impl(ptr, rust_vec_len, data_len)
-        }
-        14 => wire__crate__api__player__RustMiniaudioPlayer_get_active_tap_bus_mask_impl(
+        8 => wire__crate__api__player__RustMiniaudioPlayer_claim_transport_seq_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        15 => wire__crate__api__player__RustMiniaudioPlayer_get_active_voices_count_impl(
+        15 => wire__crate__api__player__RustMiniaudioPlayer_get_active_tap_bus_mask_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        16 => wire__crate__api__player__RustMiniaudioPlayer_get_allocated_ram_bytes_impl(
+        16 => wire__crate__api__player__RustMiniaudioPlayer_get_active_voices_count_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        18 => wire__crate__api__player__RustMiniaudioPlayer_get_input_devices_sync_impl(
+        17 => wire__crate__api__player__RustMiniaudioPlayer_get_allocated_ram_bytes_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        19 => wire__crate__api__player__RustMiniaudioPlayer_get_loaded_effect_ids_impl(
+        19 => wire__crate__api__player__RustMiniaudioPlayer_get_input_devices_sync_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        21 => wire__crate__api__player__RustMiniaudioPlayer_get_output_devices_sync_impl(
+        20 => wire__crate__api__player__RustMiniaudioPlayer_get_loaded_effect_ids_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        23 => wire__crate__api__player__RustMiniaudioPlayer_new_impl(ptr, rust_vec_len, data_len),
-        35 => wire__crate__api__player__RustMiniaudioPlayer_respond_dart_read_request_impl(
+        22 => wire__crate__api__player__RustMiniaudioPlayer_get_output_devices_sync_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        36 => wire__crate__api__player__RustMiniaudioPlayer_respond_dart_resolve_request_impl(
+        24 => wire__crate__api__player__RustMiniaudioPlayer_new_impl(ptr, rust_vec_len, data_len),
+        36 => wire__crate__api__player__RustMiniaudioPlayer_respond_dart_read_request_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        81 => wire__crate__api__player__analyze_audio_source_sync_impl(ptr, rust_vec_len, data_len),
-        118 => wire__crate__api__player__set_log_level_impl(ptr, rust_vec_len, data_len),
+        37 => wire__crate__api__player__RustMiniaudioPlayer_respond_dart_resolve_request_impl(
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        82 => wire__crate__api__player__analyze_audio_source_sync_impl(ptr, rust_vec_len, data_len),
+        119 => wire__crate__api__player__set_log_level_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }

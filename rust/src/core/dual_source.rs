@@ -890,14 +890,18 @@ fn read_local_segment_bytes(path: &str, byte_range: Option<(u64, u64)>) -> Optio
     }
 }
 
-/// Fetches and demuxes an HTTP HLS segment at `seg_url` using `agent`, optional `headers`, and
-/// optional `(length, offset)` `byte_range`.
+/// Fetches and demuxes an HTTP HLS segment at `seg_url` using `agent`, optional `headers`,
+/// optional `(length, offset)` `byte_range`, and optional cooperative `abort_flag`.
 fn fetch_hls_segment_payload(
     agent: &ureq::Agent,
     seg_url: &str,
     headers: Option<&[crate::api::types::RustHttpHeader]>,
     byte_range: Option<(u64, u64)>,
+    abort_flag: Option<&Arc<AtomicBool>>,
 ) -> Option<HlsSegmentPayload> {
+    if abort_flag.is_some_and(|f| f.load(Ordering::Acquire)) {
+        return None;
+    }
     let mut req = apply_http_headers(agent.get(seg_url), headers);
     if let Some((length, offset)) = byte_range {
         if length == 0 {
@@ -910,6 +914,9 @@ fn fetch_hls_segment_payload(
         {
             req = req.header(crate::net::wasm_ureq_protocol::HDR_RANGE_OPTIONAL, "1");
         }
+    }
+    if let Some(flag) = abort_flag {
+        req = with_wasm_abort(req, flag);
     }
     let res = match req.call() {
         Ok(r) => r,
@@ -946,16 +953,23 @@ fn fetch_hls_segment_payload(
     demux_or_wrap_hls_segment(seg_url, content_type.as_deref(), raw_bytes)
 }
 
-/// Fetches an `.m3u8` playlist from `url` via `agent` and optional `headers`, returning
-/// `(bytes, final_url)` or an optional HTTP status code on failure.
+/// Fetches an `.m3u8` playlist from `url` via `agent`, optional `headers`, and optional `abort_flag`,
+/// returning `(bytes, final_url)` or an optional HTTP status code on failure.
 fn fetch_playlist_bytes_with_status(
     agent: &ureq::Agent,
     url: &str,
     headers: Option<&[crate::api::types::RustHttpHeader]>,
+    abort_flag: Option<&Arc<AtomicBool>>,
 ) -> Result<(Vec<u8>, String), Option<u16>> {
     /// Hard size cap (2 MB) for downloaded M3U8 playlist manifests.
     const MAX_PLAYLIST_BYTES: u64 = 2 * 1024 * 1024;
-    let req = apply_http_headers(agent.get(url), headers);
+    if abort_flag.is_some_and(|f| f.load(Ordering::Acquire)) {
+        return Err(None);
+    }
+    let mut req = apply_http_headers(agent.get(url), headers);
+    if let Some(flag) = abort_flag {
+        req = with_wasm_abort(req, flag);
+    }
     let res = req.call().map_err(|e| match e {
         ureq::Error::StatusCode(code) => Some(code),
         _ => None,
@@ -982,6 +996,8 @@ enum HlsFetchBackend {
         agent: Arc<ureq::Agent>,
         /// Optional custom HTTP request headers.
         headers: Option<Vec<crate::api::types::RustHttpHeader>>,
+        /// Optional cooperative abort flag checked by HTTP requests.
+        abort_flag: Option<Arc<AtomicBool>>,
     },
     /// Native local filesystem HLS playback.
     #[cfg(not(target_arch = "wasm32"))]
@@ -999,12 +1015,26 @@ enum HlsFetchBackend {
 }
 
 impl HlsFetchBackend {
-    /// Clones this backend for long-lived background streaming with a dedicated streaming HTTP agent.
-    fn to_streaming_backend(&self) -> Self {
+    /// Returns a clone bound to `abort_flag` for cooperative cancellation.
+    fn with_abort_flag(&self, abort_flag: Arc<AtomicBool>) -> Self {
+        match self {
+            Self::Network { agent, headers, .. } => Self::Network {
+                agent: agent.clone(),
+                headers: headers.clone(),
+                abort_flag: Some(abort_flag),
+            },
+            other => other.clone(),
+        }
+    }
+
+    /// Clones this backend for long-lived background streaming with a dedicated streaming HTTP
+    /// agent and cooperative `abort_flag`.
+    fn to_streaming_backend_with_abort(&self, abort_flag: Arc<AtomicBool>) -> Self {
         match self {
             Self::Network { headers, .. } => Self::Network {
                 agent: Arc::new(build_network_agent()),
                 headers: headers.clone(),
+                abort_flag: Some(abort_flag),
             },
             #[cfg(not(target_arch = "wasm32"))]
             Self::LocalFile => Self::LocalFile,
@@ -1037,8 +1067,17 @@ impl HlsFetchBackend {
     /// or `MAP_ERROR_UNSUPPORTED` if the playlist cannot be retrieved.
     fn fetch_playlist_resolved(&self, url: &str) -> Result<(Vec<u8>, String), i32> {
         match self {
-            Self::Network { agent, headers } => {
-                match fetch_playlist_bytes_with_status(agent, url, headers.as_deref()) {
+            Self::Network {
+                agent,
+                headers,
+                abort_flag,
+            } => {
+                match fetch_playlist_bytes_with_status(
+                    agent,
+                    url,
+                    headers.as_deref(),
+                    abort_flag.as_ref(),
+                ) {
                     Ok(res) => Ok(res),
                     Err(Some(code)) => {
                         crate::map_log!(2, "[HLS] playlist fetch HTTP {} for {}", code, url);
@@ -1154,9 +1193,17 @@ impl HlsFetchBackend {
         byte_range: Option<(u64, u64)>,
     ) -> Option<HlsSegmentPayload> {
         match self {
-            Self::Network { agent, headers } => {
-                fetch_hls_segment_payload(agent, seg_url, headers.as_deref(), byte_range)
-            }
+            Self::Network {
+                agent,
+                headers,
+                abort_flag,
+            } => fetch_hls_segment_payload(
+                agent,
+                seg_url,
+                headers.as_deref(),
+                byte_range,
+                abort_flag.as_ref(),
+            ),
             #[cfg(not(target_arch = "wasm32"))]
             Self::LocalFile => {
                 let raw_bytes = read_local_segment_bytes(seg_url, byte_range)?;
@@ -1288,13 +1335,22 @@ fn run_hls_vod_streamer(
                     Some(fetched)
                 });
                 let Some(audio_bytes) = bytes_opt else {
+                    if abort_stream.load(Ordering::Acquire) || !decoder_running.load(Ordering::Acquire) {
+                        return;
+                    }
                     crate::map_log!(
                         2,
                         "[HLS_VOD] segment {} fetch failed ({}), retrying",
                         seg_idx,
                         seg.url
                     );
-                    thread::sleep(Duration::from_millis(40));
+                    if !sleep_interruptible(
+                        Duration::from_millis(40),
+                        &abort_stream,
+                        &decoder_running,
+                    ) {
+                        return;
+                    }
                     continue;
                 };
                 if vod.is_epoch_stale(epoch) {
@@ -1518,19 +1574,23 @@ fn extract_newest_hls_extinf_meta(
         .find_map(|seg| seg.title.as_deref().and_then(crate::hls::parse_hls_extinf_metadata))
 }
 
-/// Probes `candidate_urls` via `agent` and optional `headers` (respecting `cancel`) to discover a
-/// valid companion HLS playlist state and initial `#EXTINF` metadata.
+/// Probes `candidate_urls` via `agent`, optional `headers`, `cancel`, and optional `abort_flag`
+/// to discover a valid companion HLS playlist state and initial `#EXTINF` metadata.
 fn resolve_companion_hls_state(
     agent: &ureq::Agent,
     candidate_urls: &[String],
     headers: Option<&[crate::api::types::RustHttpHeader]>,
     cancel: Option<&CancelToken>,
+    abort_flag: Option<&Arc<AtomicBool>>,
 ) -> Option<(CompanionHlsState, Option<crate::hls::HlsExtinfMetadata>)> {
     for candidate in candidate_urls {
-        if cancel.is_some_and(|c| c.is_cancelled()) {
+        if cancel.is_some_and(|c| c.is_cancelled())
+            || abort_flag.is_some_and(|f| f.load(Ordering::Acquire))
+        {
             return None;
         }
-        let Ok((bytes, resolved_url)) = fetch_playlist_bytes_with_status(agent, candidate, headers)
+        let Ok((bytes, resolved_url)) =
+            fetch_playlist_bytes_with_status(agent, candidate, headers, abort_flag)
         else {
             continue;
         };
@@ -1539,12 +1599,14 @@ fn resolve_companion_hls_state(
                 let Some(first_var) = variants.first() else {
                     continue;
                 };
-                if cancel.is_some_and(|c| c.is_cancelled()) {
+                if cancel.is_some_and(|c| c.is_cancelled())
+                    || abort_flag.is_some_and(|f| f.load(Ordering::Acquire))
+                {
                     return None;
                 }
                 let media_url = crate::hls::resolve_hls_uri(&resolved_url, &first_var.uri);
                 let Ok((media_bytes, resolved_media_url)) =
-                    fetch_playlist_bytes_with_status(agent, &media_url, headers)
+                    fetch_playlist_bytes_with_status(agent, &media_url, headers, abort_flag)
                 else {
                     continue;
                 };
@@ -1630,7 +1692,12 @@ fn spawn_hls_metadata_sidecar_poller(
 
                 let mut failed_status: Option<u16> = None;
                 let mut had_error = false;
-                match fetch_playlist_bytes_with_status(&agent, &state.media_url, headers.as_deref()) {
+                match fetch_playlist_bytes_with_status(
+                    &agent,
+                    &state.media_url,
+                    headers.as_deref(),
+                    Some(&abort_stream),
+                ) {
                     Ok((bytes, _)) => match crate::hls::M3u8Parser::parse(&bytes) {
                         Ok(crate::hls::ParsedHlsPlaylist::Media {
                             target_duration,
@@ -1674,6 +1741,7 @@ fn spawn_hls_metadata_sidecar_poller(
                                 std::slice::from_ref(master_url),
                                 headers.as_deref(),
                                 None,
+                                Some(&abort_stream),
                             ) {
                                 crate::map_log!(
                                     4,
@@ -1713,7 +1781,8 @@ fn spawn_hls_metadata_sidecar_poller(
     }
 }
 
-/// Fetches an HTTP byte range `[start, end_inclusive]` from `url` using `agent` and optional `headers`.
+/// Fetches an HTTP byte range `[start, end_inclusive]` from `url` using `agent`, optional
+/// `headers`, and optional cooperative `abort_flag`.
 ///
 /// # Errors
 ///
@@ -1725,12 +1794,17 @@ fn fetch_range_bytes_status(
     headers: Option<&[crate::api::types::RustHttpHeader]>,
     start: i64,
     end_inclusive: i64,
+    abort_flag: Option<&Arc<AtomicBool>>,
 ) -> Result<Vec<u8>, RangeFetchError> {
-    if start < 0 || end_inclusive < start {
+    if start < 0 || end_inclusive < start || abort_flag.is_some_and(|f| f.load(Ordering::Acquire))
+    {
         return Err(RangeFetchError::Transient);
     }
     let range_hdr = format!("bytes={}-{}", start, end_inclusive);
-    let req = apply_http_headers(agent.get(url), headers).header("Range", &range_hdr);
+    let mut req = apply_http_headers(agent.get(url), headers).header("Range", &range_hdr);
+    if let Some(flag) = abort_flag {
+        req = with_wasm_abort(req, flag);
+    }
     let res = req.call().map_err(|err| {
         if is_cors_range_blocked_err(&err) {
             RangeFetchError::CorsRangeBlocked
@@ -1757,17 +1831,18 @@ fn fetch_range_bytes_status(
     Ok(buf)
 }
 
-/// Fetches an exact byte range `[start, end_inclusive]` from `url` via `agent` and `headers`,
-/// returning `None` unless the returned byte count equals `end_inclusive - start + 1`.
+/// Fetches an exact byte range `[start, end_inclusive]` from `url` via `agent`, `headers`, and
+/// optional `abort_flag`, returning `None` unless the returned byte count equals `end_inclusive - start + 1`.
 fn fetch_range_bytes(
     agent: &ureq::Agent,
     url: &str,
     headers: Option<&[crate::api::types::RustHttpHeader]>,
     start: i64,
     end_inclusive: i64,
+    abort_flag: Option<&Arc<AtomicBool>>,
 ) -> Option<Vec<u8>> {
     let expected = (end_inclusive - start + 1).max(0) as usize;
-    fetch_range_bytes_status(agent, url, headers, start, end_inclusive)
+    fetch_range_bytes_status(agent, url, headers, start, end_inclusive, abort_flag)
         .ok()
         .filter(|buf| buf.len() == expected)
 }
@@ -2353,7 +2428,13 @@ fn spawn_network_streamer_thread(
                                         session.body.set_push_streaming(false);
                                         break;
                                     }
-                                    thread::sleep(Duration::from_millis(50));
+                                    if !sleep_interruptible(
+                                        Duration::from_millis(50),
+                                        &abort_stream,
+                                        &decoder_running,
+                                    ) {
+                                        break;
+                                    }
                                     continue;
                                 }
                             }
@@ -2437,8 +2518,12 @@ fn spawn_network_streamer_thread(
                                                 crate::map_log!(1, "[NET_STREAM] non-Range drain failed 3 times; marking EOF");
                                                 session.mark_eof();
                                                 session.body.set_push_streaming(false);
-                                            } else {
-                                                thread::sleep(Duration::from_millis(50));
+                                            } else if !sleep_interruptible(
+                                                Duration::from_millis(50),
+                                                &abort_stream,
+                                                &decoder_running,
+                                            ) {
+                                                return;
                                             }
                                             continue;
                                         }
@@ -2458,7 +2543,13 @@ fn spawn_network_streamer_thread(
                                             stream_pos = u64::MAX;
                                             continue;
                                         }
-                                        thread::sleep(Duration::from_millis(50));
+                                        if !sleep_interruptible(
+                                            Duration::from_millis(50),
+                                            &abort_stream,
+                                            &decoder_running,
+                                        ) {
+                                            return;
+                                        }
                                     }
                                     continue;
                                 }
@@ -2488,6 +2579,8 @@ fn spawn_network_streamer_thread(
                                 },
                             );
                             if !is_live
+                                && !abort_stream.load(Ordering::Acquire)
+                                && decoder_running.load(Ordering::Acquire)
                                 && target_end > 0
                                 && current_end < target_end
                                 && range_retries < 3
@@ -2582,6 +2675,8 @@ fn spawn_network_streamer_thread(
                                 },
                             );
                             if !is_live
+                                && !abort_stream.load(Ordering::Acquire)
+                                && decoder_running.load(Ordering::Acquire)
                                 && target_end > 0
                                 && current_end < target_end
                                 && range_retries < 3
@@ -5765,6 +5860,27 @@ impl StreamingDeck {
             target_channels,
             period_size,
             true,
+            false,
+        )
+    }
+
+    /// Creates an idle playback deck without preallocating ring buffers, renderer, or decoder worker
+    /// thread until [`Self::begin_open`] prepares it for playback.
+    ///
+    /// # Errors
+    ///
+    /// Returns a negative `MAP_ERROR_*` code if initialization fails.
+    pub fn new_idle_deck(
+        target_sample_rate: u32,
+        target_channels: u32,
+        period_size: u32,
+    ) -> Result<Box<Self>, i32> {
+        Self::new_internal(
+            target_sample_rate,
+            target_channels,
+            period_size,
+            false,
+            false,
         )
     }
 
@@ -5784,6 +5900,7 @@ impl StreamingDeck {
             target_channels,
             1024,
             false,
+            true,
         )
     }
 
@@ -5835,14 +5952,16 @@ impl StreamingDeck {
         }
     }
 
-    /// Internal constructor shared by [`Self::new_deck`] and [`Self::new_analysis_deck`],
-    /// configuring `target_sample_rate`, `target_channels`, `period_size`, and whether to spawn
-    /// the background decoder loop (`run_decoder_loop`).
+    /// Internal constructor shared by [`Self::new_deck`], [`Self::new_idle_deck`], and
+    /// [`Self::new_analysis_deck`], configuring `target_sample_rate`, `target_channels`,
+    /// `period_size`, whether to start the playback pipeline immediately (`run_decoder_loop`),
+    /// and whether the deck is reserved for offline analysis (`is_analysis`).
     fn new_internal(
         target_sample_rate: u32,
         target_channels: u32,
         period_size: u32,
         run_decoder_loop: bool,
+        is_analysis: bool,
     ) -> Result<Box<Self>, i32> {
         let sr = if target_sample_rate > 0 {
             target_sample_rate
@@ -5932,77 +6051,11 @@ impl StreamingDeck {
         let decoder_running = Arc::new(AtomicBool::new(true));
         let decoder_wake = Arc::new((Mutex::new(false), Condvar::new()));
 
-        let (audio_producer, cmd_producer, renderer) = if run_decoder_loop {
-            let ring_cap = (sr as usize * ch as usize * 3).max(262144);
-            let (producer, consumer) = AudioRingBuffer::create(ring_cap);
-            let audio_producer = Arc::new(Mutex::new(Some(producer)));
-
-            let (cmd_prod, cmd_cons) = rtrb::RingBuffer::new(256);
-            let cmd_producer = Arc::new(Mutex::new(Some(cmd_prod)));
-
-            let pause_on_device = pause_on_device_change.clone();
-            let state_for_notif = state.clone();
-            let tele_for_notif = telemetry.clone();
-            let notif_cb: Arc<dyn Fn(i32) + Send + Sync> =
-                Arc::new(move |_notification_type: i32| {
-                    if pause_on_device.load(Ordering::Relaxed)
-                        && state_for_notif.load(Ordering::Relaxed) == STATE_PLAYING
-                    {
-                        state_for_notif.store(STATE_PAUSED, Ordering::Relaxed);
-                        tele_for_notif.post_event(
-                            EventType::IsPlaying,
-                            MapEventData { is_playing: 0 },
-                        );
-                        tele_for_notif.post_event(
-                            EventType::State,
-                            MapEventData {
-                                state: STATE_PAUSED,
-                            },
-                        );
-                    }
-                });
-
-            let renderer = AudioRenderer {
-                header: crate::core::renderer::PcmRendererHeader {
-                    render_fn: crate::core::renderer::audio_renderer_render_trampoline,
-                    notif_fn: crate::core::renderer::audio_renderer_notif_trampoline,
-                },
-                deck_id,
-                consumer,
-                cmd_consumer: cmd_cons,
-                state: state.clone(),
-                sample_rate: sample_rate.clone(),
-                channels: channels.clone(),
-                device_sample_rate: device_sample_rate.clone(),
-                device_channels: device_channels.clone(),
-                volume: volume.clone(),
-                rate: rate.clone(),
-                pitch: pitch.clone(),
-                position_frames: position_frames.clone(),
-                position_ms: position_ms.clone(),
-                duration_ms: duration_ms.clone(),
-                decoder_eof: decoder_eof.clone(),
-                seek_request_ms: seek_request_ms.clone(),
-                is_stream: is_stream.clone(),
-                at_live_edge: at_live_edge.clone(),
-                flush_generation: flush_generation.clone(),
-                flush_acknowledged: flush_acknowledged.clone(),
-                local_flush_gen: 0,
-                track_exhausted: track_exhausted.clone(),
-                is_buffering: is_buffering.clone(),
-                dsp: DspChain::new(ch as usize, sr),
-                sonic: SonicStream::new(sr, (ch as usize).clamp(1, 8)),
-                sonic_in_buf: vec![0.0f32; 16384],
-                visualizer_seqlock: visualizer_seqlock.clone(),
-                visualizer_enabled: visualizer_enabled.clone(),
-                notification_callback: Some(notif_cb),
-                anti_pop: Default::default(),
-            };
-            (audio_producer, cmd_producer, Some(Box::new(renderer)))
-        } else {
-            // Offline analysis deck never attaches a hardware callback or playback ring.
-            (Arc::new(Mutex::new(None)), Arc::new(Mutex::new(None)), None)
-        };
+        let (audio_producer, cmd_producer, renderer) = (
+            Arc::new(Mutex::new(None)),
+            Arc::new(Mutex::new(None)),
+            None,
+        );
 
         let mut coordinator = Box::new(Self {
             deck_id,
@@ -6076,22 +6129,134 @@ impl StreamingDeck {
             decoder_thread: None,
             open_generation: Arc::new(AtomicU64::new(0)),
             seek_epoch: Arc::new(AtomicU64::new(0)),
-            is_analysis: !run_decoder_loop,
+            is_analysis,
         });
 
         crate::map_log!(
             3,
-            "[DECK] initialized deck_id={} (sr={}, ch={}, period={}, analysis={})",
+            "[DECK] initialized deck_id={} (sr={}, ch={}, period={}, eager={}, analysis={})",
             deck_id,
             sr,
             ch,
             period,
-            !run_decoder_loop
+            run_decoder_loop,
+            is_analysis
         );
         if run_decoder_loop {
-            coordinator.start_decoder_loop();
+            coordinator.ensure_playback_pipeline_started();
         }
         Ok(coordinator)
+    }
+
+    /// Lazily allocates playback ring buffers, [`AudioRenderer`], and spawns the `map-decoder`
+    /// worker thread when transitioning an idle playback deck into active use.
+    fn ensure_playback_pipeline_started(&mut self) {
+        if self.is_analysis {
+            return;
+        }
+        if self.renderer.is_none() {
+            let dev_sr = self.device_sample_rate.load(Ordering::Relaxed).max(8000);
+            let dev_ch = (self.device_channels.load(Ordering::Relaxed) as usize).clamp(1, 8);
+            #[cfg(target_arch = "wasm32")]
+            let ring_cap = (dev_sr as usize * dev_ch).max(131_072);
+            #[cfg(not(target_arch = "wasm32"))]
+            let ring_cap = (dev_sr as usize * dev_ch * 3).max(262_144);
+            let (producer, consumer) = AudioRingBuffer::create(ring_cap);
+            *lock_unpoisoned(&self.audio_producer) = Some(producer);
+
+            let (mut cmd_prod, cmd_cons) = rtrb::RingBuffer::new(256);
+            let _ = cmd_prod.push(DspCommand::SetSampleRate(dev_sr));
+            let _ = cmd_prod.push(DspCommand::SetVolume(f32::from_bits(
+                self.volume.load(Ordering::Relaxed),
+            )));
+            let _ = cmd_prod.push(DspCommand::SetEqualizerParams(self.eq_params));
+            let _ = cmd_prod.push(DspCommand::SetPreamp(f32::from_bits(
+                self.preamp_db.load(Ordering::Relaxed),
+            )));
+            let _ = cmd_prod.push(DspCommand::SetReplayGain(self.replay_gain));
+            let _ = cmd_prod.push(DspCommand::SetBalance(f32::from_bits(
+                self.balance.load(Ordering::Relaxed),
+            )));
+            let _ = cmd_prod.push(DspCommand::SetMono(
+                self.mono_enabled.load(Ordering::Relaxed),
+            ));
+            let _ = cmd_prod.push(DspCommand::SetSpatializer {
+                enabled: self.spatializer_enabled.load(Ordering::Relaxed),
+                width: f32::from_bits(self.spatializer_width.load(Ordering::Relaxed)),
+            });
+            let _ = cmd_prod.push(DspCommand::SetCrossfeed(self.crossfeed_config));
+            let _ = cmd_prod.push(DspCommand::SetReverb(self.reverb_config));
+            let _ = cmd_prod.push(DspCommand::SetLimiter(
+                self.limiter_enabled.load(Ordering::Relaxed),
+            ));
+            let _ = cmd_prod.push(DspCommand::SetVisualizerEnabled(
+                self.visualizer_enabled.load(Ordering::Relaxed),
+            ));
+            *lock_unpoisoned(&self.cmd_producer) = Some(cmd_prod);
+
+            let pause_on_device = self.pause_on_device_change.clone();
+            let state_for_notif = self.state.clone();
+            let tele_for_notif = self.telemetry.clone();
+            let notif_cb: Arc<dyn Fn(i32) + Send + Sync> =
+                Arc::new(move |_notification_type: i32| {
+                    if pause_on_device.load(Ordering::Relaxed)
+                        && state_for_notif.load(Ordering::Relaxed) == STATE_PLAYING
+                    {
+                        state_for_notif.store(STATE_PAUSED, Ordering::Relaxed);
+                        tele_for_notif.post_event(
+                            EventType::IsPlaying,
+                            MapEventData { is_playing: 0 },
+                        );
+                        tele_for_notif.post_event(
+                            EventType::State,
+                            MapEventData {
+                                state: STATE_PAUSED,
+                            },
+                        );
+                    }
+                });
+
+            self.renderer = Some(Box::new(AudioRenderer {
+                header: crate::core::renderer::PcmRendererHeader {
+                    render_fn: crate::core::renderer::audio_renderer_render_trampoline,
+                    notif_fn: crate::core::renderer::audio_renderer_notif_trampoline,
+                },
+                deck_id: self.deck_id,
+                consumer,
+                cmd_consumer: cmd_cons,
+                state: self.state.clone(),
+                sample_rate: self.sample_rate.clone(),
+                channels: self.channels.clone(),
+                device_sample_rate: self.device_sample_rate.clone(),
+                device_channels: self.device_channels.clone(),
+                volume: self.volume.clone(),
+                rate: self.rate.clone(),
+                pitch: self.pitch.clone(),
+                position_frames: self.position_frames.clone(),
+                position_ms: self.position_ms.clone(),
+                duration_ms: self.duration_ms.clone(),
+                decoder_eof: self.decoder_eof.clone(),
+                seek_request_ms: self.seek_request_ms.clone(),
+                is_stream: self.is_stream.clone(),
+                at_live_edge: self.at_live_edge.clone(),
+                flush_generation: self.flush_generation.clone(),
+                flush_acknowledged: self.flush_acknowledged.clone(),
+                local_flush_gen: 0,
+                track_exhausted: self.track_exhausted.clone(),
+                is_buffering: self.is_buffering.clone(),
+                dsp: DspChain::new(dev_ch, dev_sr),
+                sonic: SonicStream::new(dev_sr, dev_ch),
+                sonic_in_buf: vec![0.0f32; 16384],
+                visualizer_seqlock: self.visualizer_seqlock.clone(),
+                visualizer_enabled: self.visualizer_enabled.clone(),
+                notification_callback: Some(notif_cb),
+                anti_pop: Default::default(),
+            }));
+        }
+        if self.decoder_thread.is_none() {
+            self.decoder_running.store(true, Ordering::Release);
+            self.start_decoder_loop();
+        }
     }
 
     /// Sends a real-time thread-safe control `cmd` to the audio renderer.
@@ -6453,6 +6618,9 @@ impl StreamingDeck {
                 }
                 let seg_url = crate::hls::resolve_hls_uri(&base_media_url, &seg.uri);
                 let Some(payload) = backend.fetch_segment_payload(&seg_url, seg.byte_range) else {
+                    if cancel.is_some_and(|c| c.is_cancelled()) {
+                        return self.mark_open_error(MAP_ERROR_ABORTED);
+                    }
                     if combined_audio.is_empty() {
                         crate::map_log!(1, "[HLS] initial VOD segment fetch failed: {}", seg_url);
                         return self.mark_open_error(MAP_ERROR_FILE_NOT_FOUND);
@@ -6485,6 +6653,13 @@ impl StreamingDeck {
             return res_code;
         }
 
+        let hls_abort = Arc::new(AtomicBool::new(false));
+        let hls_abort_cancel = hls_abort.clone();
+        let _hls_cancel_guard = cancel.map(|c| {
+            c.on_cancel(move || hls_abort_cancel.store(true, Ordering::Release))
+        });
+        let active_backend = backend.with_abort_flag(hls_abort.clone());
+
         let first_seg = &segments[0];
         let first_dur_ms = (first_seg.duration_seconds.max(0.0) * 1000.0).round() as i64;
         let total_vod_dur_ms = if !is_live && total_duration_seconds > 0.0 {
@@ -6494,7 +6669,7 @@ impl StreamingDeck {
         };
         let first_seg_url = crate::hls::resolve_hls_uri(&base_media_url, &first_seg.uri);
         let Some(first_payload) =
-            backend.fetch_segment_payload(&first_seg_url, first_seg.byte_range)
+            active_backend.fetch_segment_payload(&first_seg_url, first_seg.byte_range)
         else {
             if cancel.is_some_and(|c| c.is_cancelled()) {
                 return self.mark_open_error(MAP_ERROR_ABORTED);
@@ -6549,18 +6724,24 @@ impl StreamingDeck {
         let is_analysis_deck = self.is_analysis;
         let hls_ring_cap = if is_analysis_deck {
             (1024 * 1024).max(first_audio.len())
+        } else if cfg!(target_arch = "wasm32") {
+            (2 * 1024 * 1024).max(first_audio.len())
         } else {
-            4 * 1024 * 1024
+            (4 * 1024 * 1024).max(first_audio.len())
         };
         let mut attached_vod: Option<Arc<crate::buffer::HlsVodState>> = None;
-        let res_code = self.open_stream_ex_with_setup(
+        let hls_abort_for_slot = hls_abort.clone();
+        let res_code = self.open_stream_ex_with_setup_cancel(
             &first_audio,
             None,
             -1,
             is_live,
             hls_ring_cap,
             seg_fmt,
-            |_, _, session, boundary, icy_slot| {
+            cancel,
+            |abort_slot, _, session, boundary, icy_slot| {
+                abort_slot.store(true, Ordering::Release);
+                *abort_slot = hls_abort_for_slot;
                 let a_start = boundary.audio_start.max(0) as u64;
                 session.configure_byte_time_map(a_start, 0, total_vod_dur_ms);
                 if first_dur_ms > 0 {
@@ -6637,8 +6818,7 @@ impl StreamingDeck {
             return MAP_SUCCESS;
         }
 
-        self.network_streamer_abort.store(true, Ordering::Release);
-        let new_abort = Arc::new(AtomicBool::new(false));
+        let new_abort = hls_abort;
         self.network_streamer_abort = new_abort.clone();
 
         if let Some(session) = read_unpoisoned(&self.stream_session).clone() {
@@ -6652,9 +6832,9 @@ impl StreamingDeck {
             let pending_targets = tracker.resolve_targets(&segments[1..]);
             spawn_hls_streamer_thread(
                 session,
-                new_abort,
+                new_abort.clone(),
                 self.decoder_running.clone(),
-                backend.to_streaming_backend(),
+                active_backend.to_streaming_backend_with_abort(new_abort),
                 tracker,
                 pending_targets,
                 first_len,
@@ -6669,7 +6849,8 @@ impl StreamingDeck {
     }
 
     /// Finishes reading an HTTP HLS playlist from `reader` starting with `m3u8_bytes` and opens
-    /// it via `agent`, `url`, `headers`, and `cancel`.
+    /// it via `agent`, `url`, `headers`, `stream_abort`, and `cancel`.
+    #[allow(clippy::too_many_arguments)]
     fn open_hls_network_with_cancel(
         &mut self,
         agent: ureq::Agent,
@@ -6677,6 +6858,7 @@ impl StreamingDeck {
         headers: Option<&[crate::api::types::RustHttpHeader]>,
         mut m3u8_bytes: Vec<u8>,
         reader: &mut impl Read,
+        stream_abort: &Arc<AtomicBool>,
         cancel: Option<&CancelToken>,
     ) -> i32 {
         if cancel.is_some_and(|c| c.is_cancelled()) {
@@ -6689,6 +6871,7 @@ impl StreamingDeck {
         let backend = HlsFetchBackend::Network {
             agent: Arc::new(agent),
             headers: headers.map(|h| h.to_vec()),
+            abort_flag: Some(stream_abort.clone()),
         };
         self.open_hls_playlist_bytes(url, &m3u8_bytes, cancel, &backend, false)
     }
@@ -6832,6 +7015,7 @@ impl StreamingDeck {
                 headers,
                 initial_data,
                 &mut reader,
+                &stream_abort,
                 cancel,
             );
         }
@@ -6862,11 +7046,18 @@ impl StreamingDeck {
             let mut range_already_proven = false;
             let mut range_rejected = false;
             let mut fetch_probe_range = |s: i64, e: i64| -> Option<Vec<u8>> {
-                if range_rejected {
+                if range_rejected || cancel.is_some_and(|c| c.is_cancelled()) {
                     return None;
                 }
                 let expected = (e - s + 1).max(0) as usize;
-                match fetch_range_bytes_status(&agent, url, headers, s, e) {
+                match fetch_range_bytes_status(
+                    &agent,
+                    url,
+                    headers,
+                    s,
+                    e,
+                    Some(&stream_abort),
+                ) {
                     Ok(bytes) if bytes.len() == expected => {
                         range_already_proven = true;
                         Some(bytes)
@@ -6943,7 +7134,7 @@ impl StreamingDeck {
                 && !range_supported
                 && !range_explicitly_none
                 && !range_already_proven
-                && fetch_range_bytes(&agent, url, headers, 0, 0).is_some()
+                && fetch_range_bytes(&agent, url, headers, 0, 0, Some(&stream_abort)).is_some()
             {
                 range_supported = true;
             }
@@ -6988,9 +7179,13 @@ impl StreamingDeck {
                     crate::hls::derive_companion_hls_metadata_urls(url, Some(&final_url));
                 if !companion_urls.is_empty() {
                     let probe_agent = build_metadata_probe_agent();
-                    if let Some((state, initial_meta)) =
-                        resolve_companion_hls_state(&probe_agent, &companion_urls, headers, cancel)
-                    {
+                    if let Some((state, initial_meta)) = resolve_companion_hls_state(
+                        &probe_agent,
+                        &companion_urls,
+                        headers,
+                        cancel,
+                        Some(&stream_abort),
+                    ) {
                         if let Some(meta) = initial_meta {
                             update_live_metadata_state(
                                 &self.icy_metadata,
@@ -7075,24 +7270,42 @@ impl StreamingDeck {
             }
         }
 
+        if cancel.is_some_and(|c| c.is_cancelled()) {
+            return self.mark_open_error(MAP_ERROR_ABORTED);
+        }
         let mut preserved_icy = self.icy_metadata.read().ok().and_then(|g| g.clone());
         let is_analysis_deck = self.is_analysis;
         let net_ring_cap = if is_analysis_deck {
-            (1024 * 1024).max(initial_data.len())
+            if effective_content_length > 0 {
+                let rounded = ((effective_content_length as usize).saturating_add(65535)) & !65535;
+                rounded.clamp(128 * 1024, 1024 * 1024).max(initial_data.len())
+            } else {
+                (1024 * 1024).max(initial_data.len())
+            }
+        } else if effective_content_length > 0 {
+            let rounded = ((effective_content_length as usize).saturating_add(65535)) & !65535;
+            rounded
+                .clamp(256 * 1024, StreamSession::DEFAULT_RING_CAPACITY)
+                .max(initial_data.len())
         } else {
-            StreamSession::DEFAULT_RING_CAPACITY
+            StreamSession::DEFAULT_RING_CAPACITY.max(initial_data.len())
         };
         let mut reader_opt = Some(reader);
         let tail_ref = tail_data.as_deref();
         let forced_ae = forced_audio_end;
-        let res_code = self.open_stream_ex_with_setup(
+        let res_code = self.open_stream_ex_with_setup_cancel(
             &initial_data,
             tail_ref,
             effective_content_length,
             is_live,
             net_ring_cap,
             encoding_format,
+            cancel,
             |abort_slot, dec_running, session, boundary, icy_slot| {
+                abort_slot.store(true, Ordering::Release);
+                let new_abort = stream_abort.clone();
+                *abort_slot = new_abort.clone();
+
                 if let Some(icy) = preserved_icy.take() {
                     *write_unpoisoned(icy_slot) = Some(icy);
                 }
@@ -7102,8 +7315,15 @@ impl StreamingDeck {
                     let range_headers = headers.map(|h| h.to_vec());
                     let range_agent = build_network_probe_agent();
                     let supports_range_flag = session.supports_range_flag();
+                    let fetcher_abort = new_abort.clone();
+                    let fetcher_dec_running = dec_running.clone();
                     let tot_u64 = effective_content_length.max(0) as u64;
                     let fetcher: ProbeFetcherFn = Arc::new(move |offset, len| {
+                        if fetcher_abort.load(Ordering::Acquire)
+                            || !fetcher_dec_running.load(Ordering::Acquire)
+                        {
+                            return None;
+                        }
                         if !supports_range_flag.load(Ordering::Acquire) || len == 0 {
                             return None;
                         }
@@ -7124,6 +7344,7 @@ impl StreamingDeck {
                             range_headers.as_deref(),
                             offset as i64,
                             end_inc as i64,
+                            Some(&fetcher_abort),
                         ) {
                             Ok(bytes) => Some(bytes),
                             Err(RangeFetchError::CorsRangeBlocked) => {
@@ -7185,10 +7406,6 @@ impl StreamingDeck {
                     );
                     return;
                 }
-
-                abort_slot.store(true, Ordering::Release);
-                let new_abort = stream_abort.clone();
-                *abort_slot = new_abort.clone();
 
                 if let Some(net_reader) = reader_opt.take() {
                     spawn_network_streamer_thread(
@@ -7637,6 +7854,44 @@ impl StreamingDeck {
             &Arc<RwLock<Option<crate::api::types::RustIcyMetadata>>>,
         ),
     {
+        self.open_stream_ex_with_setup_cancel(
+            initial_data,
+            tail_data,
+            total_size,
+            is_live,
+            buffer_capacity_bytes,
+            encoding_format,
+            None,
+            on_session_ready,
+        )
+    }
+
+    /// Interruptible variant of [`Self::open_stream_ex_with_setup`] observing optional `cancel`
+    /// so blocked `SymphoniaEngine` header/probe reads abort immediately on preemption.
+    #[allow(clippy::too_many_arguments)]
+    pub fn open_stream_ex_with_setup_cancel<F>(
+        &mut self,
+        initial_data: &[u8],
+        tail_data: Option<&[u8]>,
+        total_size: i64,
+        is_live: bool,
+        buffer_capacity_bytes: usize,
+        encoding_format: i32,
+        cancel: Option<&CancelToken>,
+        on_session_ready: F,
+    ) -> i32
+    where
+        F: FnOnce(
+            &mut Arc<AtomicBool>,
+            &Arc<AtomicBool>,
+            &StreamSession,
+            &mut crate::decoder::BoundaryInfo,
+            &Arc<RwLock<Option<crate::api::types::RustIcyMetadata>>>,
+        ),
+    {
+        if cancel.is_some_and(|c| c.is_cancelled()) {
+            return self.mark_open_error(MAP_ERROR_ABORTED);
+        }
         let _ = self.begin_open();
 
         let cap = if buffer_capacity_bytes > 0 {
@@ -7668,6 +7923,23 @@ impl StreamingDeck {
             &mut boundary,
             &self.icy_metadata,
         );
+        if cancel.is_some_and(|c| c.is_cancelled()) {
+            self.network_streamer_abort.store(true, Ordering::Release);
+            session.set_probe_fetcher(None);
+            session.abort();
+            return self.mark_open_error(MAP_ERROR_ABORTED);
+        }
+
+        let _probe_cancel_guard = cancel.map(|c| {
+            let abort_ref = Arc::clone(&self.network_streamer_abort);
+            let sess_ref = session.clone();
+            c.on_cancel(move || {
+                abort_ref.store(true, Ordering::Release);
+                sess_ref.set_probe_fetcher(None);
+                sess_ref.abort();
+            })
+        });
+
         let container = boundary.container;
         if !initial_data.is_empty() {
             *write_unpoisoned(&self.boundary_info) = Some(boundary);
@@ -7685,9 +7957,13 @@ impl StreamingDeck {
                 Ok(e) => e,
                 Err(e) => {
                     drop(_probe);
+                    drop(_probe_cancel_guard);
                     self.network_streamer_abort.store(true, Ordering::Release);
                     session.set_probe_fetcher(None);
                     session.abort();
+                    if cancel.is_some_and(|c| c.is_cancelled()) {
+                        return self.mark_open_error(MAP_ERROR_ABORTED);
+                    }
                     crate::map_log!(
                         1,
                         "[DECK] open_stream_ex_with_setup failed: SymphoniaEngine::new failed for hint={:?}: {:?}",
@@ -7698,6 +7974,13 @@ impl StreamingDeck {
                 }
             }
         };
+        drop(_probe_cancel_guard);
+        if cancel.is_some_and(|c| c.is_cancelled()) {
+            self.network_streamer_abort.store(true, Ordering::Release);
+            session.set_probe_fetcher(None);
+            session.abort();
+            return self.mark_open_error(MAP_ERROR_ABORTED);
+        }
         session.set_decoding_audio(true);
 
         let tot = session.total_size().unwrap_or(0);
@@ -7833,13 +8116,14 @@ impl StreamingDeck {
         let mut reader_opt = Some(reader);
         let mut reopen_opt = reopen_fn;
 
-        self.open_stream_ex_with_setup(
+        self.open_stream_ex_with_setup_cancel(
             &initial_data,
             None,
             total_size_i64,
             is_live,
             ring_cap,
             encoding_format,
+            cancel,
             |abort_slot, dec_running, session, _boundary, _icy_slot| {
                 session.set_supports_range(false);
                 if !is_live && !is_analysis_deck {
@@ -8231,6 +8515,7 @@ impl StreamingDeck {
             self.position_frames.store(0, Ordering::SeqCst);
             self.flush_generation.fetch_add(1, Ordering::SeqCst);
         }
+        self.ensure_playback_pipeline_started();
         self.acknowledge_renderer_flush();
 
         self.send_dsp_command(DspCommand::SetSampleRate(
@@ -9053,10 +9338,17 @@ impl StreamingDeck {
     /// Real-time audio callback entry point rendering `frame_count` interleaved PCM frames into
     /// `output_frames`. Lock-free and allocation-free.
     #[inline]
+    #[allow(clippy::not_unsafe_ptr_arg_deref)]
     pub fn render_pcm(&mut self, output_frames: *mut f32, frame_count: usize) {
         if !output_frames.is_null() && frame_count > 0 {
             if let Some(ref mut renderer) = self.renderer {
                 renderer.render_pcm(output_frames, frame_count);
+            } else {
+                let ch = (self.device_channels.load(Ordering::Relaxed) as usize).clamp(1, 16);
+                // Safety: caller guarantees `output_frames` points to at least `frame_count * ch` floats.
+                unsafe {
+                    std::slice::from_raw_parts_mut(output_frames, frame_count * ch).fill(0.0);
+                }
             }
         }
     }
@@ -9085,9 +9377,11 @@ impl StreamingDeck {
             cvar.notify_all();
         }
 
-        if let Some(handle) = self.decoder_thread.take() {
-            let _ = handle.join();
-        }
+        let decoder_joined = self
+            .decoder_thread
+            .take()
+            .map(|handle| handle.join().is_ok())
+            .unwrap_or(true);
 
         if let Ok(mut guard) = self.stream_session.write() {
             if let Some(ref session) = *guard {
@@ -9095,7 +9389,11 @@ impl StreamingDeck {
             }
             *guard = None;
         }
-        if let Ok(mut guard) = self.engine.lock() {
+        if decoder_joined {
+            if let Ok(mut guard) = self.engine.lock() {
+                *guard = None;
+            }
+        } else if let Ok(mut guard) = self.engine.try_lock() {
             *guard = None;
         }
         if let Ok(mut guard) = self.cached_metadata.lock() {
@@ -9421,8 +9719,8 @@ impl DualSource {
         let ch = if channels > 0 { channels } else { 2 };
         let period = if period_size > 0 { period_size } else { 1024 };
 
-        let deck_a = StreamingDeck::new_deck(sr, ch, period)?;
-        let deck_b = StreamingDeck::new_deck(sr, ch, period)?;
+        let deck_a = StreamingDeck::new_idle_deck(sr, ch, period)?;
+        let deck_b = StreamingDeck::new_idle_deck(sr, ch, period)?;
         crate::map_log!(
             3,
             "[DUAL_SOURCE] initialized (sr={}, ch={}, period={})",

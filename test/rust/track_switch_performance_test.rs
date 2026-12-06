@@ -1846,3 +1846,375 @@ fn mixed_100_step_web_throttled_succession_test() {
         all_avg
     );
 }
+
+#[test]
+fn error_track_and_client_seq_torture_test() {
+    use miniaudio_player::api::player::RustMiniaudioPlayer;
+    use miniaudio_player::api::types::{RustAudioSource, RustCrossfadeConfig, RustPlayerConfig};
+
+    struct ErrorHttpServer {
+        port: u16,
+        stop: Arc<AtomicBool>,
+        jh: Option<JoinHandle<()>>,
+    }
+
+    impl ErrorHttpServer {
+        fn start(valid_wav: Arc<Vec<u8>>) -> Self {
+            let listener = TcpListener::bind("127.0.0.1:0").expect("bind error test http");
+            listener.set_nonblocking(true).expect("nonblocking");
+            let port = listener.local_addr().expect("local_addr").port();
+            let stop = Arc::new(AtomicBool::new(false));
+            let stop_c = stop.clone();
+
+            let jh = thread::spawn(move || {
+                let mut workers: Vec<JoinHandle<()>> = Vec::new();
+                while !stop_c.load(Ordering::Acquire) {
+                    match listener.accept() {
+                        Ok((mut stream, _)) => {
+                            let _ = stream.set_nonblocking(false);
+                            let wav = valid_wav.clone();
+                            let s = stop_c.clone();
+                            workers.retain(|w| !w.is_finished());
+                            workers.push(thread::spawn(move || {
+                                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                                let mut req_line = String::new();
+                                if reader.read_line(&mut req_line).is_err() {
+                                    return;
+                                }
+                                let mut line = String::new();
+                                let mut range_hdr: Option<String> = None;
+                                while reader.read_line(&mut line).is_ok() {
+                                    if line.trim().is_empty() {
+                                        break;
+                                    }
+                                    if let Some(rest) = line.strip_prefix("Range:") {
+                                        range_hdr = Some(rest.trim().to_string());
+                                    } else if let Some(rest) = line.strip_prefix("range:") {
+                                        range_hdr = Some(rest.trim().to_string());
+                                    }
+                                    line.clear();
+                                }
+                                let path = req_line.split_whitespace().nth(1).unwrap_or("/");
+                                if path.starts_with("/error-404") {
+                                    let _ = stream.write_all(
+                                        b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                                    );
+                                } else if path.starts_with("/error-500") {
+                                    let _ = stream.write_all(
+                                        b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                                    );
+                                } else if path.starts_with("/error-corrupt") {
+                                    let junk = vec![0xA5u8; 72 * 1024];
+                                    let hdr = format!(
+                                        "HTTP/1.1 200 OK\r\nContent-Type: audio/mpeg\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n",
+                                        junk.len()
+                                    );
+                                    let _ = stream.write_all(hdr.as_bytes());
+                                    let _ = stream.write_all(&junk);
+                                } else if path.starts_with("/error-slow") {
+                                    let hdr = b"HTTP/1.1 200 OK\r\nContent-Type: audio/mpeg\r\nContent-Length: 131072\r\nConnection: close\r\n\r\n";
+                                    let _ = stream.write_all(hdr);
+                                    let _ = stream.flush();
+                                    let until = Instant::now() + Duration::from_millis(900);
+                                    while Instant::now() < until && !s.load(Ordering::Acquire) {
+                                        thread::sleep(Duration::from_millis(20));
+                                    }
+                                    let _ = stream.write_all(&[0x5Au8; 65536]);
+                                } else {
+                                    let total = wav.len();
+                                    if let Some(rh) = range_hdr.and_then(|v| v.strip_prefix("bytes=").map(|s| s.to_string())) {
+                                        let mut parts = rh.split('-');
+                                        let start = parts.next().and_then(|v| v.parse::<usize>().ok()).unwrap_or(0).min(total.saturating_sub(1));
+                                        let end = parts.next().and_then(|v| if v.is_empty() { None } else { v.parse::<usize>().ok() }).unwrap_or(total - 1).min(total - 1);
+                                        let slice = &wav[start..=end];
+                                        let hdr = format!(
+                                            "HTTP/1.1 206 Partial Content\r\nContent-Type: audio/wav\r\nContent-Range: bytes {}-{}/{}\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n",
+                                            start, end, total, slice.len()
+                                        );
+                                        let _ = stream.write_all(hdr.as_bytes());
+                                        let _ = stream.write_all(slice);
+                                    } else {
+                                        let hdr = format!(
+                                            "HTTP/1.1 200 OK\r\nContent-Type: audio/wav\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n",
+                                            total
+                                        );
+                                        let _ = stream.write_all(hdr.as_bytes());
+                                        let _ = stream.write_all(&wav);
+                                    }
+                                }
+                            }));
+                        }
+                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                            thread::sleep(Duration::from_millis(5));
+                        }
+                        Err(_) => break,
+                    }
+                }
+                for w in workers {
+                    let _ = w.join();
+                }
+            });
+
+            Self { port, stop, jh: Some(jh) }
+        }
+    }
+
+    impl Drop for ErrorHttpServer {
+        fn drop(&mut self) {
+            self.stop.store(true, Ordering::Release);
+            if let Some(jh) = self.jh.take() {
+                let _ = jh.join();
+            }
+        }
+    }
+
+    let valid_wav = Arc::new(SignalGenerator::pcm16_wav_bytes(96_000, 48_000, 2)); // 2s stereo WAV
+    let server = ErrorHttpServer::start(valid_wav);
+
+    let url = |path: &str| format!("http://127.0.0.1:{}/{}", server.port, path);
+    let make_item = |id: i64, path: &str| AudioSourceCore {
+        id,
+        source: url(path),
+        headers: None,
+        data_bytes: None,
+        replay_gain_db: None,
+        replay_peak: None,
+        resolve_in_dart: false,
+    };
+
+    // 1) Test ControlCoordinator::spawn_with_error:
+    //    - rapid switches 1 -> error(404) -> 2 -> 3 -> 5 -> 7
+    //    - slow error preemption 1 -> slow -> 2 -> 3 -> 5 -> 7
+    //    - out-of-order client_seq rejection
+    //    - error event emission & stopped/playing reconciliation
+    let trigger = Arc::new((Mutex::new(false), Condvar::new()));
+    let (engine, _nrx, hrx) = EngineActorHandle::spawn(
+        48_000, 2, 1024, 8, None, Some(trigger), false, 0, Vec::new(),
+    )
+    .expect("spawn EngineActorHandle");
+
+    let recorded_errors: Arc<Mutex<Vec<(i32, String)>>> = Arc::new(Mutex::new(Vec::new()));
+    let recorded_snaps: Arc<Mutex<Vec<(i64, i32, bool, bool)>>> = Arc::new(Mutex::new(Vec::new()));
+    let err_c = recorded_errors.clone();
+    let snap_c = recorded_snaps.clone();
+    let custom_reg = CustomSourceRegistry::new();
+    let coord = ControlCoordinator::spawn_with_error(
+        engine.clone(),
+        custom_reg.clone(),
+        hrx,
+        Arc::new(move |snap| {
+            let is_buf = snap.buffered_range.map(|(_, _, b)| b).unwrap_or(false);
+            snap_c.lock().unwrap().push((snap.cur_idx, snap.playback_state, snap.is_playing, is_buf));
+        }),
+        Arc::new(move |code, msg| {
+            err_c.lock().unwrap().push((code, msg));
+        }),
+    );
+
+    let factory: CustomSourceFactory = Arc::new(|id, sz| {
+        CustomDartByteSource::with_registry(id, sz, true, Arc::new(|_| {}), None)
+    });
+    let queue = vec![
+        make_item(1, "track1.wav"),      // 0
+        make_item(2, "error-404"),       // 1
+        make_item(3, "track2.wav"),      // 2
+        make_item(4, "track3.wav"),      // 3
+        make_item(5, "error-500"),       // 4
+        make_item(6, "track5.wav"),      // 5
+        make_item(7, "error-corrupt"),   // 6
+        make_item(8, "track7.wav"),      // 7
+        make_item(9, "error-slow"),      // 8
+    ];
+    coord.set_queue(queue, factory).expect("set_queue");
+
+    for xfade_ms in [0u64, 100u64] {
+        engine.exec(move |p| p.music_manager.set_crossfade(0, xfade_ms, 0)).expect("xfade");
+        recorded_errors.lock().unwrap().clear();
+
+        // Start track 1 and confirm playing.
+        coord.play(Some(1), None, None, None, false).expect("play 1");
+        assert_eq!(engine.snapshots().current_index(), 0);
+
+        // Blast 1 -> error(404, idx 1) -> 2(idx 2) -> 3(idx 3) -> 5(idx 5) -> 7(idx 7) concurrently!
+        let mut hs = Vec::new();
+        for pos in [1usize, 2, 3, 5, 7] {
+            let c = coord.clone();
+            let seq = c.claim_transport_seq(true);
+            hs.push(thread::spawn(move || c.play_with_seq(None, Some(pos), None, None, false, Some(seq))));
+            thread::sleep(Duration::from_millis(8));
+        }
+        let t_settle = Instant::now();
+        for h in hs {
+            let _ = h.join();
+        }
+        assert!(
+            t_settle.elapsed() < Duration::from_millis(1500),
+            "Rapid 1->err->2->3->5->7 (xfade={}) stalled for {:?}",
+            xfade_ms,
+            t_settle.elapsed()
+        );
+        thread::sleep(Duration::from_millis(250));
+        assert_eq!(
+            engine.snapshots().current_index(),
+            7,
+            "Final track must stay on index 7 (track 7), never revert to 0!"
+        );
+        assert!(engine.snapshots().position_ms() > 0, "Track 7 must actually play");
+    }
+
+    // Subtest B: Slow error preemption (1 -> error-slow -> wait 100ms -> 2 -> 3 -> 5 -> 7)
+    coord.play(None, Some(0), None, None, false).expect("play 1");
+    let seq_slow = coord.claim_transport_seq(true);
+    let c_slow = coord.clone();
+    let jh_slow = thread::spawn(move || {
+        c_slow.play_with_seq(None, Some(8), None, None, false, Some(seq_slow))
+    });
+    thread::sleep(Duration::from_millis(100));
+    let mut seq_hs = Vec::new();
+    for pos in [2usize, 3, 5, 7] {
+        let c = coord.clone();
+        let seq = c.claim_transport_seq(true);
+        seq_hs.push(thread::spawn(move || c.play_with_seq(None, Some(pos), None, None, false, Some(seq))));
+        thread::sleep(Duration::from_millis(5));
+    }
+    let t_preempt = Instant::now();
+    for h in seq_hs {
+        let _ = h.join();
+    }
+    let _ = jh_slow.join();
+    assert!(
+        t_preempt.elapsed() < Duration::from_millis(1200),
+        "Preempting slow track took {:?}",
+        t_preempt.elapsed()
+    );
+    thread::sleep(Duration::from_millis(200));
+    assert_eq!(engine.snapshots().current_index(), 7);
+
+    // Subtest C: Explicit out-of-order RPC arrival rejection via client_seq!
+    let stale_err_seq = coord.claim_transport_seq(true);
+    let newer_track2_seq = coord.claim_transport_seq(true);
+    coord
+        .play_with_seq(None, Some(2), None, None, false, Some(newer_track2_seq))
+        .expect("newer play track 2");
+    // Now stale_err_seq arrives late on another worker: MUST return Ok(None) and NOT cancel track 2!
+    let stale_res = coord
+        .play_with_seq(None, Some(1), None, None, false, Some(stale_err_seq))
+        .expect("stale play must return Ok(None)");
+    assert!(stale_res.is_none(), "Stale out-of-order play must be skipped");
+    assert_eq!(engine.snapshots().current_index(), 2);
+
+    let stale_pause_seq = coord.claim_transport_seq(true);
+    let newer_track5_seq = coord.claim_transport_seq(true);
+    coord
+        .play_with_seq(None, Some(5), None, None, false, Some(newer_track5_seq))
+        .expect("newer play track 5");
+    let paused_opt = coord.pause_with_seq(Some(stale_pause_seq)).expect("pause_with_seq");
+    assert!(paused_opt.is_none(), "Stale out-of-order pause must be skipped");
+    assert_eq!(engine.snapshots().current_index(), 5);
+    assert_eq!(
+        engine.snapshots().playback_state(),
+        PlaybackState::Playing,
+        "Stale pause must NOT pause newer track 5"
+    );
+
+    // Subtest C2: play(pos: 2) followed immediately by next() must execute play(2) then advance to 3!
+    coord.stop().expect("stop before C2");
+    let s_play2 = coord.claim_transport_seq(true);
+    let s_next = coord.claim_transport_seq(false);
+    assert!(s_next > s_play2);
+    let play2_res = coord
+        .play_with_seq(None, Some(2), None, None, false, Some(s_play2))
+        .expect("play(pos: 2) before next");
+    assert!(
+        play2_res.is_some(),
+        "play(pos: 2) must NOT be silently dropped by subsequent non-override next() seq"
+    );
+    assert_eq!(engine.snapshots().current_index(), 2);
+    let next3_res = coord
+        .next_with_seq(None, false, Some(s_next))
+        .expect("next() after play(pos: 2)");
+    assert!(next3_res.is_some(), "next() after play(2) should execute");
+    assert_eq!(engine.snapshots().current_index(), 3);
+
+    // Subtest D1: Stay on error while Track 1 is playing -> error callback fires & reconciles to Track 1!
+    engine.exec(|p| p.music_manager.set_crossfade(0, 100, 0)).expect("xfade 100");
+    coord.play(None, Some(0), None, None, false).expect("play track 1");
+    thread::sleep(Duration::from_millis(80));
+    recorded_errors.lock().unwrap().clear();
+    let err_res = coord.play(None, Some(1), None, None, false);
+    assert!(err_res.is_err(), "Staying on 404 track must return Err");
+    assert!(
+        !recorded_errors.lock().unwrap().is_empty(),
+        "AsyncErrorCallback must fire on non-superseded error open"
+    );
+    assert_eq!(engine.snapshots().current_index(), 0, "Should reconcile back to playing Track 1");
+    assert!(!engine.snapshots().is_buffering(), "is_buffering must clear after failed open");
+
+    // Subtest D2: Stay on error from Stopped state -> error callback fires, stopped + not buffering!
+    coord.stop().expect("stop");
+    recorded_errors.lock().unwrap().clear();
+    recorded_snaps.lock().unwrap().clear();
+    let err_stopped = coord.play(None, Some(6), None, None, false);
+    assert!(err_stopped.is_err(), "Corrupt track from Stopped must return Err");
+    assert!(!recorded_errors.lock().unwrap().is_empty(), "on_error must fire from Stopped state");
+    assert_eq!(engine.snapshots().playback_state(), PlaybackState::Stopped);
+    assert!(!engine.snapshots().is_buffering(), "is_buffering must return false after Stopped error");
+    assert!(
+        recorded_snaps.lock().unwrap().iter().any(|&(_, st, playing, is_buf)| {
+            st == PlaybackState::Stopped.as_i32() && !playing && !is_buf
+        }),
+        "Reconcile snapshot with Stopped + !is_playing + !is_buffering must emit"
+    );
+
+    // Subtest D3: Superseded AutoAdvance failure after seek() must NOT emit spurious on_error.
+    engine
+        .exec(|p| p.music_manager.set_crossfade(800, 0, 0))
+        .expect("xfade auto=800");
+    coord
+        .play(None, Some(7), None, Some(1_050), false)
+        .expect("play track 7 near auto-advance window");
+    thread::sleep(Duration::from_millis(350));
+    recorded_errors.lock().unwrap().clear();
+    coord.seek(100).expect("seek back out of auto-advance window");
+    thread::sleep(Duration::from_millis(1100));
+    assert!(
+        recorded_errors.lock().unwrap().is_empty(),
+        "Superseded AutoAdvance failure after seek() must NOT emit on_error: {:?}",
+        *recorded_errors.lock().unwrap()
+    );
+    assert_eq!(engine.snapshots().current_index(), 7);
+    assert_eq!(engine.snapshots().playback_state(), PlaybackState::Playing);
+
+    coord.shutdown();
+    engine.shutdown();
+
+    // 2) Test public RustMiniaudioPlayer API sequence ordering + error resilience
+    let player = RustMiniaudioPlayer::new(RustPlayerConfig::default(), 48_000, 2, 1024, vec![])
+        .expect("RustMiniaudioPlayer::new");
+    player.set_crossfade(RustCrossfadeConfig {
+        auto_duration_ms: 0,
+        manual_duration_ms: 100,
+        curve: 0,
+    });
+    player
+        .set_queue(vec![
+            RustAudioSource { id: 101, source: url("track1.wav"), ..Default::default() },
+            RustAudioSource { id: 102, source: url("error-404"), ..Default::default() },
+            RustAudioSource { id: 103, source: url("track7.wav"), ..Default::default() },
+        ])
+        .expect("set_queue");
+
+    let s_old = player.claim_transport_seq(true);
+    let s_new = player.claim_transport_seq(true);
+    assert!(s_new > s_old);
+    player.play(None, Some(2), None, None, Some(s_new)).expect("play track 7");
+    // Late out-of-order call for error track with older seq succeeds as no-op (does not error!).
+    player.play(None, Some(1), None, None, Some(s_old)).expect("stale play must be no-op");
+    player.seek(20).expect("track 7 should remain active after stale play");
+    // Direct non-stale error track fails loudly cleanly.
+    let s_err = player.claim_transport_seq(true);
+    assert!(player.play(None, Some(1), None, None, Some(s_err)).is_err());
+    let s_stop = player.claim_transport_seq(true);
+    player.stop(Some(s_stop));
+    player.dispose();
+}

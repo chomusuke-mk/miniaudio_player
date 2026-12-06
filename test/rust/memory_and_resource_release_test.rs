@@ -25,15 +25,17 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use common::FixtureResolver;
+use common::{FixtureResolver, SignalGenerator};
 use miniaudio_player::api::player::{EventReporter, RustMiniaudioPlayer};
 use miniaudio_player::api::types::{
     RustAnalysisConfig, RustAudioMetadata, RustAudioPicture, RustAudioSource, RustPictureType,
     RustPlayerConfig, RustPlayerEvent,
 };
+use miniaudio_player::bridge::ffi::MAP_SUCCESS;
 use miniaudio_player::buffer::StreamBuffer;
 use miniaudio_player::core::dual_source::{AudioSourceCore, StreamingDeck, MAP_ERROR_ABORTED};
 use miniaudio_player::dsp::analysis::analyze_audio_source;
+use miniaudio_player::dsp::voice_pool::SoundBuffer;
 use miniaudio_player::net::wasm_ureq_protocol::{
     advance_ring_pos, decode_header_wire_bytes, ring_available, WasmStreamShared, CTRL_WAKE_RUST,
     HDR_CAP, RING_CAP, RING_MOD,
@@ -737,9 +739,9 @@ fn test_native_http_and_local_track_switches_and_analysis_stabilize_memory_and_t
     // Warmup 1 full 5-track cycle + 2 HTTP analyses to establish symmetric allocator & pool steady state.
     for i in 0..5 {
         let id = (i % 5) as i64 + 1;
-        player.play(Some(id), None, None, None).expect("warmup play");
+        player.play(Some(id), None, None, None, None).expect("warmup play");
         let _ = player.seek(1500);
-        player.stop();
+        player.stop(None);
         if i < 2 {
             let _ = analyze_audio_source(analysis_sources[i % 2].clone(), analysis_cfg.clone())
                 .expect("warmup analyze");
@@ -754,11 +756,11 @@ fn test_native_http_and_local_track_switches_and_analysis_stabilize_memory_and_t
     // Stress 20 track switches across Range HTTP, non-Range HTTP, and local files + 10 HTTP analyses.
     for i in 0..20 {
         let id = (i % 5) as i64 + 1;
-        player.play(Some(id), None, None, None).expect("switch play");
+        player.play(Some(id), None, None, None, None).expect("switch play");
         if i % 2 == 0 {
             let _ = player.seek(2000);
         }
-        player.stop();
+        player.stop(None);
         if i % 2 == 0 {
             let res = analyze_audio_source(
                 analysis_sources[(i / 2) % analysis_sources.len()].clone(),
@@ -769,7 +771,7 @@ fn test_native_http_and_local_track_switches_and_analysis_stabilize_memory_and_t
         }
     }
 
-    player.stop();
+    player.stop(None);
     server.wait_handlers_finished(Duration::from_secs(2));
     if let Some((_, base_t)) = baseline {
         let _ = wait_threads_settle(base_t + 2, Duration::from_millis(600));
@@ -876,10 +878,10 @@ fn test_player_create_and_dispose_cycles_release_threads_and_memory() {
                 },
             ])
             .expect("cycle set_queue");
-        player.play(Some(1), None, None, None).expect("cycle play HTTP");
+        player.play(Some(1), None, None, None, None).expect("cycle play HTTP");
         let _ = player.seek(1000);
-        player.play(Some(2), None, None, None).expect("cycle play WAV");
-        player.stop();
+        player.play(Some(2), None, None, None, None).expect("cycle play WAV");
+        player.stop(None);
         player.dispose();
     };
 
@@ -976,4 +978,79 @@ fn test_wasm_ureq_protocol_shared_buffer_drop_and_ring_math() {
         ]
     );
     const { assert!(HDR_CAP >= 8192); }
+}
+
+#[test]
+fn test_idle_streaming_deck_defers_pipeline_until_open() {
+    let _guard = acquire_resource_test_lock();
+    let mut deck = StreamingDeck::new_idle_deck(48_000, 2, 1024).expect("new_idle_deck");
+    assert!(!deck.is_analysis);
+    assert!(deck.renderer.is_none());
+    assert!(deck.decoder_thread.is_none());
+
+    // Pre-open DSP settings on an idle deck are retained until pipeline start.
+    assert_eq!(deck.set_balance(0.45), MAP_SUCCESS);
+    assert_eq!(deck.set_mono(1), MAP_SUCCESS);
+    assert_eq!(deck.set_limiter(0), MAP_SUCCESS);
+
+    // Rendering from an idle deck must safely zero-fill the output buffer.
+    let mut pcm = vec![99.0f32; 512];
+    deck.render_pcm(pcm.as_mut_ptr(), 256);
+    assert!(pcm.iter().all(|&s| s == 0.0));
+
+    // `begin_open()` and failed opens keep the deck idle without spawning buffers or workers.
+    assert_eq!(deck.begin_open(), MAP_SUCCESS);
+    assert!(deck.renderer.is_none());
+    assert!(deck.decoder_thread.is_none());
+    assert_ne!(
+        deck.open_memory_owned_with_hint(vec![0xFF; 64], Some("mp3")),
+        MAP_SUCCESS
+    );
+    assert!(deck.renderer.is_none());
+    assert!(deck.decoder_thread.is_none());
+
+    // Succeeding open (`init_engine`) lazily starts the ring buffer, renderer, and decoder thread
+    // while preserving all pre-open DSP settings.
+    let wav = SignalGenerator::pcm16_wav_bytes(4800, 48_000, 2);
+    assert_eq!(deck.open_memory_owned_with_hint(wav, Some("wav")), MAP_SUCCESS);
+    assert!(deck.renderer.is_some());
+    assert!(deck.decoder_thread.is_some());
+    assert!((f32::from_bits(deck.balance.load(Ordering::Relaxed)) - 0.45).abs() < 1e-6);
+    assert!(deck.mono_enabled.load(Ordering::Relaxed));
+    assert!(!deck.limiter_enabled.load(Ordering::Relaxed));
+
+    // Ensure one render block drains synced DSP commands cleanly without crashing.
+    deck.render_pcm(pcm.as_mut_ptr(), 64);
+    assert!(pcm[..128].iter().all(|&s| s.abs() < 1e-6));
+
+    deck.destroy();
+    assert!(deck.renderer.is_none());
+    assert!(deck.decoder_thread.is_none());
+}
+
+#[test]
+fn test_sound_buffer_exact_boxed_slice_and_decode() {
+    let _guard = acquire_resource_test_lock();
+    let mut over_cap = Vec::with_capacity(8192);
+    over_cap.extend(std::iter::repeat_n(0.25f32, 1200));
+    let buf = SoundBuffer::new(over_cap, 48_000, 2);
+    assert_eq!(buf.samples.len(), 1200);
+    assert_eq!(buf.frame_count(), 600);
+    assert_eq!(buf.duration_ms, 12);
+
+    let wav_bytes = SignalGenerator::pcm16_wav_bytes(4800, 48_000, 2);
+    let wav_buf = SoundBuffer::decode_from_owned_bytes(wav_bytes, Some("wav")).expect("decode wav");
+    assert_eq!(wav_buf.sample_rate, 48_000);
+    assert_eq!(wav_buf.channels, 2);
+    assert_eq!(wav_buf.frame_count(), 4800);
+    assert_eq!(wav_buf.samples.len(), 9600);
+    assert_eq!(Arc::strong_count(&wav_buf.samples), 1);
+
+    let mp3_path = FixtureResolver::resolve("01_Apex_Momentum.mp3");
+    let mp3_bytes = std::fs::read(&mp3_path).expect("read mp3 fixture");
+    let mp3_buf = SoundBuffer::decode_from_owned_bytes(mp3_bytes, Some("mp3")).expect("decode mp3");
+    assert!(mp3_buf.sample_rate > 0);
+    assert!(mp3_buf.frame_count() > 0);
+    assert_eq!(mp3_buf.samples.len(), mp3_buf.frame_count() * mp3_buf.channels);
+    assert_eq!(Arc::strong_count(&mp3_buf.samples), 1);
 }

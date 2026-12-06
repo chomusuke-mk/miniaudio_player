@@ -98,6 +98,9 @@ abstract class RustMiniaudioPlayer implements RustOpaqueInterface {
   /// Appends a batch of `sources` to the end of the playlist queue.
   Future<void> append({required List<RustAudioSource> sources});
 
+  /// Claims a monotonic lock-free client transport sequence for ordering concurrent worker RPCs.
+  BigInt claimTransportSeq({required bool isOverride});
+
   /// Clears pending tracks from the queue, optionally preserving the active track when `keep_current` is `true`.
   Future<void> clearQueue({required bool keepCurrent});
 
@@ -135,7 +138,7 @@ abstract class RustMiniaudioPlayer implements RustOpaqueInterface {
 
   /// Releases all native audio devices, worker threads, DSP chains, and memory.
   @override
-  void dispose();
+  Future<void> dispose();
 
   /// Returns the bitmask of active tapped buses (`0` when no taps are open).
   int getActiveTapBusMask();
@@ -203,12 +206,13 @@ abstract class RustMiniaudioPlayer implements RustOpaqueInterface {
           periodSize: periodSize,
           initialOutputs: initialOutputs);
 
-  /// Skips to the next track in the queue, optionally overriding crossfade with `crossfade_duration_ms`.
+  /// Skips to the next track in the queue, optionally overriding crossfade with
+  /// `crossfade_duration_ms` and enforcing optional `client_seq`.
   ///
   /// # Errors
   ///
   /// Returns an error string if advancing to the next track fails.
-  Future<void> next({BigInt? crossfadeDurationMs});
+  Future<void> next({BigInt? crossfadeDurationMs, BigInt? clientSeq});
 
   /// Opens a lock-free Push stream on audio output bus `source` (`0`: All .. `4`: VoiceOnly)
   /// under `client_key` using sample `format` and `frame_duration_ms`, pushing chunks to `sink`.
@@ -222,11 +226,11 @@ abstract class RustMiniaudioPlayer implements RustOpaqueInterface {
       required int format,
       required int frameDurationMs});
 
-  /// Pauses playback on the active audio deck without releasing resources.
-  Future<void> pause();
+  /// Pauses playback on the active audio deck without releasing resources, honoring `client_seq`.
+  Future<void> pause({BigInt? clientSeq});
 
   /// Universal playback command: starts, resumes, or switches tracks by `id` or `position`,
-  /// optionally toggling `shuffled` mode and/or seeking to `seek_ms`.
+  /// optionally toggling `shuffled` mode, seeking to `seek_ms`, and enforcing `client_seq`.
   ///
   /// # Errors
   ///
@@ -235,7 +239,8 @@ abstract class RustMiniaudioPlayer implements RustOpaqueInterface {
       {PlatformInt64? id,
       BigInt? position,
       bool? shuffled,
-      PlatformInt64? seekMs});
+      PlatformInt64? seekMs,
+      BigInt? clientSeq});
 
   /// Triggers playback of a registered sound effect `id` with `config` (decoding on demand if not in RAM),
   /// returning the assigned voice ID.
@@ -246,12 +251,12 @@ abstract class RustMiniaudioPlayer implements RustOpaqueInterface {
   Future<int> playEffect(
       {required String id, required RustEffectConfig config});
 
-  /// Rewinds or skips to the previous track in the queue.
+  /// Rewinds or skips to the previous track in the queue, enforcing optional `client_seq`.
   ///
   /// # Errors
   ///
   /// Returns an error string if rewinding or switching to the previous track fails.
-  Future<void> previous();
+  Future<void> previous({BigInt? clientSeq});
 
   /// Removes an audio source at `index` from the playlist queue, returning `true` if removed.
   Future<bool> removeAt({required BigInt index});
@@ -477,8 +482,8 @@ abstract class RustMiniaudioPlayer implements RustOpaqueInterface {
       required int format,
       required int source});
 
-  /// Stops playback and resets elapsed position to the beginning.
-  Future<void> stop();
+  /// Stops playback and resets elapsed position to the beginning, honoring `client_seq`.
+  Future<void> stop({BigInt? clientSeq});
 
   /// Stops all actively playing sound effect voices with an optional `fade_out_ms` ramp in milliseconds.
   Future<void> stopAllEffects({required BigInt fadeOutMs});
