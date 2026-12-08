@@ -461,5 +461,163 @@ void main() {
         }
       }
     });
+
+    test(
+        'setDucking attenuates AudioOutputSource.all smoothly without changing volume or MusicMix, and supports timed auto-release',
+        () async {
+      final tempDir =
+          await Directory.systemTemp.createTemp('map_manual_ducking_test_');
+      final toneFile = File('${tempDir.path}/tone_440hz.wav')
+        ..writeAsBytesSync(_buildSineWavBytes(durationMs: 2500));
+      final recUnduckedAll = File('${tempDir.path}/unducked_all.wav');
+      final recDuckedAll = File('${tempDir.path}/ducked_all.wav');
+      final recDuckedMusicOnly = File('${tempDir.path}/ducked_music_only.wav');
+
+      Future<int> peakPcm16(File wavFile) async {
+        final bytes = await wavFile.readAsBytes();
+        final data = ByteData.sublistView(bytes, 44);
+        var maxSample = 0;
+        for (var i = 0; i + 1 < data.lengthInBytes; i += 2) {
+          final v = data.getInt16(i, Endian.little).abs();
+          if (v > maxSample) maxSample = v;
+        }
+        return maxSample;
+      }
+
+      try {
+        await expectLater(
+          engine.action.setDucking(true, duckingDb: 6.0),
+          throwsArgumentError,
+        );
+        await expectLater(
+          engine.action.setDucking(true, attackMs: 0.0),
+          throwsArgumentError,
+        );
+        await expectLater(
+          engine.action.setDucking(true, releaseMs: -5.0),
+          throwsArgumentError,
+        );
+        await expectLater(
+          engine.action
+              .setDucking(true, duration: const Duration(milliseconds: -10)),
+          throwsArgumentError,
+        );
+
+        await engine.action.setVolume(0.8);
+        await awaitStateOrStream<double>(
+          stream: engine.stream.volume,
+          current: () => engine.state.volume,
+          predicate: (v) => (v - 0.8).abs() < 1e-4,
+        );
+
+        // Ensure looping music tone is playing for both All & MusicMix checks.
+        await engine.action.setQueue([AudioSource(toneFile.path, data: 'Tone')]);
+        await engine.action.setLoopMode(LoopMode.one);
+        await engine.action.play();
+        await waitForAudioProgress(
+          engine,
+          minDelta: const Duration(milliseconds: 60),
+        );
+
+        // 1. Baseline unducked AudioOutputSource.all recording.
+        await engine.action.startRecording(
+          recUnduckedAll.path,
+          source: AudioOutputSource.all,
+        );
+        await waitForRecordingProgress(
+          engine,
+          minRecorded: const Duration(milliseconds: 100),
+        );
+        await engine.action.stopRecording();
+
+        // 2. Engage manual ducking: state.volume remains 0.8, isDuckingActive flips true.
+        await engine.action.setDucking(
+          true,
+          duckingDb: -12.0,
+          attackMs: 10.0,
+          releaseMs: 30.0,
+        );
+        await awaitStateOrStream<bool>(
+          stream: engine.stream.isDuckingActive,
+          current: () => engine.state.isDuckingActive,
+          predicate: (active) => active,
+        );
+        expect(engine.state.volume, closeTo(0.8, 1e-4));
+
+        // Let attack settle, then capture AudioOutputSource.all and MusicMix.
+        await Future<void>.delayed(const Duration(milliseconds: 60));
+        await engine.action.startRecording(
+          recDuckedAll.path,
+          source: AudioOutputSource.all,
+        );
+        await waitForRecordingProgress(
+          engine,
+          minRecorded: const Duration(milliseconds: 100),
+        );
+        await engine.action.stopRecording();
+
+        await engine.action.startRecording(
+          recDuckedMusicOnly.path,
+          source: AudioOutputSource.musicMix,
+        );
+        await waitForRecordingProgress(
+          engine,
+          minRecorded: const Duration(milliseconds: 100),
+        );
+        await engine.action.stopRecording();
+
+        final baselinePeak = await peakPcm16(recUnduckedAll);
+        final duckedAllPeak = await peakPcm16(recDuckedAll);
+        final duckedMusicPeak = await peakPcm16(recDuckedMusicOnly);
+
+        expect(baselinePeak, greaterThan(2000));
+        expect(
+          duckedAllPeak,
+          lessThan((baselinePeak * 0.4).round()),
+          reason:
+              'Manual duck (-12 dB) must noticeably attenuate AudioOutputSource.all',
+        );
+        expect(
+          duckedMusicPeak,
+          greaterThan((baselinePeak * 0.75).round()),
+          reason:
+              'AudioOutputSource.musicMix must stay pure without ducking attenuation',
+        );
+
+        // 3. Disengage manually and verify clean release.
+        await engine.action.setDucking(false, releaseMs: 20.0);
+        await awaitStateOrStream<bool>(
+          stream: engine.stream.isDuckingActive,
+          current: () => engine.state.isDuckingActive,
+          predicate: (active) => !active,
+        );
+        expect(engine.state.volume, closeTo(0.8, 1e-4));
+
+        // 4. Timed auto-release without calling setDucking(false).
+        await engine.action.setDucking(
+          true,
+          duckingDb: -12.0,
+          attackMs: 10.0,
+          releaseMs: 25.0,
+          duration: const Duration(milliseconds: 120),
+        );
+        await awaitStateOrStream<bool>(
+          stream: engine.stream.isDuckingActive,
+          current: () => engine.state.isDuckingActive,
+          predicate: (active) => active,
+        );
+        await awaitStateOrStream<bool>(
+          stream: engine.stream.isDuckingActive,
+          current: () => engine.state.isDuckingActive,
+          predicate: (active) => !active,
+          timeout: const Duration(seconds: 5),
+        );
+        expect(engine.state.volume, closeTo(0.8, 1e-4));
+      } finally {
+        if (tempDir.existsSync()) {
+          tempDir.deleteSync(recursive: true);
+        }
+      }
+    });
   });
 }

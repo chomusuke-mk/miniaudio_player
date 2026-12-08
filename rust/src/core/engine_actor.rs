@@ -128,7 +128,7 @@ impl EngineUiSnapshots {
             is_xfading: AtomicBool::new(ply.music_manager.is_crossfading()),
             is_recording: AtomicBool::new(ply.output_manager.is_recording()),
             recorded_duration_ms: AtomicU64::new(ply.output_manager.recorded_duration_ms()),
-            is_ducking: AtomicBool::new(ply.input_manager.is_ducking_active()),
+            is_ducking: AtomicBool::new(ply.is_ducking_active()),
             mic_rms_bits: AtomicU32::new(ply.input_manager.last_rms_db().to_bits()),
             position_ms: AtomicI64::new(active_deck.position_ms.load(Ordering::Relaxed)),
             buffered_start_ms: AtomicI64::new(0),
@@ -744,8 +744,8 @@ struct SnapshotPublishCache {
     last_audio_info_key: (bool, i32, usize, u64, u64, i64, u32, u32),
     /// Cache key for `parsed_metadata` updates: `(pending_open, active_deck, deck_id, open_gen, meta_ver, flush_gen)`.
     last_meta_key: (bool, i32, usize, u64, u32, u64),
-    /// Cache key for edge-triggered telemetry wakeups: `(current_index, playback_state, is_buffering)`.
-    last_wake_key: (i64, i32, bool),
+    /// Cache key for edge-triggered telemetry wakeups: `(current_index, playback_state, is_buffering, is_ducking)`.
+    last_wake_key: (i64, i32, bool, bool),
 }
 
 impl Default for SnapshotPublishCache {
@@ -753,7 +753,7 @@ impl Default for SnapshotPublishCache {
         Self {
             last_audio_info_key: (false, -1, usize::MAX, u64::MAX, u64::MAX, -1, 0, 0),
             last_meta_key: (false, -1, usize::MAX, u64::MAX, u32::MAX, u64::MAX),
-            last_wake_key: (-1, 0, false),
+            last_wake_key: (-1, 0, false, false),
         }
     }
 }
@@ -804,8 +804,9 @@ fn publish_snapshots(
         ply.output_manager.recorded_duration_ms(),
         Ordering::Release,
     );
+    let is_ducking_val = ply.is_ducking_active();
     snap.is_ducking
-        .store(ply.input_manager.is_ducking_active(), Ordering::Release);
+        .store(is_ducking_val, Ordering::Release);
     snap.mic_rms_bits
         .store(ply.input_manager.last_rms_db().to_bits(), Ordering::Release);
 
@@ -923,7 +924,7 @@ fn publish_snapshots(
     }
     snap.pub_seq.fetch_add(1, Ordering::Release);
 
-    let wake_key = (cur_idx_val, playback_state_val, is_buffering_val);
+    let wake_key = (cur_idx_val, playback_state_val, is_buffering_val, is_ducking_val);
     if wake_key != cache.last_wake_key {
         cache.last_wake_key = wake_key;
         snap.notify_telemetry_waiters();

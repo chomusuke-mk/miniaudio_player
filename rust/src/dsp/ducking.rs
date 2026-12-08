@@ -159,3 +159,177 @@ impl AutoDucker {
         }
     }
 }
+
+/// Real-time temporary/manual ducking envelope generator for external focus interruptions,
+/// navigation prompts, or timed application alerts.
+///
+/// Operates orthogonally to master user volume (`MasterVolumeStage`) and arbitrates with
+/// microphone [`AutoDucker`] envelopes via minimum-gain selection without compounding attenuation.
+#[derive(Debug, Clone)]
+pub struct ManualDucker {
+    /// Whether manual ducking attenuation is currently requested.
+    active: bool,
+    /// Target attenuation in decibels applied while ducked (clamped to `[-60.0, 0.0]`).
+    ducking_db: f32,
+    /// Attack ramp time constant in milliseconds (clamped to `[1.0, 5000.0]`).
+    attack_time_ms: f32,
+    /// Release ramp time constant in milliseconds (clamped to `[1.0, 5000.0]`).
+    release_time_ms: f32,
+    /// Active audio sample rate in Hz.
+    sample_rate: u32,
+    /// Current smoothed linear attenuation gain applied to the master music mix.
+    current_gain: f32,
+    /// Target linear attenuation gain (`1.0` when idle, `10^(ducking_db / 20)` when active).
+    target_gain: f32,
+    /// Optional remaining hold samples before auto-releasing back to unity gain.
+    remaining_samples: Option<usize>,
+}
+
+impl Default for ManualDucker {
+    /// Returns an idle [`ManualDucker`] configured at 44.1 kHz with `-12 dB` default attenuation.
+    fn default() -> Self {
+        Self::new(44100)
+    }
+}
+
+impl ManualDucker {
+    /// Default target attenuation in decibels (`-12 dB`, approximately `0.25x` linear gain).
+    pub const DEFAULT_DUCKING_DB: f32 = -12.0;
+    /// Default attack ramp duration in milliseconds.
+    pub const DEFAULT_ATTACK_MS: f32 = 40.0;
+    /// Default release ramp duration in milliseconds.
+    pub const DEFAULT_RELEASE_MS: f32 = 350.0;
+
+    /// Creates a new idle `ManualDucker` configured for `sample_rate`.
+    pub fn new(sample_rate: u32) -> Self {
+        Self {
+            active: false,
+            ducking_db: Self::DEFAULT_DUCKING_DB,
+            attack_time_ms: Self::DEFAULT_ATTACK_MS,
+            release_time_ms: Self::DEFAULT_RELEASE_MS,
+            sample_rate: sample_rate.max(8000),
+            current_gain: 1.0,
+            target_gain: 1.0,
+            remaining_samples: None,
+        }
+    }
+
+    /// Updates the `sample_rate` used for envelope timing and countdown calculations.
+    pub fn set_sample_rate(&mut self, sample_rate: u32) {
+        self.sample_rate = sample_rate.max(8000);
+    }
+
+    /// Configures temporary manual ducking state with smooth `attack_ms` / `release_ms` ramps
+    /// and optional auto-release after `duration_ms`.
+    pub fn set_ducking(
+        &mut self,
+        enabled: bool,
+        ducking_db: f32,
+        attack_ms: f32,
+        release_ms: f32,
+        duration_ms: Option<u64>,
+    ) {
+        let safe_db = if ducking_db.is_finite() {
+            ducking_db
+        } else {
+            Self::DEFAULT_DUCKING_DB
+        };
+        let safe_attack = if attack_ms.is_finite() {
+            attack_ms
+        } else {
+            Self::DEFAULT_ATTACK_MS
+        };
+        let safe_release = if release_ms.is_finite() {
+            release_ms
+        } else {
+            Self::DEFAULT_RELEASE_MS
+        };
+
+        self.ducking_db = safe_db.clamp(-60.0, 0.0);
+        self.attack_time_ms = safe_attack.clamp(1.0, 5000.0);
+        self.release_time_ms = safe_release.clamp(1.0, 5000.0);
+
+        if enabled {
+            if duration_ms == Some(0) {
+                self.active = false;
+                self.target_gain = 1.0;
+                self.remaining_samples = None;
+            } else {
+                self.active = true;
+                self.target_gain = 10.0f32.powf(self.ducking_db / 20.0);
+                self.remaining_samples = duration_ms.map(|ms| {
+                    let samples = ((ms as f64) * 0.001 * (self.sample_rate as f64)).round();
+                    samples.max(1.0) as usize
+                });
+            }
+        } else {
+            self.active = false;
+            self.target_gain = 1.0;
+            self.remaining_samples = None;
+        }
+    }
+
+    /// Returns `true` if manual ducking is currently engaged or still releasing toward unity gain.
+    #[inline]
+    pub fn is_ducking(&self) -> bool {
+        (self.active && self.target_gain < 0.999) || self.current_gain < 0.99
+    }
+
+    /// Returns `true` while manual ducking is actively engaged (before release starts).
+    #[inline]
+    pub fn is_engaged(&self) -> bool {
+        self.active
+    }
+
+    /// Returns the instantaneous smoothed linear gain multiplier (`0.0..=1.0`).
+    #[inline]
+    pub fn current_gain(&self) -> f32 {
+        self.current_gain
+    }
+
+    /// Computes smoothed frame-by-frame gain into `envelope_out`.
+    ///
+    /// Returns `false` immediately without touching `envelope_out` when completely idle at unity gain.
+    pub fn compute_gain_envelope(&mut self, envelope_out: &mut [f32]) -> bool {
+        if envelope_out.is_empty() {
+            return false;
+        }
+        if !self.active && self.current_gain >= 0.9999 {
+            self.current_gain = 1.0;
+            return false;
+        }
+
+        let sr = self.sample_rate as f32;
+        let tau_attack = (self.attack_time_ms * 0.001 * sr).max(1.0);
+        let alpha_attack = 1.0 - (-1.0 / tau_attack).exp();
+        let tau_release = (self.release_time_ms * 0.001 * sr).max(1.0);
+        let alpha_release = 1.0 - (-1.0 / tau_release).exp();
+
+        for out_gain in envelope_out.iter_mut() {
+            if self.active {
+                if let Some(ref mut rem) = self.remaining_samples {
+                    if *rem == 0 {
+                        self.active = false;
+                        self.target_gain = 1.0;
+                        self.remaining_samples = None;
+                    } else {
+                        *rem -= 1;
+                    }
+                }
+            }
+
+            let alpha = if self.target_gain < self.current_gain {
+                alpha_attack
+            } else {
+                alpha_release
+            };
+            self.current_gain += alpha * (self.target_gain - self.current_gain);
+            if !self.active && (1.0 - self.current_gain).abs() < 1e-4 {
+                self.current_gain = 1.0;
+            }
+            *out_gain = self.current_gain;
+        }
+
+        true
+    }
+}

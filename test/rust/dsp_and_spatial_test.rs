@@ -7,7 +7,8 @@ use miniaudio_player::dsp::biquad::BiquadDf2t;
 use miniaudio_player::dsp::chain::DspChain;
 use miniaudio_player::dsp::channel_matrix::ChannelMatrix;
 use miniaudio_player::dsp::crossfeed::{Bs2bCrossfeed, CrossfeedConfig};
-use miniaudio_player::dsp::ducking::AutoDucker;
+use miniaudio_player::core::input_manager::{ActiveInputNode, InputManager};
+use miniaudio_player::dsp::ducking::{AutoDucker, ManualDucker};
 use miniaudio_player::dsp::equalizer::Equalizer;
 use miniaudio_player::dsp::limiter::SoftLimiter;
 use miniaudio_player::dsp::resampler::RubatoResampler;
@@ -332,6 +333,96 @@ fn test_auto_ducker_sidechain_envelope() {
     }
     assert!((*env.last().unwrap() - 1.0).abs() < 0.05);
     assert!(!ducker.is_ducking());
+}
+
+#[test]
+fn test_manual_ducker_toggle_and_timed_auto_release() {
+    let sr = 48_000u32;
+    let mut manual = ManualDucker::new(sr);
+    let mut env = vec![1.0f32; 960]; // 20 ms per block
+
+    // Idle fast-path returns false without modifying buffer.
+    assert!(!manual.is_ducking());
+    assert!(!manual.compute_gain_envelope(&mut env));
+
+    // 1. Toggle mode: ramp smoothly down to -12 dB (~0.251).
+    manual.set_ducking(true, -12.0, 10.0, 20.0, None);
+    assert!(manual.is_ducking());
+    for _ in 0..6 {
+        assert!(manual.compute_gain_envelope(&mut env));
+    }
+    let expected_duck = 10.0f32.powf(-12.0 / 20.0);
+    assert!(
+        (*env.last().unwrap() - expected_duck).abs() < 0.02,
+        "expected manual duck near {expected_duck}, got {}",
+        *env.last().unwrap()
+    );
+
+    // Disengage manually and verify smooth recovery back to unity.
+    manual.set_ducking(false, -12.0, 10.0, 20.0, None);
+    for _ in 0..12 {
+        manual.compute_gain_envelope(&mut env);
+    }
+    assert!(!manual.is_ducking());
+    assert!(!manual.compute_gain_envelope(&mut env));
+
+    // 2. Timed mode: auto-release after 60 ms without calling set_ducking(false).
+    manual.set_ducking(true, -12.0, 5.0, 15.0, Some(60));
+    assert!(manual.is_ducking());
+    for _ in 0..2 {
+        assert!(manual.compute_gain_envelope(&mut env));
+    }
+    assert!(manual.current_gain() < 0.35);
+    for _ in 0..15 {
+        manual.compute_gain_envelope(&mut env);
+    }
+    assert!(!manual.is_ducking());
+    assert!((manual.current_gain() - 1.0).abs() < 1e-4);
+
+    // 3. Arbitration with microphone AutoDucker inside InputManager uses min() (no compounding).
+    let (capture_node, _) =
+        miniaudio_player::core::capture::DeviceCaptureNode::new(sr, 1, 960, None)
+            .expect("DeviceCaptureNode::new failed");
+    let mut input_mgr = InputManager::new(sr, 2);
+    let (mut prod, cons) = rtrb::RingBuffer::<f32>::new(4096);
+    for _ in 0..960 {
+        let _ = prod.push(0.5); // loud voice -> triggers -14 dB (~0.20)
+    }
+    let mut mic_ducker = AutoDucker::new(sr);
+    mic_ducker.set_params(true, -14.0, -30.0, 5.0, 20.0, 30.0);
+    input_mgr.active_inputs.push(ActiveInputNode {
+        device_id: "test_mic".to_string(),
+        resolved_id: "test_mic".to_string(),
+        config: miniaudio_player::api::types::RustAudioInputConfig {
+            volume: 1.0,
+            ducking: Some(miniaudio_player::api::types::RustDuckingConfig {
+                enabled: true,
+                ducking_db: -14.0,
+                threshold_db: -30.0,
+                attack_ms: 5.0,
+                hold_ms: 20.0,
+                release_ms: 30.0,
+            }),
+            monitor_direct: false,
+            monitor_volume: 1.0,
+        },
+        capture_node,
+        consumer: cons,
+        ducker: mic_ducker,
+        scratch_buffer: vec![0.0; 960],
+    });
+
+    // External manual envelope asks for -6 dB (~0.501), mic asks for -14 dB (~0.20).
+    let ext_env = vec![0.501f32; 960];
+    let mut music = vec![1.0f32; 960 * 2];
+    let mut voice_out = vec![0.0f32; 960 * 2];
+    input_mgr.process_with_external_duck(&mut music, &mut voice_out, Some(&ext_env));
+    let tail_gain = music[music.len() - 1];
+    // Arbitrated gain must converge toward mic's deeper ~0.20 gain (or <= 0.501), never 0.501 * 0.20 (~0.10).
+    assert!(
+        tail_gain <= 0.501 && tail_gain > 0.17,
+        "arbitrated gain must not compound mic and manual attenuation: got {tail_gain}"
+    );
 }
 
 /// Helper to parse substring between two delimiters in command output.

@@ -36,7 +36,7 @@ _The bundled [**Studio Master Console**](https://github.com/chomusuke-mk/miniaud
 
 ## 📑 Table of Contents
 
-- [ miniaudio\_player](#-miniaudio_player)
+- [miniaudio\_player](#-miniaudio_player)
   - [📸 Studio Master Console (Hero Preview)](#-studio-master-console-hero-preview)
   - [📑 Table of Contents](#-table-of-contents)
   - [1. Features at a Glance](#1-features-at-a-glance)
@@ -515,6 +515,9 @@ await player.action.setInputs({
 
 // Prevent acoustic leakage onto speakers when unplugging headphones
 await player.action.setPauseOnDeviceChange(true);
+
+// Temporarily duck music for an OS focus event or timed prompt without touching user volume
+await player.action.setDucking(true, duckingDb: -12.0, duration: const Duration(seconds: 2));
 ```
 
 ---
@@ -764,13 +767,13 @@ class NowPlayingBar extends StatelessWidget {
 
 `miniaudio_player` focuses strictly on the real-time audio engine, keeping OS media notification surfaces cleanly decoupled. To send audio playback notifications, lock-screen / system-tray transport controls, background playback lifecycle events, and audio focus handling, pair it with [**`media_session`**](https://pub.dev/packages/media_session) ([GitHub](https://github.com/chomusuke-mk/media_session)) — a more advanced, modern, minimal-dependency companion plugin built to cover **all 6 platforms**:
 
-| Platform | Native Stack | Key Highlights |
-| :--- | :--- | :--- |
-| **Android** | Kotlin + Jetpack Media3 (`MediaSessionService`) | `PositionSupplier` scrubbing, custom buttons + overflow, SystemUI Output Switcher, `AudioFocusRequest` & `AUDIO_BECOMING_NOISY` |
+| Platform        | Native Stack                                               | Key Highlights                                                                                                                              |
+| :-------------- | :--------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Android**     | Kotlin + Jetpack Media3 (`MediaSessionService`)            | `PositionSupplier` scrubbing, custom buttons + overflow, SystemUI Output Switcher, `AudioFocusRequest` & `AUDIO_BECOMING_NOISY`             |
 | **iOS & macOS** | Swift (`MPNowPlayingInfoCenter` + `MPRemoteCommandCenter`) | Bounded `CGImageSource` artwork, extrapolated elapsed time, `likeCommand`, repeat/shuffle, and `AVAudioSession` interruptions/ducking (iOS) |
-| **Windows** | C++/WinRT (`MediaPlayer` + `SystemMediaTransportControls`) | Direct `StorageFile`, `InMemoryRandomAccessStream`, and `Uri` thumbnails with **zero local loopback HTTP server**, plus timeline scrubbing |
-| **Linux** | Pure Dart (`package:dbus`) MPRIS2 | Burst-coalesced updates, extrapolated D-Bus `Position`, `Seek`/`SetPosition`, and automatic 1:1 square PNG cover normalization |
-| **Web** | Pure Dart (`package:web`, `dart:js_interop`) | W3C `navigator.mediaSession` metadata, `Blob` artwork URL cleanup, and `TypeError`-guarded `setPositionState` |
+| **Windows**     | C++/WinRT (`MediaPlayer` + `SystemMediaTransportControls`) | Direct `StorageFile`, `InMemoryRandomAccessStream`, and `Uri` thumbnails with **zero local loopback HTTP server**, plus timeline scrubbing  |
+| **Linux**       | Pure Dart (`package:dbus`) MPRIS2                          | Burst-coalesced updates, extrapolated D-Bus `Position`, `Seek`/`SetPosition`, and automatic 1:1 square PNG cover normalization              |
+| **Web**         | Pure Dart (`package:web`, `dart:js_interop`)               | W3C `navigator.mediaSession` metadata, `Blob` artwork URL cleanup, and `TypeError`-guarded `setPositionState`                               |
 
 **Why `media_session` is a more advanced all-platform choice:**
 
@@ -805,7 +808,7 @@ await session.initialize(
     }),
     onInterruption: (event) async {
       if (event.type == MediaInterruptionType.duck) {
-        await player.action.setVolume(event.begin ? 0.25 : 1.0);
+        await player.action.setDucking(event.begin);
       } else if (event.begin) {
         await player.action.pause();
       }
@@ -852,13 +855,13 @@ player.stream.playbackState.listen((state) {
 
 [**Tachyon**](https://github.com/chomusuke-mk/tachyon) ([Releases](https://github.com/chomusuke-mk/tachyon/releases)) is a modern, lightweight, 100% free open-source cross-platform music player (Windows, Linux, macOS, Android, and iOS) built around `miniaudio_player`'s engine and DSP capabilities to achieve high-fidelity playback with an ultra-small resource footprint.
 
-| Capability Area | How Tachyon Leverages `miniaudio_player` |
-| :--- | :--- |
-| **Ultra-Low Windows Footprint** | Verified active playback footprint of **CPU < 0.5%** and **RAM < 10 MB** on Windows, combining `miniaudio_player`'s lock-free off-UI-thread Rust core with Tachyon's decoupled architecture and minimized-mode optimizations |
-| **Dual-Deck Gapless & Crossfade** | True gapless transitions, continuous Equal-Power & Linear crossfades, Fisher-Yates shuffle, loop modes, and Infinite Mix queue auto-replenishment |
-| **Studio-Grade DSP Suite** | 10-band ISO 266 graphic equalizer, Bauer BS2B headphone crossfeed, Freeverb algorithmic reverb, stereo spatializer, soft-knee true-peak limiter, ReplayGain normalization, mono/balance, and independent playback speed & pitch control |
-| **Hardware Routing & Analysis** | Dynamic output device switching with zero-leak `pauseOnDeviceChange` protection and fast background loudness/waveform analysis |
-| **All-Platform Media Controls** | Paired with [`media_session`](https://pub.dev/packages/media_session) for native OS playback notifications, lock-screen/tray transport controls, and audio focus across every platform |
+| Capability Area                   | How Tachyon Leverages `miniaudio_player`                                                                                                                                                                                                |
+| :-------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Ultra-Low Windows Footprint**   | Verified active playback footprint of **CPU < 0.5%** and **RAM < 10 MB** on Windows, combining `miniaudio_player`'s lock-free off-UI-thread Rust core with Tachyon's decoupled architecture and minimized-mode optimizations            |
+| **Dual-Deck Gapless & Crossfade** | True gapless transitions, continuous Equal-Power & Linear crossfades, Fisher-Yates shuffle, loop modes, and Infinite Mix queue auto-replenishment                                                                                       |
+| **Studio-Grade DSP Suite**        | 10-band ISO 266 graphic equalizer, Bauer BS2B headphone crossfeed, Freeverb algorithmic reverb, stereo spatializer, soft-knee true-peak limiter, ReplayGain normalization, mono/balance, and independent playback speed & pitch control |
+| **Hardware Routing & Analysis**   | Dynamic output device switching with zero-leak `pauseOnDeviceChange` protection and fast background loudness/waveform analysis                                                                                                          |
+| **All-Platform Media Controls**   | Paired with [`media_session`](https://pub.dev/packages/media_session) for native OS playback notifications, lock-screen/tray transport controls, and audio focus across every platform                                                  |
 
 ---
 

@@ -496,6 +496,63 @@ class PlayerAction<T> {
     await _rust.setVolume(volume: volume.toDouble());
   }
 
+  /// Temporarily attenuates background music in the master mix ([AudioOutputSource.all])
+  /// using a smooth lock-free envelope without modifying [PlayerState.volume].
+  ///
+  /// Ideal for OS audio-focus interruptions (such as `media_session`'s
+  /// `MediaInterruptionType.duck`), navigation prompts, or in-app alerts.
+  /// When [duration] is provided with [enabled] `true`, ducking releases automatically
+  /// on the real-time audio thread after [duration] elapses.
+  Future<void> setDucking(
+    bool enabled, {
+    double duckingDb = -12.0,
+    double attackMs = 40.0,
+    double releaseMs = 350.0,
+    Duration? duration,
+  }) async {
+    _player._ensureNotDisposed();
+    if (duckingDb.isNaN || duckingDb.isInfinite || duckingDb > 0.0) {
+      throw ArgumentError.value(
+        duckingDb,
+        'duckingDb',
+        'Ducking attenuation in dB must be finite and <= 0.0',
+      );
+    }
+    if (attackMs.isNaN || attackMs.isInfinite || attackMs <= 0.0) {
+      throw ArgumentError.value(
+        attackMs,
+        'attackMs',
+        'Attack duration in ms must be finite and > 0.0',
+      );
+    }
+    if (releaseMs.isNaN || releaseMs.isInfinite || releaseMs <= 0.0) {
+      throw ArgumentError.value(
+        releaseMs,
+        'releaseMs',
+        'Release duration in ms must be finite and > 0.0',
+      );
+    }
+    if (duration != null && duration.isNegative) {
+      throw ArgumentError.value(
+        duration,
+        'duration',
+        'Ducking duration must not be negative',
+      );
+    }
+    MapLogger.debug(
+      'setDucking(enabled: $enabled, duckingDb: $duckingDb, attackMs: $attackMs, '
+      'releaseMs: $releaseMs, durationMs: ${duration?.inMilliseconds})',
+    );
+    await _rust.setDucking(
+      enabled: enabled,
+      duckingDb: duckingDb.toDouble(),
+      attackMs: attackMs.toDouble(),
+      releaseMs: releaseMs.toDouble(),
+      durationMs:
+          duration != null ? BigInt.from(duration.inMilliseconds) : null,
+    );
+  }
+
   /// Modulates playback [rate] multiplier preserving pitch (`> 0.0`).
   Future<void> setRate(double rate) async {
     _player._ensureNotDisposed();

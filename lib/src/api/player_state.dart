@@ -391,7 +391,8 @@ class PlayerState<T> {
   /// Backing field for [isDuckingActive].
   bool _isDuckingActive = false;
 
-  /// Whether music auto-ducking is currently active due to detected speech.
+  /// Whether music ducking is currently attenuating the master mix (via
+  /// microphone auto-ducking or manual/temporary [PlayerAction.setDucking]).
   bool get isDuckingActive => _isDuckingActive;
 
   /// Backing field for [micRmsLevel].

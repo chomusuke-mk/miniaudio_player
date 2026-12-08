@@ -16,6 +16,7 @@ use crate::core::input_manager::InputManager;
 use crate::core::music_manager::MusicManager;
 use crate::core::output_manager::OutputManager;
 use crate::core::simd_mixer::SimdMixer;
+use crate::dsp::ducking::ManualDucker;
 use crate::dsp::limiter::SoftLimiter;
 
 /// Master Miniaudio Player Coordinator.
@@ -32,6 +33,10 @@ pub struct MiniaudioPlayer {
     pub isolate_dsp: DspProcessor,
     /// Domain manager for microphone capture and auto-ducking dynamics.
     pub input_manager: InputManager,
+    /// Temporary/manual ducking envelope generator for focus interruptions and app alerts.
+    pub manual_ducker: ManualDucker,
+    /// Preallocated scratch envelope buffer for manual ducking frames.
+    pub manual_duck_envelope: Vec<f32>,
     /// SIMD vector mixer for fast summing and headroom saturation.
     pub simd_mixer: SimdMixer,
     /// Master True-Peak soft brickwall limiter.
@@ -117,11 +122,13 @@ impl MiniaudioPlayer {
         let effects_manager = EffectsManager::new(max_voices, max_ram_bytes, sr, ch);
         let isolate_dsp = DspProcessor::new(sr, ch);
         let input_manager = InputManager::new(sr, ch);
+        let manual_ducker = ManualDucker::new(sr);
         let simd_mixer = SimdMixer::new();
         let master_limiter = SoftLimiter::new(true);
         let output_manager = OutputManager::new(sr, ch, period, device_trigger);
 
-        let max_samples = period as usize * ch * 2;
+        let max_frames = period as usize * 2;
+        let max_samples = max_frames * ch;
 
         Ok(Box::new(Self {
             music_manager,
@@ -130,6 +137,8 @@ impl MiniaudioPlayer {
             effects_manager,
             isolate_dsp,
             input_manager,
+            manual_ducker,
+            manual_duck_envelope: vec![1.0; max_frames],
             simd_mixer,
             master_limiter,
             output_manager,
@@ -199,6 +208,9 @@ impl MiniaudioPlayer {
             self.scratch_effects.resize(sample_count, 0.0);
             self.super_flow.resize(sample_count, 0.0);
         }
+        if self.manual_duck_envelope.len() < frame_count {
+            self.manual_duck_envelope.resize(frame_count, 1.0);
+        }
 
         self.super_flow[..sample_count].fill(0.0);
         self.scratch_effects[..sample_count].fill(0.0);
@@ -210,16 +222,24 @@ impl MiniaudioPlayer {
         self.music_dsp.process(&mut self.scratch_music[..sample_count]);
         // NOTE: scratch_music is strictly the Pure Music bus:
         // - ZERO sound effect leakage (SFX only in super_flow)
-        // - ZERO microphone auto-ducking attenuation (ducking only in super_flow)
+        // - ZERO microphone/manual ducking attenuation (ducking only in super_flow)
         // This clean stream is dispatched to AudioOutputSource::MusicMix ("Music Only").
 
-        // 3. Copy pure music into super_flow (All Mix) where auto-ducking is applied
+        // 3. Copy pure music into super_flow (All Mix) where arbitrated ducking is applied
         self.super_flow[..sample_count].copy_from_slice(&self.scratch_music[..sample_count]);
 
-        // 4. Microphone capture, Auto-Ducking on music, and selective direct monitoring injected into super_flow
-        self.input_manager.process(
+        // 4. Microphone capture, arbitrated mic/manual ducking on music, and selective direct monitoring
+        let manual_ducking =
+            self.manual_ducker.compute_gain_envelope(&mut self.manual_duck_envelope[..frame_count]);
+        let external_duck = if manual_ducking {
+            Some(&self.manual_duck_envelope[..frame_count])
+        } else {
+            None
+        };
+        self.input_manager.process_with_external_duck(
             &mut self.super_flow[..sample_count],
             &mut self.scratch_voice[..sample_count],
+            external_duck,
         );
 
         // 5. Render RAM effects with In-Place Buffer Reuse:
@@ -276,5 +296,25 @@ impl MiniaudioPlayer {
     #[inline]
     pub fn set_volume(&mut self, volume: f32) {
         self.music_dsp.set_volume(volume);
+    }
+
+    /// Configures temporary/manual ducking on the master mix (`AudioOutputSource::All`).
+    #[inline]
+    pub fn set_ducking(
+        &mut self,
+        enabled: bool,
+        ducking_db: f32,
+        attack_ms: f32,
+        release_ms: f32,
+        duration_ms: Option<u64>,
+    ) {
+        self.manual_ducker
+            .set_ducking(enabled, ducking_db, attack_ms, release_ms, duration_ms);
+    }
+
+    /// Returns whether either microphone auto-ducking or manual ducking is currently attenuating.
+    #[inline]
+    pub fn is_ducking_active(&self) -> bool {
+        self.input_manager.is_ducking_active() || self.manual_ducker.is_ducking()
     }
 }

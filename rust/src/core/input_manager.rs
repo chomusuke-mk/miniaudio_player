@@ -486,20 +486,40 @@ impl InputManager {
     // Real-Time Audio Processing
     // =========================================================================
 
+    /// Processes multi-input capture and sidechain auto-ducking without an external envelope.
+    pub fn process(&mut self, music_buffer: &mut [f32], scratch_voice_out: &mut [f32]) {
+        self.process_with_external_duck(music_buffer, scratch_voice_out, None);
+    }
+
     /// Processes multi-input capture:
     /// - Drains lock-free SPSC consumer queues into per-node scratch buffers.
     /// - Scales by per-input capture volume.
-    /// - Computes sidechain Auto-Ducking with multi-microphone max-attenuation (min-gain) arbitration.
+    /// - Computes sidechain Auto-Ducking arbitrated via `min()` with `external_duck_envelope`.
     /// - Accumulates pure voice into `scratch_voice_out` unconditionally (for `AudioOutputSource::VoiceOnly`).
-    /// - Applies arbitrated ducking envelope to `music_buffer` without compounding across mics.
+    /// - Applies arbitrated ducking envelope to `music_buffer` without compounding across mics or manual ducking.
     /// - Injects direct monitoring voice audio into `music_buffer` for nodes with `monitor_direct == true`.
-    pub fn process(&mut self, music_buffer: &mut [f32], scratch_voice_out: &mut [f32]) {
+    pub fn process_with_external_duck(
+        &mut self,
+        music_buffer: &mut [f32],
+        scratch_voice_out: &mut [f32],
+        external_duck_envelope: Option<&[f32]>,
+    ) {
         let frame_count = music_buffer.len() / self.channels;
         let sample_count = music_buffer.len();
 
         scratch_voice_out.fill(0.0);
 
         if self.active_inputs.is_empty() {
+            if let Some(ext) = external_duck_envelope {
+                let n = frame_count.min(ext.len());
+                for (k, &g) in ext.iter().enumerate().take(n) {
+                    if (g - 1.0).abs() > 1e-4 {
+                        for c in 0..self.channels {
+                            music_buffer[k * self.channels + c] *= g;
+                        }
+                    }
+                }
+            }
             return;
         }
 
@@ -507,13 +527,22 @@ impl InputManager {
             self.ducking_envelope.resize(frame_count, 1.0);
             self.node_envelope.resize(frame_count, 1.0);
         }
-        self.ducking_envelope[..frame_count].fill(1.0);
         let mut any_ducking = false;
+        if let Some(ext) = external_duck_envelope {
+            let n = frame_count.min(ext.len());
+            self.ducking_envelope[..n].copy_from_slice(&ext[..n]);
+            if n < frame_count {
+                self.ducking_envelope[n..frame_count].fill(1.0);
+            }
+            any_ducking = true;
+        } else {
+            self.ducking_envelope[..frame_count].fill(1.0);
+        }
 
         for node in &mut self.active_inputs {
             node.drain_live_edge_to_scratch(frame_count);
 
-            // Sidechain auto-ducking with multi-microphone arbitration (taking maximum attenuation / minimum gain)
+            // Sidechain auto-ducking with multi-microphone + external manual arbitration (taking maximum attenuation / minimum gain)
             if let Some(ref ducking) = node.config.ducking {
                 if ducking.enabled {
                     any_ducking = true;

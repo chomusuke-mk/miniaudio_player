@@ -2159,6 +2159,36 @@ impl RustMiniaudioPlayer {
         Ok(())
     }
 
+    /// Enables or disables temporary manual audio ducking on the master mix (`AudioOutputSource::All`).
+    ///
+    /// Applies a smooth lock-free attenuation envelope (`ducking_db`, `attack_ms`, `release_ms`)
+    /// with optional auto-release after `duration_ms` without modifying master user `volume`.
+    pub fn set_ducking(
+        &self,
+        enabled: bool,
+        ducking_db: f32,
+        attack_ms: f32,
+        release_ms: f32,
+        duration_ms: Option<u64>,
+    ) {
+        if let Ok(is_ducking) = self.engine.exec(move |ply| {
+            ply.set_ducking(enabled, ducking_db, attack_ms, release_ms, duration_ms);
+            ply.is_ducking_active()
+        }) {
+            map_log!(
+                4,
+                "[API:DSP] set_ducking(enabled={}, ducking_db={}, attack_ms={}, release_ms={}, duration_ms={:?}, is_ducking={})",
+                enabled,
+                ducking_db,
+                attack_ms,
+                release_ms,
+                duration_ms,
+                is_ducking
+            );
+            self.emit_event(RustPlayerEvent::IsDuckingActive(is_ducking));
+        }
+    }
+
     /// Enables or disables the output brickwall peak limiter according to `enabled`.
     pub fn set_limiter(&self, enabled: bool) {
         if let Ok(true) = self.engine.exec(move |ply| {

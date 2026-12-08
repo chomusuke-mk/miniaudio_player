@@ -430,7 +430,8 @@ class PlayerStream<T> {
   /// Broadcast stream emitting the elapsed duration of active recording.
   Stream<Duration> get recordedDuration => _recordedDurationController.stream;
 
-  /// Broadcast stream emitting whether voice auto-ducking is currently active.
+  /// Broadcast stream emitting whether music ducking (microphone sidechain or
+  /// manual/temporary [PlayerAction.setDucking]) is currently active.
   Stream<bool> get isDuckingActive => _isDuckingActiveController.stream;
 
   /// Broadcast stream emitting instantaneous microphone RMS levels in dBFS.

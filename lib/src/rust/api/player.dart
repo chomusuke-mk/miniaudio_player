@@ -333,6 +333,17 @@ abstract class RustMiniaudioPlayer implements RustOpaqueInterface {
   Future<void> setDopplerParameters(
       {required double factor, required double speedOfSound});
 
+  /// Enables or disables temporary manual audio ducking on the master mix (`AudioOutputSource::All`).
+  ///
+  /// Applies a smooth lock-free attenuation envelope (`ducking_db`, `attack_ms`, `release_ms`)
+  /// with optional auto-release after `duration_ms` without modifying master user `volume`.
+  Future<void> setDucking(
+      {required bool enabled,
+      required double duckingDb,
+      required double attackMs,
+      required double releaseMs,
+      BigInt? durationMs});
+
   /// Adjusts stereo pan `balance` of an active sound effect `voice_id`.
   Future<void> setEffectBalance(
       {required int voiceId, required double balance});
