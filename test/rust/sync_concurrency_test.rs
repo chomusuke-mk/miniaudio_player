@@ -629,6 +629,8 @@ fn test_output_cushion_and_renderer_frame_aligned_antipop() {
     let (mut prod, cons) = rtrb::RingBuffer::new(block_samples * 8);
     let frames_consumed = Arc::new(std::sync::atomic::AtomicU64::new(0));
     let underrun_events = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let max_callback_frames = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let reroute_epoch = Arc::new(std::sync::atomic::AtomicU64::new(0));
 
     let mut renderer = OutputDeviceRenderer {
         header: PcmRendererHeader {
@@ -640,6 +642,8 @@ fn test_output_cushion_and_renderer_frame_aligned_antipop() {
         device_trigger: None,
         frames_consumed: frames_consumed.clone(),
         underrun_events: underrun_events.clone(),
+        max_callback_frames: max_callback_frames.clone(),
+        reroute_epoch: reroute_epoch.clone(),
         has_received_audio: false,
         anti_pop: AntiPopState::default(),
     };
@@ -707,4 +711,202 @@ fn test_output_cushion_and_renderer_frame_aligned_antipop() {
     renderer.render_pcm(&mut out);
     assert_eq!(underrun_events.load(Ordering::Relaxed), 1);
     assert!(out.iter().all(|&s| s == 0.0));
+
+    // Hardware callback peak tracking & reroute (`notif == 2`) epoch reset.
+    assert_eq!(max_callback_frames.load(Ordering::Relaxed), block_frames as u64);
+    assert_eq!(reroute_epoch.load(Ordering::Relaxed), 0);
+    unsafe {
+        output_device_notif_trampoline(
+            (&mut renderer as *mut OutputDeviceRenderer).cast(),
+            2,
+        );
+    }
+    assert_eq!(max_callback_frames.load(Ordering::Relaxed), 0);
+    assert_eq!(reroute_epoch.load(Ordering::Relaxed), 1);
+}
+
+#[test]
+fn test_adaptive_output_cushion_absorbs_large_bluetooth_bursts_zero_underruns() {
+    use miniaudio_player::api::types::AudioOutputSource;
+    use miniaudio_player::core::output_manager::{
+        adaptive_output_cushion_frames, output_device_notif_trampoline,
+        output_device_render_trampoline, target_output_cushion_frames, ActiveOutputDevice,
+        OutputDeviceRenderer, OutputManager,
+    };
+    use miniaudio_player::core::renderer::{AntiPopState, PcmRendererHeader};
+    use miniaudio_player::sync::MonotonicInstant as Instant;
+
+    let sr = 44_100u32;
+    let ch = 2usize;
+    let period = 1024u32;
+    let base_cushion = target_output_cushion_frames(sr, period as usize);
+    let cap_frames = (sr as usize) * 2;
+
+    // 1. Small low-latency callbacks keep baseline cushion untouched.
+    assert_eq!(
+        adaptive_output_cushion_frames(48_000, 1536, 256, 0, 96_000),
+        1536
+    );
+    assert_eq!(
+        adaptive_output_cushion_frames(48_000, 1536, 512, 0, 96_000),
+        1536
+    );
+
+    // 2. Construct an isolated OutputManager + virtual ActiveOutputDevice (null native ctx).
+    let (prod, cons) = rtrb::RingBuffer::new(cap_frames * ch);
+    let frames_consumed = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let underrun_events = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let max_callback_frames = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let reroute_epoch = Arc::new(std::sync::atomic::AtomicU64::new(0));
+
+    let mut renderer = OutputDeviceRenderer {
+        header: PcmRendererHeader {
+            render_fn: output_device_render_trampoline,
+            notif_fn: output_device_notif_trampoline,
+        },
+        consumer: cons,
+        channels: ch,
+        device_trigger: None,
+        frames_consumed: frames_consumed.clone(),
+        underrun_events: underrun_events.clone(),
+        max_callback_frames: max_callback_frames.clone(),
+        reroute_epoch: reroute_epoch.clone(),
+        has_received_audio: false,
+        anti_pop: AntiPopState::default(),
+    };
+
+    let mut mgr = OutputManager::new(sr, ch, period, None);
+    mgr.active_devices.push(ActiveOutputDevice {
+        device_id: "AUTO".to_string(),
+        resolved_id: "virtual_bt".to_string(),
+        source: AudioOutputSource::All,
+        device_ctx: std::ptr::null_mut(),
+        renderer_ptr: std::ptr::null_mut(),
+        producer: prod,
+        buffer_capacity: cap_frames * ch,
+        frames_consumed: frames_consumed.clone(),
+        underrun_events: underrun_events.clone(),
+        max_callback_frames: max_callback_frames.clone(),
+        reroute_epoch: reroute_epoch.clone(),
+        last_seen_consumed: 0,
+        last_seen_reroute_epoch: 0,
+        last_seen_underruns: 0,
+        observed_burst_frames: 0,
+        underrun_headroom_frames: 0,
+        last_polled_at: None,
+        last_consumed_at: None,
+    });
+
+    let push_frames = |m: &mut OutputManager, frames: usize| {
+        let dev = &mut m.active_devices[0];
+        let want = (frames * ch).min(dev.producer.slots());
+        if want > 0 {
+            let mut chunk = dev.producer.write_chunk(want).unwrap();
+            let (s1, s2) = chunk.as_mut_slices();
+            s1.fill(0.5);
+            s2.fill(0.5);
+            chunk.commit_all();
+        }
+    };
+
+    // Prefill to baseline and run a small 256-frame callback -> keeps baseline target cushion.
+    push_frames(&mut mgr, base_cushion);
+    let mut small_out = vec![0.0f32; 256 * ch];
+    renderer.render_pcm(&mut small_out);
+    let t0 = Instant::now();
+    let c_small = mgr
+        .poll_live_output_cushion(t0, base_cushion)
+        .expect("live small callback");
+    assert_eq!(c_small.target_cushion_frames, base_cushion);
+
+    // Trigger a single large 4096-frame Bluetooth A2DP callback -> adaptive cushion expands >= 8192.
+    let mut bt_out = vec![0.0f32; 4096 * ch];
+    renderer.render_pcm(&mut bt_out);
+    let t1 = t0 + Duration::from_millis(5);
+    let c_bt = mgr
+        .poll_live_output_cushion(t1, base_cushion)
+        .expect("live BT callback");
+    assert!(
+        c_bt.target_cushion_frames >= 4096 * 2 + 512,
+        "Expected adaptive Bluetooth cushion >= 8704 frames, got {}",
+        c_bt.target_cushion_frames
+    );
+
+    // Top up to expanded target cushion and sustain 30 consecutive 4096-frame BT bursts with ZERO underruns!
+    let mut t_sim = t1;
+    let fill_needed = c_bt
+        .target_cushion_frames
+        .saturating_sub(c_bt.min_queued_frames);
+    push_frames(&mut mgr, fill_needed);
+    let baseline_underruns = underrun_events.load(Ordering::Relaxed);
+
+    for step in 0..30 {
+        renderer.render_pcm(&mut bt_out);
+        t_sim += Duration::from_millis(10);
+        let c = mgr
+            .poll_live_output_cushion(t_sim, base_cushion)
+            .expect("live loop");
+        assert!(
+            c.min_queued_frames > 0,
+            "Ring starved on BT burst iteration {}",
+            step
+        );
+        let top_up = c.target_cushion_frames.saturating_sub(c.min_queued_frames);
+        push_frames(&mut mgr, top_up);
+        let c_after = mgr.poll_live_output_cushion(t_sim, base_cushion).unwrap();
+        assert!(c_after.min_queued_frames >= c.target_cushion_frames);
+    }
+    assert_eq!(
+        underrun_events.load(Ordering::Relaxed),
+        baseline_underruns,
+        "Sustained 4096-frame Bluetooth bursts must incur ZERO underruns under adaptive cushion!"
+    );
+
+    // Hardware route switch (`notif == 2`) resets burst tracking back to low-latency wired baseline.
+    unsafe {
+        output_device_notif_trampoline(
+            (&mut renderer as *mut OutputDeviceRenderer).cast(),
+            2,
+        );
+    }
+    renderer.render_pcm(&mut small_out);
+    t_sim += Duration::from_millis(10);
+    let c_wired = mgr.poll_live_output_cushion(t_sim, base_cushion).unwrap();
+    assert_eq!(
+        c_wired.target_cushion_frames, base_cushion,
+        "Reroute notification must reset burst sizing back to low-latency baseline"
+    );
+
+    // Multi-call resampler burst (4 x 1024 = 4096 frames drained in a single <=40ms wake window) expands target too!
+    let mut med_out = vec![0.0f32; 1024 * ch];
+    push_frames(&mut mgr, 4096);
+    for _ in 0..4 {
+        renderer.render_pcm(&mut med_out);
+    }
+    t_sim += Duration::from_millis(8);
+    let c_resamp = mgr.poll_live_output_cushion(t_sim, base_cushion).unwrap();
+    assert!(
+        c_resamp.target_cushion_frames >= 4096 * 2 + 512,
+        "4x1024 resampler burst should expand cushion, got {}",
+        c_resamp.target_cushion_frames
+    );
+
+    // Underrun escalation adds 25ms headroom while respecting the 400ms / half-ring ceiling.
+    while mgr.active_devices[0].producer.slots() < cap_frames * ch {
+        let mut drain = vec![0.0f32; 256 * ch];
+        renderer.render_pcm(&mut drain);
+    }
+    renderer.render_pcm(&mut small_out); // empty pull -> underrun_events increments
+    t_sim += Duration::from_millis(10);
+    let c_esc = mgr.poll_live_output_cushion(t_sim, base_cushion).unwrap();
+    let max_cap = (cap_frames / 2).min(((sr as usize) * 400) / 1000).max(base_cushion);
+    assert!(
+        c_esc.target_cushion_frames > c_resamp.target_cushion_frames
+            || c_esc.target_cushion_frames == max_cap,
+        "Expected underrun escalation above {} (or cap {}), got {}",
+        c_resamp.target_cushion_frames,
+        max_cap,
+        c_esc.target_cushion_frames
+    );
+    assert!(c_esc.target_cushion_frames <= max_cap);
 }

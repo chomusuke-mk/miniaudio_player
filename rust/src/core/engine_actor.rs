@@ -1578,15 +1578,21 @@ impl EngineActorHandle {
                             };
 
                             let now = Instant::now();
-                            if let Some(mut queued_frames) =
-                                player.output_manager.poll_live_output_cushion_frames(now)
+                            if let Some(cushion) =
+                                player
+                                    .output_manager
+                                    .poll_live_output_cushion(now, target_cushion_frames)
                             {
-                                const MAX_NATIVE_CUSHION_BURST: usize = 6;
+                                let mut queued_frames = cushion.min_queued_frames;
+                                let mut effective_target = cushion.target_cushion_frames;
                                 let mut rendered_any = false;
                                 let mut burst = 0usize;
-                                while queued_frames < target_cushion_frames
-                                    && burst < MAX_NATIVE_CUSHION_BURST
-                                {
+                                while queued_frames < effective_target {
+                                    let max_burst =
+                                        ((effective_target / native_chunk_frames) + 2).clamp(6, 32);
+                                    if burst >= max_burst {
+                                        break;
+                                    }
                                     while let Some(msg) = cmd_queue_worker.try_pop() {
                                         if !handle_msg(msg, &mut player, &mut pub_cache) {
                                             return;
@@ -1601,21 +1607,26 @@ impl EngineActorHandle {
                                     );
                                     rendered_any = true;
                                     burst += 1;
-                                    queued_frames = player
+                                    if let Some(next_cushion) = player
                                         .output_manager
-                                        .poll_live_output_cushion_frames(Instant::now())
-                                        .unwrap_or(target_cushion_frames);
+                                        .poll_live_output_cushion(Instant::now(), target_cushion_frames)
+                                    {
+                                        queued_frames = next_cushion.min_queued_frames;
+                                        effective_target = next_cushion.target_cushion_frames;
+                                    } else {
+                                        queued_frames = effective_target;
+                                    }
                                 }
                                 if rendered_any {
                                     flush_updates(&player, &mut pub_cache, &mut pending_notices);
                                 }
                                 next_tick = Instant::now() + period_duration;
 
-                                let wait_dur = if queued_frames < target_cushion_frames {
+                                let wait_dur = if queued_frames < effective_target {
                                     Duration::from_millis(1)
                                 } else {
                                     let low_water =
-                                        target_cushion_frames.saturating_sub(native_chunk_frames);
+                                        effective_target.saturating_sub(native_chunk_frames);
                                     let headroom = queued_frames.saturating_sub(low_water);
                                     let wait_ms =
                                         ((headroom as u64 * 1000) / clock_sr as u64).clamp(2, 12);

@@ -85,6 +85,12 @@ extern "C"
     int32_t map_device_destroy(map_device_context_t *ctx);
 
     /**
+     * Returns an estimated OS playback callback period size in client-rate frames,
+     * or 0 if unavailable or uninitialized.
+     */
+    uint32_t map_device_get_callback_period_hint_frames(const map_device_context_t *ctx);
+
+    /**
      * Enumerates all physical audio playback devices available on the host system.
      */
     int32_t map_device_enumerate_devices(map_device_info_t **out_devices, uint32_t *out_count);

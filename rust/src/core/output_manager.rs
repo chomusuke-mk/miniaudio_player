@@ -49,6 +49,44 @@ pub fn target_output_cushion_frames(sample_rate: u32, period_frames: usize) -> u
     }
 }
 
+/// Computes an adaptive hardware ring cushion (in PCM frames) sized to absorb the larger of the
+/// baseline low-latency cushion and twice the observed OS/Bluetooth callback burst plus jitter headroom,
+/// plus any escalated underrun margin, clamped safely within half the ring buffer (and at most 400 ms).
+#[inline]
+pub fn adaptive_output_cushion_frames(
+    sample_rate: u32,
+    base_cushion: usize,
+    observed_burst: usize,
+    underrun_headroom: usize,
+    ring_capacity_frames: usize,
+) -> usize {
+    let sr = sample_rate.max(8000) as usize;
+    let max_cushion = (ring_capacity_frames / 2)
+        .min((sr * 400) / 1000)
+        .max(base_cushion);
+    let burst_cushion = if observed_burst > base_cushion / 2 {
+        let jitter_margin = ((sr * 25) / 1000).max(512);
+        observed_burst
+            .saturating_mul(2)
+            .saturating_add(jitter_margin)
+    } else {
+        base_cushion
+    };
+    base_cushion
+        .max(burst_cushion)
+        .saturating_add(underrun_headroom)
+        .min(max_cushion)
+}
+
+/// Live hardware output queue telemetry returned by [`OutputManager::poll_live_output_cushion`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LiveOutputCushion {
+    /// Minimum currently queued PCM frames across active live hardware devices.
+    pub min_queued_frames: usize,
+    /// Adaptive target cushion frames required to cover active OS/Bluetooth bursts without underruns.
+    pub target_cushion_frames: usize,
+}
+
 /// Real-time safe audio renderer reading from an SPSC ring buffer for an active output device.
 #[repr(C)]
 pub struct OutputDeviceRenderer {
@@ -64,6 +102,10 @@ pub struct OutputDeviceRenderer {
     pub frames_consumed: Arc<AtomicU64>,
     /// Cumulative number of active-audio underrun transitions observed at hardware callbacks.
     pub underrun_events: Arc<AtomicU64>,
+    /// Maximum single-callback `frame_count` observed since device start or last hardware reroute.
+    pub max_callback_frames: Arc<AtomicU64>,
+    /// Monotonic epoch incremented on hardware route changes (`notif == 2`) so stale burst sizing resets.
+    pub reroute_epoch: Arc<AtomicU64>,
     /// True once at least one frame has been read from the output ring buffer.
     pub has_received_audio: bool,
     /// Smoothstep fade state preventing clicks on output ring underruns and recovery.
@@ -101,6 +143,10 @@ pub unsafe extern "C" fn output_device_notif_trampoline(ptr: *mut c_void, notif:
         return;
     }
     let r = &mut *(ptr as *mut OutputDeviceRenderer);
+    if notif == 2 {
+        r.max_callback_frames.store(0, Ordering::Relaxed);
+        r.reroute_epoch.fetch_add(1, Ordering::Release);
+    }
     if notif == 1 || notif == 2 {
         if let Some(ref trig) = r.device_trigger {
             let (lock, cvar) = &**trig;
@@ -130,6 +176,8 @@ impl OutputDeviceRenderer {
 
         self.frames_consumed
             .fetch_add(frame_count as u64, Ordering::Relaxed);
+        self.max_callback_frames
+            .fetch_max(frame_count as u64, Ordering::Relaxed);
 
         let aligned_total = frame_count * ch;
         let to_read = (self.consumer.slots().min(aligned_total) / ch) * ch;
@@ -213,8 +261,22 @@ pub struct ActiveOutputDevice {
     pub frames_consumed: Arc<AtomicU64>,
     /// Shared hardware underrun transition counter updated by [`OutputDeviceRenderer`].
     pub underrun_events: Arc<AtomicU64>,
+    /// Shared maximum callback period observed by [`OutputDeviceRenderer`].
+    pub max_callback_frames: Arc<AtomicU64>,
+    /// Shared hardware reroute epoch incremented when miniaudio switches output routes.
+    pub reroute_epoch: Arc<AtomicU64>,
     /// Last `frames_consumed` value observed by `map-engine-clock`.
     pub last_seen_consumed: u64,
+    /// Last `reroute_epoch` value observed by `map-engine-clock`.
+    pub last_seen_reroute_epoch: u64,
+    /// Last `underrun_events` count observed by `map-engine-clock`.
+    pub last_seen_underruns: u64,
+    /// Peak callback or wake burst frames observed on the current hardware route.
+    pub observed_burst_frames: usize,
+    /// Additional cushion headroom escalated after active hardware underruns.
+    pub underrun_headroom_frames: usize,
+    /// Monotonic timestamp of the previous `poll_live_output_cushion` call.
+    pub last_polled_at: Option<Instant>,
     /// Monotonic timestamp when `frames_consumed` last changed.
     pub last_consumed_at: Option<Instant>,
 }
@@ -497,15 +559,17 @@ impl OutputManager {
         );
         let ch = channels.max(1);
         let effective_period = period_size.clamp(64, 8192);
-        let prefill_frames = target_output_cushion_frames(sample_rate, effective_period as usize);
+        let base_prefill = target_output_cushion_frames(sample_rate, effective_period as usize);
         #[cfg(target_arch = "wasm32")]
-        let buffer_capacity = (sample_rate as usize * ch / 2).max(prefill_frames * ch * 2);
+        let buffer_capacity = (sample_rate as usize * ch / 2).max(base_prefill * ch * 2);
         #[cfg(not(target_arch = "wasm32"))]
-        let buffer_capacity = (sample_rate as usize * ch * 2).max(prefill_frames * ch * 2);
+        let buffer_capacity = (sample_rate as usize * ch * 2).max(base_prefill * ch * 2);
         #[allow(unused_mut)]
         let (mut prod, cons) = rtrb::RingBuffer::new(buffer_capacity);
         let frames_consumed = Arc::new(AtomicU64::new(0));
         let underrun_events = Arc::new(AtomicU64::new(0));
+        let max_callback_frames = Arc::new(AtomicU64::new(0));
+        let reroute_epoch = Arc::new(AtomicU64::new(0));
         let renderer = Box::new(OutputDeviceRenderer {
             header: PcmRendererHeader {
                 render_fn: output_device_render_trampoline,
@@ -516,6 +580,8 @@ impl OutputManager {
             device_trigger,
             frames_consumed: frames_consumed.clone(),
             underrun_events: underrun_events.clone(),
+            max_callback_frames: max_callback_frames.clone(),
+            reroute_epoch: reroute_epoch.clone(),
             has_received_audio: false,
             anti_pop: AntiPopState::default(),
         });
@@ -555,10 +621,24 @@ impl OutputManager {
         );
 
         if !ctx.is_null() && dev_res == 0 {
-            // Pre-fill native hardware ring with a silence cushion so the DAC starts cushioned
-            // without altering track `position_ms` or triggering startup underrun clicks.
+            #[cfg(target_arch = "wasm32")]
+            let initial_burst = 0usize;
+            // Pre-fill native hardware ring with an adaptive silence cushion seeded from the
+            // backend period hint so large Bluetooth A2DP bursts start cushioned without clicks.
             #[cfg(not(target_arch = "wasm32"))]
-            {
+            let initial_burst = {
+                let hw_hint =
+                    unsafe { crate::bridge::ffi::map_device_get_callback_period_hint_frames(ctx) }
+                        as usize;
+                let initial_burst = hw_hint.min((sample_rate.max(8000) as usize * 120) / 1000);
+                let cap_frames = buffer_capacity / ch;
+                let prefill_frames = adaptive_output_cushion_frames(
+                    sample_rate,
+                    base_prefill,
+                    initial_burst,
+                    0,
+                    cap_frames,
+                );
                 let prefill_samples = (prefill_frames * ch).min(prod.slots());
                 if prefill_samples > 0 {
                     if let Ok(mut chunk) = prod.write_chunk(prefill_samples) {
@@ -568,7 +648,8 @@ impl OutputManager {
                         chunk.commit_all();
                     }
                 }
-            }
+                initial_burst
+            };
             let t_start = Instant::now();
             let start_res = unsafe { map_device_start(ctx) };
             if start_res != 0 {
@@ -596,7 +677,14 @@ impl OutputManager {
                 buffer_capacity,
                 frames_consumed,
                 underrun_events,
+                max_callback_frames,
+                reroute_epoch,
                 last_seen_consumed: 0,
+                last_seen_reroute_epoch: 0,
+                last_seen_underruns: 0,
+                observed_burst_frames: initial_burst,
+                underrun_headroom_frames: 0,
+                last_polled_at: None,
                 last_consumed_at: None,
             })
         } else {
@@ -725,34 +813,101 @@ impl OutputManager {
         Ok(())
     }
 
-    /// Tracks OS hardware callback consumption across open devices and returns the minimum queued
-    /// PCM frames among live devices (consumed within 250 ms), or `None` when none are active.
-    pub fn poll_live_output_cushion_frames(&mut self, now: Instant) -> Option<usize> {
+    /// Tracks OS hardware callback consumption across open devices and computes the minimum
+    /// queued PCM frames and adaptive target cushion needed to absorb observed OS/Bluetooth bursts
+    /// without underruns, returning `None` when no live devices have consumed frames within 250 ms.
+    pub fn poll_live_output_cushion(
+        &mut self,
+        now: Instant,
+        base_target_cushion: usize,
+    ) -> Option<LiveOutputCushion> {
         const LIVE_STALL_TIMEOUT_MS: u64 = 250;
+        const WAKE_BURST_WINDOW_MS: u64 = 40;
         let ch = self.channels.max(1);
+        let sr = self.sample_rate.max(8000) as usize;
+        let underrun_step = ((sr * 25) / 1000).max(512);
+        let max_underrun_headroom = ((sr * 200) / 1000).max(underrun_step);
         let mut min_queued: Option<usize> = None;
+        let mut max_target = base_target_cushion;
 
         for dev in &mut self.active_devices {
+            let cur_reroute = dev.reroute_epoch.load(Ordering::Acquire);
+            if cur_reroute != dev.last_seen_reroute_epoch {
+                dev.last_seen_reroute_epoch = cur_reroute;
+                dev.observed_burst_frames = 0;
+                dev.underrun_headroom_frames = 0;
+                dev.last_seen_underruns = dev.underrun_events.load(Ordering::Relaxed);
+            }
+
+            let prev_poll = dev.last_polled_at.replace(now);
+            let cap_frames = (dev.buffer_capacity / ch).max(1);
+            let max_burst_cap = (cap_frames / 4).min((sr * 200) / 1000).max(512);
             let consumed = dev.frames_consumed.load(Ordering::Relaxed);
-            if consumed != dev.last_seen_consumed {
+            let delta_consumed = consumed.saturating_sub(dev.last_seen_consumed) as usize;
+            if delta_consumed > 0 {
                 dev.last_seen_consumed = consumed;
                 dev.last_consumed_at = Some(now);
+                // Measure single-wake bursts (including multiple sub-calls inside miniaudio's
+                // resampler loop) as well as peak per-callback frame counts.
+                if prev_poll
+                    .map(|t| now.saturating_duration_since(t) <= Duration::from_millis(WAKE_BURST_WINDOW_MS))
+                    .unwrap_or(false)
+                {
+                    dev.observed_burst_frames = dev
+                        .observed_burst_frames
+                        .max(delta_consumed.min(max_burst_cap));
+                }
+                let cb_max = dev.max_callback_frames.load(Ordering::Relaxed) as usize;
+                if cb_max > 0 {
+                    dev.observed_burst_frames = dev
+                        .observed_burst_frames
+                        .max(cb_max.min(max_burst_cap));
+                }
             }
+
             let is_live = dev
                 .last_consumed_at
                 .map(|t| now.saturating_duration_since(t) <= Duration::from_millis(LIVE_STALL_TIMEOUT_MS))
                 .unwrap_or(false);
+
+            let underruns = dev.underrun_events.load(Ordering::Relaxed);
+            if underruns > dev.last_seen_underruns {
+                dev.last_seen_underruns = underruns;
+                if is_live {
+                    dev.underrun_headroom_frames =
+                        (dev.underrun_headroom_frames + underrun_step).min(max_underrun_headroom);
+                }
+            }
+
             if is_live {
-                let cap_frames = dev.buffer_capacity / ch;
                 let free_frames = dev.producer.slots() / ch;
                 let queued_frames = cap_frames.saturating_sub(free_frames);
+                let dev_target = adaptive_output_cushion_frames(
+                    self.sample_rate,
+                    base_target_cushion,
+                    dev.observed_burst_frames,
+                    dev.underrun_headroom_frames,
+                    cap_frames,
+                );
                 min_queued = Some(match min_queued {
                     Some(cur) => cur.min(queued_frames),
                     None => queued_frames,
                 });
+                max_target = max_target.max(dev_target);
             }
         }
-        min_queued
+
+        min_queued.map(|q| LiveOutputCushion {
+            min_queued_frames: q,
+            target_cushion_frames: max_target,
+        })
+    }
+
+    /// Convenience wrapper returning only the minimum queued PCM frames among live devices.
+    #[inline]
+    pub fn poll_live_output_cushion_frames(&mut self, now: Instant) -> Option<usize> {
+        self.poll_live_output_cushion(now, 0)
+            .map(|c| c.min_queued_frames)
     }
 
     /// Returns cumulative active-audio hardware underrun transitions across all open devices.

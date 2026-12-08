@@ -431,10 +431,6 @@ map_device_context_t *map_device_create(
 #if defined(__ANDROID__)
     dev_cfg.aaudio.usage = ma_aaudio_usage_media;
     dev_cfg.aaudio.contentType = ma_aaudio_content_type_music;
-    if (period_size_in_frames == 0 || period_size_in_frames > 512)
-    {
-        dev_cfg.performanceProfile = ma_performance_profile_conservative;
-    }
 #endif
     dev_cfg.dataCallback = map_device_data_callback;
     dev_cfg.notificationCallback = map_device_notification_callback;
@@ -460,8 +456,13 @@ map_device_context_t *map_device_create(
             *out_result = -4; /* ENGINE_INIT */
         return NULL;
     }
-    MAP_LOG_INFO("[C_BRIDGE:CREATE:DONE] ma_device_init succeeded (backend=%d, name='%s')",
-                 (int)ctx->context.backend, ctx->device.playback.name);
+    MAP_LOG_INFO("[C_BRIDGE:CREATE:DONE] ma_device_init succeeded (backend=%d, name='%s', sr=%u->%u, period=%u, periods=%u)",
+                 (int)ctx->context.backend,
+                 ctx->device.playback.name,
+                 (unsigned int)ctx->device.sampleRate,
+                 (unsigned int)ctx->device.playback.internalSampleRate,
+                 (unsigned int)ctx->device.playback.internalPeriodSizeInFrames,
+                 (unsigned int)ctx->device.playback.internalPeriods);
     ctx->is_device_init = MA_TRUE;
     ctx->sample_rate = ctx->device.sampleRate;
     ctx->channels = ctx->device.playback.channels;
@@ -469,6 +470,41 @@ map_device_context_t *map_device_create(
     if (out_result)
         *out_result = 0;
     return ctx;
+}
+
+uint32_t map_device_get_callback_period_hint_frames(const map_device_context_t *ctx)
+{
+    if (ctx == NULL || !ctx->is_device_init)
+    {
+        return 0;
+    }
+    uint32_t internal_period = (uint32_t)ctx->device.playback.internalPeriodSizeInFrames;
+    uint32_t internal_periods = (uint32_t)ctx->device.playback.internalPeriods;
+    uint32_t internal_sr = (uint32_t)ctx->device.playback.internalSampleRate;
+    uint32_t client_sr = (uint32_t)ctx->device.sampleRate;
+    if (internal_period == 0)
+    {
+        return 0;
+    }
+    uint64_t scaled = (uint64_t)internal_period;
+    if (internal_sr > 0 && client_sr > 0 && internal_sr != client_sr)
+    {
+        scaled = ((uint64_t)internal_period * (uint64_t)client_sr + (uint64_t)(internal_sr - 1)) /
+                 (uint64_t)internal_sr;
+    }
+    if (internal_periods <= 1 && scaled > 1)
+    {
+        scaled = (scaled + 1) / 2;
+    }
+    if (client_sr > 0)
+    {
+        uint64_t max_hint = (uint64_t)(client_sr / 4);
+        if (max_hint > 0 && scaled > max_hint)
+        {
+            scaled = max_hint;
+        }
+    }
+    return (uint32_t)scaled;
 }
 
 int32_t map_device_start(map_device_context_t *ctx)

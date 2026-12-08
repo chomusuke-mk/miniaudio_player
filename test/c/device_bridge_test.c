@@ -89,6 +89,7 @@ static void test_null_pointer_contracts(void) {
     assert(map_device_start(NULL) == -2);
     assert(map_device_stop(NULL) == -2);
     assert(map_device_destroy(NULL) == 0);
+    assert(map_device_get_callback_period_hint_frames(NULL) == 0);
 
     map_device_info_t* devices = NULL;
     uint32_t count = 0;
@@ -160,6 +161,8 @@ static void test_playback_lifecycle_and_callback_bridge(void) {
     }
 
     assert(out_result == 0);
+    uint32_t hint = map_device_get_callback_period_hint_frames(ctx);
+    assert(hint <= 48000u / 4u);
     assert(map_device_start(ctx) == 0);
 
     for (int i = 0; i < 50; ++i) {
@@ -218,6 +221,8 @@ static void test_capture_lifecycle_smoke(void) {
     }
 
     assert(out_result == 0);
+    uint32_t hint = map_device_get_callback_period_hint_frames(ctx);
+    assert(hint <= 48000u / 4u);
     assert(map_device_start(ctx) == 0);
     sleep_ms(30);
     assert(map_device_stop(ctx) == 0);

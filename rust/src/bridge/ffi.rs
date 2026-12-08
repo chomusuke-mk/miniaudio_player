@@ -153,6 +153,13 @@ extern "C" {
     /// `ctx` must be a valid pointer (or null) and must not be used again after this call.
     pub fn map_device_destroy(ctx: *mut MapDeviceContext) -> i32;
 
+    /// Returns an estimated OS playback callback period in client-rate frames, or `0` if unavailable.
+    ///
+    /// # Safety
+    ///
+    /// `ctx` must be null or a valid initialized pointer returned by `map_device_create`.
+    pub fn map_device_get_callback_period_hint_frames(ctx: *const MapDeviceContext) -> u32;
+
     /// Enumerates native playback devices into `out_devices` and writes the count to `out_count`.
     ///
     /// # Safety
