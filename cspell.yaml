@@ -144,6 +144,7 @@ words:
   - CXXFLAGS
   - Dartminiaudio
   - darwin
+  - dbus
   - DDART
   - dealloca
   - declspec
@@ -365,6 +366,7 @@ words:
   - jank
   - jbyte
   - jetbrains
+  - Jetpack
   - Jezar
   - jobject
   - jstring
@@ -475,6 +477,8 @@ words:
   - morlat
   - mpegts
   - mpegurl
+  - mpris
+  - MPRIS
   - mrelaxed
   - msimd
   - msse
@@ -688,6 +692,8 @@ words:
   - sixsize
   - SLES
   - smidge
+  - smtc
+  - SMTC
   - sobrecostes
   - sobredimensionada
   - Sobredimensionamiento
@@ -841,6 +847,8 @@ words:
   - wfopen
   - wfreopen
   - winmm
+  - winrt
+  - WinRT
   - wmode
   - Wodo
   - workerpool

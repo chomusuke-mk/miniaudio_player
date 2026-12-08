@@ -3,7 +3,7 @@ description: "Studio Master Console showcasing miniaudio_player v4.0.0: dual-dec
 publish_to: "none"
 version: 1.0.0+1
 environment:
-  sdk: ^3.13.4
+  sdk: ^3.14.2
 
 dependencies:
   flutter:
@@ -16,8 +16,8 @@ dependencies:
   path_provider: ^2.1.6
   http: ^1.6.0
   open_file: ^4.0.0
-  material_ui: 1.11.1
-  permission_handler: ^13.0.2
+  material_ui: ^1.13.0
+  permission_handler: ^13.1.1
 dev_dependencies:
   flutter_test:
     sdk: flutter
