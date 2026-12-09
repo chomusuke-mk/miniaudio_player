@@ -25,21 +25,36 @@ const _crateHashMarker = '.crate-hash';
 /// the hook verifies the downloaded `.gz` against this immutable compile-time
 /// hash; otherwise it fetches and verifies `checksums.sha256` from the release.
 const Map<String, String> _embeddedReleaseHashes = <String, String>{
-  // 'miniaudio_player-v4.0.0-aarch64-linux-android.so.gz': '<sha256>',
-  // 'miniaudio_player-v4.0.0-armv7-linux-androideabi.so.gz': '<sha256>',
-  // 'miniaudio_player-v4.0.0-x86_64-linux-android.so.gz': '<sha256>',
-  // 'miniaudio_player-v4.0.0-i686-linux-android.so.gz': '<sha256>',
-  // 'miniaudio_player-v4.0.0-aarch64-apple-ios.dylib.gz': '<sha256>',
-  // 'miniaudio_player-v4.0.0-aarch64-apple-ios-sim.dylib.gz': '<sha256>',
-  // 'miniaudio_player-v4.0.0-x86_64-apple-ios.dylib.gz': '<sha256>',
-  // 'miniaudio_player-v4.0.0-aarch64-apple-darwin.dylib.gz': '<sha256>',
-  // 'miniaudio_player-v4.0.0-x86_64-apple-darwin.dylib.gz': '<sha256>',
-  // 'miniaudio_player-v4.0.0-x86_64-unknown-linux-gnu.so.gz': '<sha256>',
-  // 'miniaudio_player-v4.0.0-aarch64-unknown-linux-gnu.so.gz': '<sha256>',
-  // 'miniaudio_player-v4.0.0-i686-unknown-linux-gnu.so.gz': '<sha256>',
-  // 'miniaudio_player-v4.0.0-x86_64-pc-windows-msvc.dll.gz': '<sha256>',
-  // 'miniaudio_player-v4.0.0-aarch64-pc-windows-msvc.dll.gz': '<sha256>',
-  // 'miniaudio_player-v4.0.0-i686-pc-windows-msvc.dll.gz': '<sha256>',
+  'miniaudio_player-v4.0.0-aarch64-apple-darwin.dylib.gz':
+      '4b7aed56c50a0e656d247b456bf9212295704936cb210375f1a126e853922a21',
+  'miniaudio_player-v4.0.0-aarch64-apple-ios-sim.dylib.gz':
+      'c00a18155742aedf6a410321758ee16ff582848bd7ee11487814c243f27a38a5',
+  'miniaudio_player-v4.0.0-aarch64-apple-ios.dylib.gz':
+      'df17d53882650a82f0f9a60c2050f737ea8b2a7df30c8d3fcdf82628651ed436',
+  'miniaudio_player-v4.0.0-aarch64-linux-android.so.gz':
+      '6f419d19fffcaef7d51c898ad79a4abae185d052e99e31592624d6af6779078b',
+  'miniaudio_player-v4.0.0-aarch64-pc-windows-msvc.dll.gz':
+      '587ef677d21f6db544b29831e7dc7e3c614a236ce409e1c941ec08ab8ca861af',
+  'miniaudio_player-v4.0.0-aarch64-unknown-linux-gnu.so.gz':
+      'aa0c2fa14c9ef43e30724e0a4c53e311a985367fb0c80535d7c1692a3c8231ec',
+  'miniaudio_player-v4.0.0-armv7-linux-androideabi.so.gz':
+      '9a50f6be54d4d16c658948f07302f77eafc418a918a835134d6be7bf3c02818f',
+  'miniaudio_player-v4.0.0-i686-linux-android.so.gz':
+      '8b9e064d4f20e7ab9e69006b00d91e9e1c79ad4ffbc90e379737a809c051ef02',
+  'miniaudio_player-v4.0.0-i686-pc-windows-msvc.dll.gz':
+      '270095860f9fba4ad36e947b570247eb50424eae71b0c0aa97a5498d615fe986',
+  'miniaudio_player-v4.0.0-i686-unknown-linux-gnu.so.gz':
+      '99a5ab20f5a1183d16b0400fc9f100c91fefd066e559e2812bd4041f6a4d3cf6',
+  'miniaudio_player-v4.0.0-x86_64-apple-darwin.dylib.gz':
+      '736570f093afedb72810bee8043bdf3d0529d1057d153ddc4a6ffbe6eb6bed24',
+  'miniaudio_player-v4.0.0-x86_64-apple-ios.dylib.gz':
+      '625e11bd60974cccba5f5a4e82e99de1ab5f364bb003a56c417c697953c95e48',
+  'miniaudio_player-v4.0.0-x86_64-linux-android.so.gz':
+      'c841a2633b0e58c996e13f0c7950c7c110f040c3a540d81a4ab1adcae598f468',
+  'miniaudio_player-v4.0.0-x86_64-pc-windows-msvc.dll.gz':
+      'aa950701ab34fc725fbde546d4679c77260e72c55e2bf8da71835d498e2e8bef',
+  'miniaudio_player-v4.0.0-x86_64-unknown-linux-gnu.so.gz':
+      '4cdda37e0a491bc1b9e6afd90e8804d61d4ef02ed3e1664f30c4bc90293eca40',
 };
 
 const _retryDelays = <Duration>[
