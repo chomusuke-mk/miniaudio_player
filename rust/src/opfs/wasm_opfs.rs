@@ -46,7 +46,7 @@ thread_local! {
 #[derive(Default)]
 struct SlotPoolState {
     /// Available idle RPC slots ready for immediate lease.
-    idle: Vec<Box<OpfsSlotShared>>,
+    idle: Vec<OpfsSlotShared>,
     /// Total number of slots allocated so far (bounded by `MAX_OPFS_SLOTS`).
     created: usize,
 }
@@ -73,7 +73,7 @@ fn slot_pool() -> &'static OpfsSlotPool {
 /// RAII lease granting exclusive ownership of an [`OpfsSlotShared`] slot for one RPC call.
 struct OpfsSlotLease {
     /// Leased slot returned to the pool on drop.
-    slot: Option<Box<OpfsSlotShared>>,
+    slot: Option<OpfsSlotShared>,
 }
 
 impl OpfsSlotLease {
@@ -89,7 +89,7 @@ impl OpfsSlotLease {
                 guard.created += 1;
                 drop(guard);
                 return Self {
-                    slot: Some(Box::new(OpfsSlotShared::new())),
+                    slot: Some(OpfsSlotShared::new()),
                 };
             }
             let (next_guard, _) =
@@ -101,7 +101,7 @@ impl OpfsSlotLease {
     /// Returns a shared reference to the leased [`OpfsSlotShared`].
     #[inline]
     fn inner(&self) -> &OpfsSlotShared {
-        self.slot.as_deref().expect("OpfsSlotLease missing slot")
+        self.slot.as_ref().expect("OpfsSlotLease missing slot")
     }
 }
 

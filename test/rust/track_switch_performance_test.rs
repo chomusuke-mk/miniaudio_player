@@ -1859,7 +1859,7 @@ fn error_track_and_client_seq_torture_test() {
     }
 
     impl ErrorHttpServer {
-        fn start(valid_wav: Arc<Vec<u8>>) -> Self {
+        fn start(valid_wav: Arc<[u8]>) -> Self {
             let listener = TcpListener::bind("127.0.0.1:0").expect("bind error test http");
             listener.set_nonblocking(true).expect("nonblocking");
             let port = listener.local_addr().expect("local_addr").port();
@@ -1968,7 +1968,7 @@ fn error_track_and_client_seq_torture_test() {
         }
     }
 
-    let valid_wav = Arc::new(SignalGenerator::pcm16_wav_bytes(96_000, 48_000, 2)); // 2s stereo WAV
+    let valid_wav: Arc<[u8]> = Arc::from(SignalGenerator::pcm16_wav_bytes(96_000, 48_000, 2)); // 2s stereo WAV
     let server = ErrorHttpServer::start(valid_wav);
 
     let url = |path: &str| format!("http://127.0.0.1:{}/{}", server.port, path);
@@ -1993,8 +1993,9 @@ fn error_track_and_client_seq_torture_test() {
     )
     .expect("spawn EngineActorHandle");
 
+    type RecordedSnaps = Arc<Mutex<Vec<(i64, i32, bool, bool)>>>;
     let recorded_errors: Arc<Mutex<Vec<(i32, String)>>> = Arc::new(Mutex::new(Vec::new()));
-    let recorded_snaps: Arc<Mutex<Vec<(i64, i32, bool, bool)>>> = Arc::new(Mutex::new(Vec::new()));
+    let recorded_snaps: RecordedSnaps = Arc::new(Mutex::new(Vec::new()));
     let err_c = recorded_errors.clone();
     let snap_c = recorded_snaps.clone();
     let custom_reg = CustomSourceRegistry::new();

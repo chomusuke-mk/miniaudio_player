@@ -18,6 +18,9 @@ use crate::sync::{lock_unpoisoned, MonotonicInstant};
 // 1. FileByteSource
 // ----------------------------------------------------------------------------
 
+/// Thread-safe callback that reopens an offset-isolated `MediaSource`.
+pub type MediaSourceReopener = Arc<dyn Fn() -> Option<Box<dyn MediaSource>> + Send + Sync>;
+
 /// Buffered byte source for reading local audio files or detached FD slices.
 pub struct FileByteSource {
     /// Buffered reader over the underlying OS file handle.
@@ -99,9 +102,7 @@ impl FileByteSource {
 
     /// Creates an offset-isolated `pread`-backed reopener sharing the same underlying OS FD.
     #[cfg(unix)]
-    pub fn try_make_pread_reopener(
-        &self,
-    ) -> Option<Arc<dyn Fn() -> Option<Box<dyn MediaSource>> + Send + Sync>> {
+    pub fn try_make_pread_reopener(&self) -> Option<MediaSourceReopener> {
         let cloned = match self.reader.get_ref().try_clone() {
             Ok(f) => f,
             Err(err) => {

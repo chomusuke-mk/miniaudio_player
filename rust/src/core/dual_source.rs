@@ -294,10 +294,12 @@ fn with_wasm_abort(
 ) -> ureq::RequestBuilder<ureq::typestate::WithoutBody> {
     #[cfg(target_arch = "wasm32")]
     {
-        return req.with_abort_flag(abort_flag.clone());
+        req.with_abort_flag(abort_flag.clone())
     }
     #[cfg(not(target_arch = "wasm32"))]
-    req
+    {
+        req
+    }
 }
 
 /// Reads a UTF-8 header `name` value from an HTTP response `res`.

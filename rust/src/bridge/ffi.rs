@@ -816,8 +816,10 @@ mod wasm_device_bridge {
 
     /// Snapshot cache of browser capture devices published by JS.
     static WEB_CAPTURE_DEVICES: OnceLock<Mutex<Vec<CachedWebDevice>>> = OnceLock::new();
+    /// Weak-reference list of Web capture hardware-watcher condition variables.
+    type WebDeviceTriggerList = Mutex<Vec<Weak<(Mutex<bool>, Condvar)>>>;
     /// Registered hardware-watcher condition variables woken when Web capture state changes.
-    static WEB_DEVICE_TRIGGERS: OnceLock<Mutex<Vec<Weak<(Mutex<bool>, Condvar)>>>> = OnceLock::new();
+    static WEB_DEVICE_TRIGGERS: OnceLock<WebDeviceTriggerList> = OnceLock::new();
     /// Queue of error messages reported by [`wasm_notify_web_capture_failed`].
     static FAILED_CAPTURE_MESSAGES: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
 

@@ -255,8 +255,12 @@ impl MusicManager {
                 self.inner.crossfade.current_gains()
             };
 
-            for i in 0..sample_count {
-                output[i] = self.scratch_deck_a[i] * gain_a + self.scratch_deck_b[i] * gain_b;
+            for ((out, &a), &b) in output[..sample_count]
+                .iter_mut()
+                .zip(&self.scratch_deck_a[..sample_count])
+                .zip(&self.scratch_deck_b[..sample_count])
+            {
+                *out = a * gain_a + b * gain_b;
             }
 
             // Expose the outgoing deck to standby scratch for CUE
