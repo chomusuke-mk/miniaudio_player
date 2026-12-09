@@ -192,10 +192,15 @@ window.__collectPageMetrics = function() {
     audioStats,
     pm,
     errors: window.__probe.errors,
+    decoyBootstrapLoaded: Boolean(window.__decoyBootstrapLoaded),
+    wasmScriptSrc: typeof window.__miniaudioWasmScriptSrc === 'string'
+      ? window.__miniaudioWasmScriptSrc
+      : null,
   };
 };
 </script>
 <script src="/harness.js"></script>
+<script src="/miniaudio_player/flutter_bootstrap_decoy.js"></script>
 </body>
 </html>
 `;
@@ -379,6 +384,16 @@ try {
     if (urlPath === '/harness.js') {
       return serveFile(req, res, harnessJsPath);
     }
+    if (urlPath === '/miniaudio_player/flutter_bootstrap_decoy.js') {
+      const decoyJs = 'window.__decoyBootstrapLoaded = true;\n';
+      res.writeHead(200, {
+        ...coopHeaders,
+        'Content-Type': 'application/javascript; charset=utf-8',
+        'Content-Length': Buffer.byteLength(decoyJs),
+      });
+      res.end(decoyJs);
+      return;
+    }
     if (urlPath.endsWith('/miniaudio_player.js')) {
       return serveFile(req, res, path.join(WASM_DIR, 'miniaudio_player.js'));
     }
@@ -557,6 +572,8 @@ try {
       backend: pageM.audioStats ? pageM.audioStats.backend : '-',
       crossOriginIsolated: pageM.audioStats ? pageM.audioStats.crossOriginIsolated : false,
       errors: pageM.errors || [],
+      decoyBootstrapLoaded: Boolean(pageM.decoyBootstrapLoaded),
+      wasmScriptSrc: pageM.wasmScriptSrc || null,
     };
   }
 
@@ -588,13 +605,19 @@ try {
         }
       } else if (text.startsWith('__BENCH_FINISHED__:')) {
         finishedResolve(text.slice('__BENCH_FINISHED__:'.length));
-      } else if (
-        text.includes('[WEB_BENCH]') ||
-        text.includes('ERROR') ||
-        text.includes('panic') ||
-        text.includes('Out of memory')
-      ) {
-        console.log('[CONSOLE]', text);
+      } else {
+        if (text.includes('[WASM_WORKER]')) {
+          pageExceptions.push(text);
+        }
+        if (
+          text.includes('[WASM_WORKER]') ||
+          text.includes('[WEB_BENCH]') ||
+          text.includes('ERROR') ||
+          text.includes('panic') ||
+          text.includes('Out of memory')
+        ) {
+          console.log('[CONSOLE]', text);
+        }
       }
     }
   });
@@ -660,6 +683,15 @@ try {
   assert(pageExceptions.length === 0, `Uncaught page exceptions: ${pageExceptions.join('; ')}`);
   assert(urSample2.errors.length === 0, `Window/promise errors: ${urSample2.errors.join('; ')}`);
   assert(urSample2.crossOriginIsolated === true, 'Expected crossOriginIsolated === true');
+  assert(
+    urSample2.decoyBootstrapLoaded === true,
+    'Expected decoy /miniaudio_player/flutter_bootstrap_decoy.js to execute on window',
+  );
+  assert(
+    typeof urSample2.wasmScriptSrc === 'string' &&
+      urSample2.wasmScriptSrc.endsWith('/miniaudio_player.js'),
+    `Expected window.__miniaudioWasmScriptSrc to end with /miniaudio_player.js, got: ${urSample2.wasmScriptSrc}`,
+  );
   assert(
     urSample2.blobLeak === sNew.blobLeak && sNew.blobLeak <= 6,
     `Per-cycle Blob URL leak detected: startup=${sNew.blobLeak}, end=${urSample2.blobLeak}`,

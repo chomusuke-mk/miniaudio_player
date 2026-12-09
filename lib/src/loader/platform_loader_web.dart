@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:js_interop';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
@@ -50,6 +51,7 @@ Future<ExternalLibrary?> resolvePlatformExternalLibrary({
     final jsPath = '$prefix$stem.js';
     if (await _isWasmJsServed(jsPath)) {
       MapLogger.debug('Loading WebAssembly bundle from prefix "$prefix".');
+      _publishWasmScriptSrc(jsPath);
       final library = await loadExternalLibrary(
         ExternalLibraryLoaderConfig(
           stem: stem,
@@ -99,6 +101,30 @@ Future<bool> _isWasmJsServed(String url) async {
     MapLogger.debug('WASM JS probe failed for "$url": $e');
     return false;
   }
+}
+
+/// Publishes the resolved absolute URL of [jsPath] to
+/// `globalThis.__miniaudioWasmScriptSrc` so Rust Web Workers `importScripts`
+/// the exact glue script rather than guessing via DOM `<script>` heuristics.
+void _publishWasmScriptSrc(String jsPath) {
+  final encodedPath = jsonEncode(jsPath);
+  _jsEval(
+    '''
+    (function() {
+      var rel = $encodedPath;
+      var resolved = rel;
+      try {
+        var base = (typeof document !== 'undefined' && document.baseURI)
+          || (typeof location !== 'undefined' ? location.href : '');
+        if (base && typeof URL !== 'undefined') {
+          resolved = new URL(rel, base).href;
+        }
+      } catch (_) {}
+      globalThis.__miniaudioWasmScriptSrc = resolved;
+    })();
+    '''
+        .toJS,
+  );
 }
 
 /// Registers the current isolate with [library] on native targets.

@@ -305,28 +305,58 @@ pub mod thread {
             .get_or_init(|| {
                 if let Ok(val) = js_sys::eval(
                     r#"(() => {
+                        const base = (typeof document !== 'undefined' && document.baseURI)
+                            || (typeof location !== 'undefined' ? location.href : '');
+                        const toAbsolute = (raw) => {
+                            if (!raw || typeof raw !== 'string') return '';
+                            if (typeof URL !== 'undefined' && base) {
+                                try {
+                                    return new URL(raw, base).href;
+                                } catch (_) {}
+                            }
+                            return raw;
+                        };
+                        const isGlueScriptUrl = (raw) => {
+                            if (!raw || typeof raw !== 'string') return false;
+                            try {
+                                const pathname = typeof URL !== 'undefined'
+                                    ? new URL(raw, base || 'https://example.invalid/').pathname
+                                    : raw.split(/[?#]/)[0];
+                                return /(?:^|\/)miniaudio_player\.js$/i.test(pathname);
+                            } catch (_) {
+                                return /(?:^|\/)miniaudio_player\.js(?:[?#]|$)/i.test(raw);
+                            }
+                        };
+                        if (typeof globalThis !== 'undefined'
+                            && typeof globalThis.__miniaudioWasmScriptSrc === 'string'
+                            && globalThis.__miniaudioWasmScriptSrc.length > 0) {
+                            return toAbsolute(globalThis.__miniaudioWasmScriptSrc);
+                        }
                         if (typeof document !== 'undefined') {
                             const scripts = document.getElementsByTagName('script');
                             for (let i = scripts.length - 1; i >= 0; i--) {
-                                if (scripts[i].src && scripts[i].src.indexOf('miniaudio_player') !== -1) {
-                                    return scripts[i].src;
+                                const candidate = scripts[i].src;
+                                if (candidate && isGlueScriptUrl(candidate)) {
+                                    return toAbsolute(candidate);
                                 }
                             }
                         }
                         try {
                             throw new Error();
                         } catch (e) {
-                            const m = e.stack && e.stack.match(/(?:\(|@)(https?:\/\/[^\s:)"]+\.js):\d+:\d+/);
-                            if (m) return m[1];
-                        }
-                        const rel = 'assets/packages/miniaudio_player/assets/web/miniaudio_player.js';
-                        if (typeof URL !== 'undefined') {
-                            const base = (typeof document !== 'undefined' && document.baseURI)
-                                || (typeof location !== 'undefined' ? location.href : '');
-                            if (base) {
-                                return new URL(rel, base).href;
+                            if (e && typeof e.stack === 'string') {
+                                const re = /(?:^|[\s(@])(https?:\/\/[^\s)"']+?\.js(?:\?[^\s:)"']*)?)(?=:\d+:\d+|[\s)]|$)/g;
+                                let match;
+                                while ((match = re.exec(e.stack)) !== null) {
+                                    if (isGlueScriptUrl(match[1])) {
+                                        return toAbsolute(match[1]);
+                                    }
+                                }
                             }
                         }
+                        const rel = 'assets/packages/miniaudio_player/assets/web/miniaudio_player.js';
+                        const abs = toAbsolute(rel);
+                        if (abs) return abs;
                         if (typeof location !== 'undefined' && location.origin) {
                             return location.origin + '/' + rel;
                         }
@@ -519,7 +549,8 @@ pub mod thread {
                             var pool = self.__miniaudioIdleWorkers;
                             var worker = pool.pop();
                             if (!worker) {
-                                var workerCode = "importScripts('" + src + "');\n" +
+                                var workerCode = "self.__miniaudioWasmScriptSrc = " + JSON.stringify(src) + ";\n" +
+                                    "importScripts(" + JSON.stringify(src) + ");\n" +
                                     "onmessage = function(e) {\n" +
                                     "  var d = e.data;\n" +
                                     "  var initP = wasm_bindgen({ module_or_path: d[0], memory: d[1], thread_stack_size: d[2] });\n" +
