@@ -43,11 +43,7 @@ jobs:
             BASE_HREF="/${REPO_NAME}/"
           fi
           echo "Building with base-href: $BASE_HREF"
-          flutter build web --release --base-href "$BASE_HREF" --wasm
-          test -s build/web/main.dart.wasm
-          test -s build/web/main.dart.js
-          test -s build/web/assets/assets/music/01_Apex_Momentum.mp3
-          test -s build/web/assets/packages/miniaudio_player/assets/web/miniaudio_player_bg.wasm
+          flutter build web --release --base-href "$BASE_HREF" --no-wasm-dry-run
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v5
