@@ -36,7 +36,10 @@ fn main() {
         println!("cargo:rustc-link-lib=pthread");
         println!("cargo:rustc-link-lib=m");
         println!("cargo:rustc-link-lib=dl");
-        println!("cargo:rustc-cdylib-link-arg=-Wl,-Bsymbolic-functions");
+        // Use `-Bsymbolic` rather than `-Bsymbolic-functions` so linking works with both
+        // GNU ld / lld and `zig cc` (`cargo-zigbuild`), which only accepts `-Bsymbolic`.
+        // Equivalent here because this cdylib only exports function symbols (no global data).
+        println!("cargo:rustc-cdylib-link-arg=-Wl,-Bsymbolic");
         println!("cargo:rustc-cdylib-link-arg=-Wl,-soname,libminiaudio_player.so");
     } else if target_os == "windows" {
         println!("cargo:rustc-link-lib=ole32");
