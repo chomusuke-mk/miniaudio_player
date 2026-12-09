@@ -14,11 +14,57 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: release-binaries-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
 jobs:
+  # ===========================================================================
+  # 0. Validate Release Metadata & Version Consistency
+  # ===========================================================================
+  validate:
+    runs-on: ubuntu-26.04
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      wasm_bindgen_version: ${{ steps.meta.outputs.wasm_bindgen_version }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: meta
+        name: Validate release tag, crate versions, and wasm-bindgen version
+        env:
+          RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          if ! printf '%s\n' "$RELEASE_TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$'; then
+            echo "Invalid release tag '$RELEASE_TAG': expected SemVer prefixed with 'v' (e.g. v4.0.0)."
+            exit 1
+          fi
+
+          PUBSPEC_VER=$(awk '/^version:[[:space:]]*/ { sub(/^version:[[:space:]]*/, ""); sub(/[[:space:]]*(#.*)?$/, ""); print; exit }' pubspec.yaml)
+          CARGO_VER=$(awk '/^\[package\]/{in_pkg=1; next} /^\[/{in_pkg=0} in_pkg && /^version[[:space:]]*=/{gsub(/^version[[:space:]]*=[[:space:]]*"|".*$/, ""); print; exit}' rust/Cargo.toml)
+          if [ "v${PUBSPEC_VER}" != "$RELEASE_TAG" ]; then
+            echo "Version mismatch: pubspec.yaml has '$PUBSPEC_VER', expected '${RELEASE_TAG#v}'."
+            exit 1
+          fi
+          if [ "v${CARGO_VER}" != "$RELEASE_TAG" ]; then
+            echo "Version mismatch: rust/Cargo.toml has '$CARGO_VER', expected '${RELEASE_TAG#v}'."
+            exit 1
+          fi
+
+          WASM_BINDGEN_VER=$(awk '$0 == "name = \"wasm-bindgen\"" { found=1; next } found && /^version = / { gsub(/^version = "|"$/, ""); print; exit }' rust/Cargo.lock)
+          if [ -z "$WASM_BINDGEN_VER" ]; then
+            echo "Failed to resolve wasm-bindgen version from rust/Cargo.lock."
+            exit 1
+          fi
+
+          echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+          echo "wasm_bindgen_version=$WASM_BINDGEN_VER" >> "$GITHUB_OUTPUT"
+          echo "Validated RELEASE_TAG=$RELEASE_TAG (wasm-bindgen=$WASM_BINDGEN_VER)"
+
   # ===========================================================================
   # 1. Linux (x86_64, aarch64, i686) — Built with cargo-zigbuild targeting glibc 2.17
   # ===========================================================================
   build-linux:
+    needs: [validate]
     strategy:
       fail-fast: false
       matrix:
@@ -32,7 +78,7 @@ jobs:
           - target: i686-unknown-linux-gnu
             zig_target: i686-unknown-linux-gnu.2.17
             elf_machine: 'Intel 80386'
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -42,18 +88,21 @@ jobs:
         with:
           workspaces: rust
           prefix-key: linux-${{ matrix.target }}
-      - uses: goto-bus-stop/setup-zig@v2
+      - uses: step-security/setup-zig@v2
         with:
           version: 0.13.0
-      - name: Install cargo-zigbuild
-        run: cargo install --locked cargo-zigbuild
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-zigbuild
       - name: Build ${{ matrix.target }} (glibc >= 2.17)
+        working-directory: rust
+        env:
+          TAG: ${{ needs.validate.outputs.tag }}
         run: |
-          cargo zigbuild --manifest-path rust/Cargo.toml --release --target ${{ matrix.zig_target }}
-          SO_PATH="rust/target/${{ matrix.target }}/release/libminiaudio_player.so"
-          readelf -h "$SO_PATH" | grep -F "Machine:" | grep -F "${{ matrix.elf_machine }}"
-          TAG="${{ github.event.inputs.tag || github.ref_name }}"
-          OUT_GZ="miniaudio_player-${TAG}-${{ matrix.target }}.so.gz"
+          cargo zigbuild --release --target "${{ matrix.zig_target }}"
+          SO_PATH="target/${{ matrix.target }}/release/libminiaudio_player.so"
+          LC_ALL=C readelf -h "$SO_PATH" | grep -F "Machine:" | grep -F "${{ matrix.elf_machine }}"
+          OUT_GZ="../miniaudio_player-${TAG}-${{ matrix.target }}.so.gz"
           gzip -9 -c "$SO_PATH" > "$OUT_GZ"
           ls -lh "$SO_PATH" "$OUT_GZ"
       - uses: actions/upload-artifact@v7
@@ -62,9 +111,10 @@ jobs:
           path: miniaudio_player-*.so.gz
 
   # ===========================================================================
-  # 2. Android (arm64-v8a, armeabi-v7a, x86_64, x86) — NDK r28 + 16 KB Page Alignment
+  # 2. Android (arm64-v8a, armeabi-v7a, x86_64, x86) — Android NDK + 16 KB Page Alignment
   # ===========================================================================
   build-android:
+    needs: [validate]
     strategy:
       fail-fast: false
       matrix:
@@ -85,7 +135,7 @@ jobs:
             abi: x86
             elf_machine: 'Intel 80386'
             require_16k: false
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -95,20 +145,32 @@ jobs:
         with:
           workspaces: rust
           prefix-key: android-${{ matrix.target }}
-      - name: Install cargo-ndk
-        run: cargo install --locked cargo-ndk
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
       - name: Build ${{ matrix.target }}
+        working-directory: rust
         env:
-          CARGO_ENCODED_RUSTFLAGS: "-Clink-arg=-Wl,-z,max-page-size=16384"
+          TAG: ${{ needs.validate.outputs.tag }}
         run: |
-          cargo ndk -t ${{ matrix.abi }} --platform 24 build --manifest-path rust/Cargo.toml --release
-          SO_PATH="rust/target/${{ matrix.target }}/release/libminiaudio_player.so"
-          readelf -h "$SO_PATH" | grep -F "Machine:" | grep -F "${{ matrix.elf_machine }}"
+          cargo ndk -t "${{ matrix.abi }}" --platform 24 build --release
+          SO_PATH="target/${{ matrix.target }}/release/libminiaudio_player.so"
+          LC_ALL=C readelf -h "$SO_PATH" | grep -F "Machine:" | grep -F "${{ matrix.elf_machine }}"
           if [ "${{ matrix.require_16k }}" = "true" ]; then
-            readelf -l "$SO_PATH" | grep -E "LOAD.*0x0+4000"
+            LOAD_ALIGNS=$(LC_ALL=C readelf -lW "$SO_PATH" | awk '$1 == "LOAD" { print $NF }')
+            if [ -z "$LOAD_ALIGNS" ]; then
+              echo "No LOAD program headers found in $SO_PATH"
+              exit 1
+            fi
+            for align in $LOAD_ALIGNS; do
+              align_dec=$((align))
+              if [ "$align_dec" -lt 16384 ] || [ $((align_dec % 16384)) -ne 0 ]; then
+                echo "Invalid 16 KB LOAD alignment in $SO_PATH: $align ($align_dec bytes)"
+                exit 1
+              fi
+            done
           fi
-          TAG="${{ github.event.inputs.tag || github.ref_name }}"
-          OUT_GZ="miniaudio_player-${TAG}-${{ matrix.target }}.so.gz"
+          OUT_GZ="../miniaudio_player-${TAG}-${{ matrix.target }}.so.gz"
           gzip -9 -c "$SO_PATH" > "$OUT_GZ"
           ls -lh "$SO_PATH" "$OUT_GZ"
       - uses: actions/upload-artifact@v7
@@ -120,21 +182,37 @@ jobs:
   # 3. Apple (macOS & iOS — arm64, x86_64, Simulator)
   # ===========================================================================
   build-apple:
+    needs: [validate]
     strategy:
       fail-fast: false
       matrix:
         include:
           - target: aarch64-apple-darwin
             lipo_arch: arm64
+            deploy_var: MACOSX_DEPLOYMENT_TARGET
+            deploy_ver: '11.0'
+            macho_platform: MACOS
           - target: x86_64-apple-darwin
             lipo_arch: x86_64
+            deploy_var: MACOSX_DEPLOYMENT_TARGET
+            deploy_ver: '11.0'
+            macho_platform: MACOS
           - target: aarch64-apple-ios
             lipo_arch: arm64
+            deploy_var: IPHONEOS_DEPLOYMENT_TARGET
+            deploy_ver: '12.0'
+            macho_platform: IOS
           - target: aarch64-apple-ios-sim
             lipo_arch: arm64
+            deploy_var: IPHONEOS_DEPLOYMENT_TARGET
+            deploy_ver: '12.0'
+            macho_platform: IOSSIMULATOR
           - target: x86_64-apple-ios
             lipo_arch: x86_64
-    runs-on: macos-14
+            deploy_var: IPHONEOS_DEPLOYMENT_TARGET
+            deploy_ver: '12.0'
+            macho_platform: IOSSIMULATOR
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -145,16 +223,18 @@ jobs:
           workspaces: rust
           prefix-key: apple-${{ matrix.target }}
       - name: Build ${{ matrix.target }}
+        working-directory: rust
         env:
-          MACOSX_DEPLOYMENT_TARGET: "11.0"
-          IPHONEOS_DEPLOYMENT_TARGET: "12.0"
+          TAG: ${{ needs.validate.outputs.tag }}
         run: |
-          cargo build --manifest-path rust/Cargo.toml --release --target ${{ matrix.target }}
-          DYLIB_PATH="rust/target/${{ matrix.target }}/release/libminiaudio_player.dylib"
+          unset MACOSX_DEPLOYMENT_TARGET IPHONEOS_DEPLOYMENT_TARGET TVOS_DEPLOYMENT_TARGET WATCHOS_DEPLOYMENT_TARGET
+          export ${{ matrix.deploy_var }}="${{ matrix.deploy_ver }}"
+          cargo build --release --target "${{ matrix.target }}"
+          DYLIB_PATH="target/${{ matrix.target }}/release/libminiaudio_player.dylib"
           lipo -info "$DYLIB_PATH" | grep -F "${{ matrix.lipo_arch }}"
           otool -D "$DYLIB_PATH" | grep -F "@rpath/libminiaudio_player.dylib"
-          TAG="${{ github.event.inputs.tag || github.ref_name }}"
-          OUT_GZ="miniaudio_player-${TAG}-${{ matrix.target }}.dylib.gz"
+          vtool -show-build "$DYLIB_PATH" | grep -Eq "^[[:space:]]*platform[[:space:]]+${{ matrix.macho_platform }}[[:space:]]*$"
+          OUT_GZ="../miniaudio_player-${TAG}-${{ matrix.target }}.dylib.gz"
           gzip -9 -c "$DYLIB_PATH" > "$OUT_GZ"
           ls -lh "$DYLIB_PATH" "$OUT_GZ"
       - uses: actions/upload-artifact@v7
@@ -166,6 +246,7 @@ jobs:
   # 4. Windows (x86_64, aarch64, i686 MSVC)
   # ===========================================================================
   build-windows:
+    needs: [validate]
     strategy:
       fail-fast: false
       matrix:
@@ -180,7 +261,7 @@ jobs:
             pe_machine: '0xAA64'
           - target: i686-pc-windows-msvc
             runner: windows-latest
-            msvc_arch: x86
+            msvc_arch: amd64_x86
             pe_machine: '0x014C'
     runs-on: ${{ matrix.runner }}
     steps:
@@ -188,7 +269,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
-      - uses: ilammy/msvc-dev-cmd@v1
+      - uses: TheMrMilchmann/setup-msvc-dev@v4
         with:
           arch: ${{ matrix.msvc_arch }}
       - uses: Swatinem/rust-cache@v2
@@ -197,11 +278,14 @@ jobs:
           prefix-key: windows-${{ matrix.target }}
       - name: Build ${{ matrix.target }}
         shell: pwsh
+        working-directory: rust
+        env:
+          TAG: ${{ needs.validate.outputs.tag }}
         run: |
-          cargo build --manifest-path rust/Cargo.toml --release --target "${{ matrix.target }}"
+          cargo build --release --target "${{ matrix.target }}"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-          $dllPath = "rust/target/${{ matrix.target }}/release/miniaudio_player.dll"
+          $dllPath = (Resolve-Path "target/${{ matrix.target }}/release/miniaudio_player.dll").Path
           $bytes = [System.IO.File]::ReadAllBytes($dllPath)
           if ($bytes[0] -ne 0x4D -or $bytes[1] -ne 0x5A) {
             throw "Invalid DOS header in $dllPath"
@@ -217,8 +301,8 @@ jobs:
             throw ("PE Machine mismatch: expected 0x{0:X4}, got 0x{1:X4}" -f $expected, $machine)
           }
 
-          $tag = "${{ github.event.inputs.tag || github.ref_name }}"
-          $outGz = "miniaudio_player-$tag-${{ matrix.target }}.dll.gz"
+          $repoRoot = (Resolve-Path "..").Path
+          $outGz = Join-Path $repoRoot "miniaudio_player-$env:TAG-${{ matrix.target }}.dll.gz"
           $inStream = [System.IO.File]::OpenRead($dllPath)
           $outStream = [System.IO.File]::Create($outGz)
           try {
@@ -242,12 +326,18 @@ jobs:
           path: miniaudio_player-*.dll.gz
 
   # ===========================================================================
-  # 5. WebAssembly (wasm32 multi-thread with atomics + SharedArrayBuffer)
+  # 5. WebAssembly Verification (wasm32 multi-thread with atomics + SharedArrayBuffer)
   # ===========================================================================
   build-web:
-    runs-on: ubuntu-22.04
+    name: Verify WebAssembly Build (wasm32)
+    needs: [validate]
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v7
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
       - uses: dtolnay/rust-toolchain@nightly
         with:
           targets: wasm32-unknown-unknown
@@ -256,52 +346,38 @@ jobs:
         with:
           workspaces: rust
           prefix-key: web-wasm
-      - name: Install wasm-bindgen-cli & wasm-pack
-        run: |
-          cargo install --locked wasm-bindgen-cli --version 0.2.130
-          cargo install --locked wasm-pack
-      - name: Build multi-threaded Web WASM
-        env:
-          CARGO_PROFILE_RELEASE_STRIP: none
-          RUSTFLAGS: >-
-            -C target-feature=+atomics,+bulk-memory,+mutable-globals
-            -C link-args=--shared-memory
-            -C link-args=--max-memory=1073741824
-            -C link-args=--import-memory
-            -C link-args=--export=__heap_base
-            -C link-args=--export=__wasm_init_tls
-            -C link-args=--export=__tls_size
-            -C link-args=--export=__tls_align
-            -C link-args=--export=__tls_base
-        run: |
-          mkdir -p build/web_wasm/pkg dist_web
-          wasm-pack build -t no-modules -d "$PWD/build/web_wasm/pkg" --no-typescript --out-name miniaudio_player rust -- -Z build-std=std,panic_abort
-          grep -F "SharedArrayBuffer" build/web_wasm/pkg/miniaudio_player.js || grep -F "shared:true" build/web_wasm/pkg/miniaudio_player.js
-          cp build/web_wasm/pkg/miniaudio_player.js dist_web/miniaudio_player.js
-          cp build/web_wasm/pkg/miniaudio_player_bg.wasm dist_web/miniaudio_player_bg.wasm
-          sha256sum dist_web/miniaudio_player.js dist_web/miniaudio_player_bg.wasm assets/web/miniaudio_player.js assets/web/miniaudio_player_bg.wasm
-      - uses: actions/upload-artifact@v7
+      - uses: taiki-e/install-action@v2
         with:
-          name: binary-wasm32-unknown-unknown
-          path: |
-            dist_web/miniaudio_player.js
-            dist_web/miniaudio_player_bg.wasm
+          tool: |
+            wasm-bindgen@${{ needs.validate.outputs.wasm_bindgen_version }}
+            wasm-pack
+      - name: Verify multi-threaded Web WASM via tool/build_web_wasm.dart
+        run: |
+          wasm-bindgen --version
+          wasm-pack --version
+          flutter pub get
+          dart tool/build_web_wasm.dart
+          test -s assets/web/miniaudio_player.js
+          test -s assets/web/miniaudio_player_bg.wasm
+          grep -F "SharedArrayBuffer" assets/web/miniaudio_player.js || grep -F "shared:true" assets/web/miniaudio_player.js
+          ls -lh assets/web/miniaudio_player.js assets/web/miniaudio_player_bg.wasm
 
   # ===========================================================================
   # 6. Checksum Generation & GitHub Release Publication
   # ===========================================================================
   publish-release:
-    needs: [build-linux, build-android, build-apple, build-windows, build-web]
-    runs-on: ubuntu-22.04
+    needs: [validate, build-linux, build-android, build-apple, build-windows, build-web]
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
       - name: Verify artifact completeness & generate checksums.sha256
+        env:
+          TAG: ${{ needs.validate.outputs.tag }}
         run: |
           cd dist
-          TAG="${{ github.event.inputs.tag || github.ref_name }}"
           for expected in \
             "miniaudio_player-${TAG}-aarch64-linux-android.so.gz" \
             "miniaudio_player-${TAG}-armv7-linux-androideabi.so.gz" \
@@ -317,24 +393,25 @@ jobs:
             "miniaudio_player-${TAG}-i686-unknown-linux-gnu.so.gz" \
             "miniaudio_player-${TAG}-x86_64-pc-windows-msvc.dll.gz" \
             "miniaudio_player-${TAG}-aarch64-pc-windows-msvc.dll.gz" \
-            "miniaudio_player-${TAG}-i686-pc-windows-msvc.dll.gz" \
-            "miniaudio_player.js" \
-            "miniaudio_player_bg.wasm"
+            "miniaudio_player-${TAG}-i686-pc-windows-msvc.dll.gz"
           do
             if [ ! -s "$expected" ]; then
               echo "Missing or empty release artifact: $expected"
               exit 1
             fi
           done
-          sha256sum miniaudio_player-*.gz miniaudio_player.js miniaudio_player_bg.wasm > checksums.sha256
+          GZ_COUNT=$(find . -maxdepth 1 -name 'miniaudio_player-*.gz' | wc -l)
+          if [ "$GZ_COUNT" -ne 15 ]; then
+            echo "Expected 15 native .gz release artifacts, found $GZ_COUNT"
+            exit 1
+          fi
+          LC_ALL=C sha256sum miniaudio_player-*.gz > checksums.sha256
           cat checksums.sha256
       - name: Publish to GitHub Release
         uses: softprops/action-gh-release@v3
         with:
-          tag_name: ${{ github.event.inputs.tag || github.ref_name }}
+          tag_name: ${{ needs.validate.outputs.tag }}
           files: |
             dist/miniaudio_player-*.gz
-            dist/miniaudio_player.js
-            dist/miniaudio_player_bg.wasm
             dist/checksums.sha256
           generate_release_notes: true

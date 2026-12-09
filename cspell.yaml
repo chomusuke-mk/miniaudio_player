@@ -307,6 +307,7 @@ words:
   - granpos
   - granulepos
   - granuleval
+  - gsub
   - hadamard
   - Hadamard
   - Hammerton
@@ -353,6 +354,7 @@ words:
   - Intercepción
   - interprocedural
   - interruptible
+  - IOSSIMULATOR
   - iovecin
   - ipart
   - iphoneos
@@ -461,6 +463,7 @@ words:
   - microtask
   - midfi
   - Mikhaylov
+  - Milchmann
   - miniaudio
   - minimp
   - miscapture
@@ -750,6 +753,7 @@ words:
   - syscalls
   - SYSCALLS
   - tagncompare
+  - taiki
   - tapset
   - tbuf
   - TDAC
@@ -774,6 +778,7 @@ words:
   - trylock
   - Trylocks
   - tvbr
+  - TVOS
   - TWID
   - TXXX
   - typedef
@@ -831,11 +836,13 @@ words:
   - vorbisfile
   - VSHR
   - vsize
+  - vtool
   - wakeup
   - Wakeup
   - wakeups
   - wasapi
   - WASAPI
+  - WATCHOS
   - WAVEHDR
   - wavicle
   - wavpack
