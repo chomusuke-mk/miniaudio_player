@@ -23,7 +23,6 @@ jobs:
       tag: ${{ steps.meta.outputs.tag }}
       version: ${{ steps.meta.outputs.version }}
       target_branch: ${{ steps.meta.outputs.target_branch }}
-      wasm_bindgen_version: ${{ steps.meta.outputs.wasm_bindgen_version }}
     steps:
       - uses: actions/checkout@v7
       - id: meta
@@ -56,19 +55,12 @@ jobs:
             TARGET_BRANCH="$DEFAULT_BRANCH"
           fi
 
-          WASM_BINDGEN_VER=$(awk '$0 == "name = \"wasm-bindgen\"" { found=1; next } found && /^version = / { gsub(/^version = "|"$/, ""); print; exit }' rust/Cargo.lock)
-          if [ -z "$WASM_BINDGEN_VER" ]; then
-            echo "Failed to resolve wasm-bindgen version from rust/Cargo.lock."
-            exit 1
-          fi
-
           {
             echo "tag=$RELEASE_TAG"
             echo "version=$PUBSPEC_VER"
             echo "target_branch=$TARGET_BRANCH"
-            echo "wasm_bindgen_version=$WASM_BINDGEN_VER"
           } >> "$GITHUB_OUTPUT"
-          echo "Validated RELEASE_TAG=$RELEASE_TAG (version=$PUBSPEC_VER, branch=$TARGET_BRANCH, wasm-bindgen=$WASM_BINDGEN_VER)"
+          echo "Validated RELEASE_TAG=$RELEASE_TAG (version=$PUBSPEC_VER, branch=$TARGET_BRANCH)"
 
   # ===========================================================================
   # 1. Linux (x86_64, aarch64, i686) — Built with cargo-zigbuild targeting glibc 2.17
@@ -352,6 +344,19 @@ jobs:
         with:
           targets: wasm32-unknown-unknown
           components: rust-src
+      - id: resolve_wasm_bindgen
+        name: Resolve wasm-bindgen version from Cargo dependency graph
+        run: |
+          if [ ! -f rust/Cargo.lock ]; then
+            cargo generate-lockfile --manifest-path rust/Cargo.toml
+          fi
+          WASM_BINDGEN_VER=$(awk '$0 == "name = \"wasm-bindgen\"" { found=1; next } found && /^version = / { gsub(/^version = "|"$/, ""); print; exit }' rust/Cargo.lock)
+          if [ -z "$WASM_BINDGEN_VER" ]; then
+            echo "Failed to resolve wasm-bindgen version from rust/Cargo.lock."
+            exit 1
+          fi
+          echo "version=$WASM_BINDGEN_VER" >> "$GITHUB_OUTPUT"
+          echo "Resolved wasm-bindgen=$WASM_BINDGEN_VER"
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
@@ -359,7 +364,7 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: |
-            wasm-bindgen@${{ needs.validate.outputs.wasm_bindgen_version }}
+            wasm-bindgen@${{ steps.resolve_wasm_bindgen.outputs.version }}
             wasm-pack
       - name: Verify multi-threaded Web WASM via tool/build_web_wasm.dart
         run: |
