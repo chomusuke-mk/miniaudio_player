@@ -4278,9 +4278,19 @@ impl StreamSession {
                     if !discovered_anchors.is_empty() {
                         write_unpoisoned(&self.byte_time_map).merge_anchors(std::mem::take(&mut discovered_anchors));
                     }
-                    override_end = Some(
-                        read_unpoisoned(&self.byte_time_map).byte_to_ms(safe_end_byte, false),
-                    );
+                    let map = read_unpoisoned(&self.byte_time_map);
+                    let byte_safe_end = map.byte_to_ms(safe_end_byte, false);
+                    let full_end = map.byte_to_ms(r_end, false);
+                    let cur_start =
+                        override_start.unwrap_or_else(|| map.byte_to_ms(r_start, true));
+                    let time_safe_end = if full_end.saturating_sub(cur_start) > 1_500 {
+                        full_end.saturating_sub(600).max(cur_start)
+                    } else if full_end.saturating_sub(cur_start) > 800 {
+                        full_end.saturating_sub(250).max(cur_start)
+                    } else {
+                        full_end
+                    };
+                    override_end = Some(byte_safe_end.min(time_safe_end));
                 }
             }
         }

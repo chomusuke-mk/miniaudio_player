@@ -3796,11 +3796,15 @@ impl DecoderWorker {
                         .min(win_start.saturating_sub(96 * 1024))
                         .max(first_cluster);
                 } else if last_c.1 < target_seek {
+                    let scanned_end = win_start.saturating_add(got as u64);
+                    let min_next = scanned_end
+                        .max(last_c.0)
+                        .saturating_add(64 * 1024);
                     let est = session
                         .estimate_byte_for_ms(target_seek)
-                        .unwrap_or_else(|| last_c.0.saturating_add(64 * 1024));
+                        .unwrap_or(min_next);
                     guess = est
-                        .max(last_c.0.saturating_add(64 * 1024))
+                        .max(min_next)
                         .min(audio_end.saturating_sub(64));
                 } else {
                     break;
@@ -3849,6 +3853,9 @@ impl DecoderWorker {
         }
 
         let (cl_off, cl_ms) = best?;
+        if session.supports_range() && target_seek.saturating_sub(cl_ms) > 15_000 {
+            return None;
+        }
         let (cur_r_start, cur_r_end, _) = session.body_metrics();
         let cur_est = session.estimate_byte_for_ms(target_seek);
         let in_ram = cl_off >= cur_r_start
@@ -7340,25 +7347,37 @@ impl StreamingDeck {
                         let end_inc = offset
                             .saturating_add((len as u64).saturating_sub(1))
                             .min(max_end);
-                        match fetch_range_bytes_status(
-                            &range_agent,
-                            &range_url,
-                            range_headers.as_deref(),
-                            offset as i64,
-                            end_inc as i64,
-                            Some(&fetcher_abort),
-                        ) {
-                            Ok(bytes) => Some(bytes),
-                            Err(RangeFetchError::CorsRangeBlocked) => {
-                                supports_range_flag.store(false, Ordering::Release);
-                                None
+                        for attempt in 0..2 {
+                            match fetch_range_bytes_status(
+                                &range_agent,
+                                &range_url,
+                                range_headers.as_deref(),
+                                offset as i64,
+                                end_inc as i64,
+                                Some(&fetcher_abort),
+                            ) {
+                                Ok(bytes) => return Some(bytes),
+                                Err(RangeFetchError::CorsRangeBlocked) => {
+                                    supports_range_flag.store(false, Ordering::Release);
+                                    return None;
+                                }
+                                Err(RangeFetchError::Status(status)) if status != 416 => {
+                                    supports_range_flag.store(false, Ordering::Release);
+                                    return None;
+                                }
+                                Err(_) => {
+                                    if attempt == 0
+                                        && !fetcher_abort.load(Ordering::Acquire)
+                                        && fetcher_dec_running.load(Ordering::Acquire)
+                                    {
+                                        thread::sleep(Duration::from_millis(25));
+                                        continue;
+                                    }
+                                    return None;
+                                }
                             }
-                            Err(RangeFetchError::Status(status)) if status != 416 => {
-                                supports_range_flag.store(false, Ordering::Release);
-                                None
-                            }
-                            Err(_) => None,
                         }
+                        None
                     });
                     session.set_probe_fetcher(Some(fetcher));
                     if let Some((raw_bytes, raw_off)) = raw_tail_for_probe_cache {
@@ -8648,9 +8667,16 @@ impl StreamingDeck {
             return;
         }
 
-        // Enqueue seek before flushing renderer and wait for any in-flight `rtrb`
-        // producer write to complete so stale pre-seek samples never leak into post-seek output.
-        let gen = self.enqueue_seek(position_ms);
+        // Claim `seek_request_ms` first to block `try_drain_pending` / `AudioRenderer` and
+        // supersede any prior seek, bump `flush_generation` before publishing `seek_packed` so
+        // `DecoderWorker` never primes post-seek PCM before the ring flush is recorded.
+        let clamped = (position_ms.max(0) as u64) & 0xFF_FFFF_FFFF;
+        let mut gen = self.seek_counter.fetch_add(1, Ordering::AcqRel) & 0xFF_FFFF;
+        if gen == 0 {
+            gen = (self.seek_counter.fetch_add(1, Ordering::AcqRel) & 0xFF_FFFF).max(1);
+        }
+        let packed = (gen << 40) | clamped;
+        self.seek_request_ms.store(gen as i64, Ordering::SeqCst);
         if let Ok(sess_guard) = self.stream_session.read() {
             if let Some(ref session) = *sess_guard {
                 session.publish_seek_gen(gen);
@@ -8659,8 +8685,9 @@ impl StreamingDeck {
         self.wait_rtrb_push_idle();
         self.decoder_eof.store(false, Ordering::Relaxed);
         self.track_exhausted.store(false, Ordering::Release);
-        self.flush_generation.fetch_add(1, Ordering::Release);
+        self.flush_generation.fetch_add(1, Ordering::SeqCst);
         self.acknowledge_renderer_flush();
+        self.seek_packed.store(packed, Ordering::SeqCst);
 
         self.position_ms.store(position_ms, Ordering::Relaxed);
         let dev_sr = self.device_sample_rate.load(Ordering::Relaxed).max(8000) as i64;
@@ -8675,7 +8702,10 @@ impl StreamingDeck {
         self.telemetry
             .post_event(EventType::Position, MapEventData { position_ms });
 
-        let (_, cvar) = &*self.decoder_wake;
+        let (lock, cvar) = &*self.decoder_wake;
+        let mut woke = lock_unpoisoned(lock);
+        *woke = true;
+        drop(woke);
         cvar.notify_all();
     }
 

@@ -291,10 +291,11 @@ mod platform {
 #[cfg(target_os = "windows")]
 mod windows_impl {
     use super::{ThreadPriority, ThreadPriorityGuard};
+    use std::ffi::c_char;
     use std::marker::PhantomData;
 
     type FarProc = Option<unsafe extern "system" fn() -> isize>;
-    type AvSetMmFn = unsafe extern "system" fn(*const u8, *mut u32) -> isize;
+    type AvSetMmFn = unsafe extern "system" fn(*const c_char, *mut u32) -> isize;
     type AvRevertMmFn = unsafe extern "system" fn(isize) -> i32;
 
     const THREAD_PRIORITY_LOWEST: i32 = -2;
@@ -308,8 +309,8 @@ mod windows_impl {
     extern "system" {
         fn GetCurrentThread() -> isize;
         fn SetThreadPriority(hthread: isize, npriority: i32) -> i32;
-        fn LoadLibraryA(lplibfilename: *const u8) -> isize;
-        fn GetProcAddress(hmodule: isize, lpprocname: *const u8) -> FarProc;
+        fn LoadLibraryA(lplibfilename: *const c_char) -> isize;
+        fn GetProcAddress(hmodule: isize, lpprocname: *const c_char) -> FarProc;
         fn FreeLibrary(hlibmodule: isize) -> i32;
     }
 
@@ -333,13 +334,13 @@ mod windows_impl {
     }
 
     fn try_register_mmcss(thread_name: &str) -> Option<ThreadPriorityGuard> {
-        let module = unsafe { LoadLibraryA(b"avrt.dll\0".as_ptr()) };
+        let module = unsafe { LoadLibraryA(c"avrt.dll".as_ptr()) };
         if module == 0 {
             return None;
         }
-        let set_proc = unsafe { GetProcAddress(module, b"AvSetMmThreadCharacteristicsA\0".as_ptr()) };
+        let set_proc = unsafe { GetProcAddress(module, c"AvSetMmThreadCharacteristicsA".as_ptr()) };
         let revert_proc =
-            unsafe { GetProcAddress(module, b"AvRevertMmThreadCharacteristics\0".as_ptr()) };
+            unsafe { GetProcAddress(module, c"AvRevertMmThreadCharacteristics".as_ptr()) };
         let (Some(set_fn_raw), Some(revert_fn_raw)) = (set_proc, revert_proc) else {
             unsafe {
                 FreeLibrary(module);
@@ -350,7 +351,7 @@ mod windows_impl {
         let revert_fn: AvRevertMmFn = unsafe { std::mem::transmute(revert_fn_raw) };
 
         let mut task_index: u32 = 0;
-        let handle = unsafe { set_fn(b"Pro Audio\0".as_ptr(), &mut task_index) };
+        let handle = unsafe { set_fn(c"Pro Audio".as_ptr(), &mut task_index) };
         if handle == 0 {
             unsafe {
                 FreeLibrary(module);
