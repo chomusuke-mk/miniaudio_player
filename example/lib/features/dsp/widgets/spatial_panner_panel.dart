@@ -164,7 +164,10 @@ class SpatialPannerPanel extends StatelessWidget {
         children: [
           Center(
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: maxStageExtent),
+              constraints: const BoxConstraints(
+                maxWidth: maxStageExtent,
+                maxHeight: maxStageExtent,
+              ),
               child: AspectRatio(
                 aspectRatio: 1.0,
                 child: Builder(
