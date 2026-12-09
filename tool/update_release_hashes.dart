@@ -1,17 +1,16 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:path/path.dart' as p;
-
 /// Updates `_embeddedReleaseHashes` in `hook/build.dart` from a `checksums.sha256`
 /// file produced by the GitHub Actions release matrix.
 ///
 /// Usage:
-///   `dart run tool/update_release_hashes.dart <path-to-checksums.sha256>`
+///   `dart tool/update_release_hashes.dart <path-to-checksums.sha256> [path-to-hook-build.dart]`
 void main(List<String> args) {
   if (args.isEmpty) {
     stderr.writeln(
-      'Usage: dart run tool/update_release_hashes.dart <path-to-checksums.sha256>',
+      'Usage: dart tool/update_release_hashes.dart '
+      '<path-to-checksums.sha256> [path-to-hook-build.dart]',
     );
     exit(64);
   }
@@ -41,9 +40,11 @@ void main(List<String> args) {
     exit(65);
   }
 
-  final hookFile = File(p.join('hook', 'build.dart'));
+  final hookFile = args.length > 1
+      ? File(args[1])
+      : File.fromUri(Uri.directory('hook').resolve('build.dart'));
   if (!hookFile.existsSync()) {
-    stderr.writeln('Error: hook/build.dart not found.');
+    stderr.writeln('Error: ${hookFile.path} not found.');
     exit(66);
   }
 
@@ -62,7 +63,7 @@ void main(List<String> args) {
   );
   if (!pattern.hasMatch(content)) {
     stderr.writeln(
-      'Error: Could not find _embeddedReleaseHashes declaration in hook/build.dart.',
+      'Error: Could not find _embeddedReleaseHashes declaration in ${hookFile.path}.',
     );
     exit(65);
   }
@@ -70,6 +71,6 @@ void main(List<String> args) {
 
   hookFile.writeAsStringSync(updated);
   stdout.writeln(
-    'Updated hook/build.dart with ${entries.length} embedded SHA-256 release hashes.',
+    'Updated ${hookFile.path} with ${entries.length} embedded SHA-256 release hashes.',
   );
 }

@@ -5,17 +5,12 @@ on:
     tags:
       - 'v*'
   workflow_dispatch:
-    inputs:
-      tag:
-        description: 'Release tag (e.g. v4.0.0)'
-        required: true
-        type: string
 
 permissions:
   contents: write
 
 concurrency:
-  group: release-binaries-${{ github.event.inputs.tag || github.ref_name }}
+  group: release-binaries-${{ github.ref_name }}
   cancel-in-progress: false
 
 jobs:
@@ -26,28 +21,39 @@ jobs:
     runs-on: ubuntu-26.04
     outputs:
       tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      target_branch: ${{ steps.meta.outputs.target_branch }}
       wasm_bindgen_version: ${{ steps.meta.outputs.wasm_bindgen_version }}
     steps:
       - uses: actions/checkout@v7
       - id: meta
-        name: Validate release tag, crate versions, and wasm-bindgen version
+        name: Resolve release version from pubspec.yaml and validate consistency
         env:
-          RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch || 'main' }}
         run: |
-          if ! printf '%s\n' "$RELEASE_TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$'; then
-            echo "Invalid release tag '$RELEASE_TAG': expected SemVer prefixed with 'v' (e.g. v4.0.0)."
+          PUBSPEC_VER=$(awk '/^version:[[:space:]]*/ { sub(/^version:[[:space:]]*/, ""); sub(/[[:space:]]*(#.*)?$/, ""); print; exit }' pubspec.yaml)
+          if ! printf '%s\n' "$PUBSPEC_VER" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$'; then
+            echo "Invalid version in pubspec.yaml '$PUBSPEC_VER': expected SemVer (e.g. 4.0.0)."
             exit 1
           fi
 
-          PUBSPEC_VER=$(awk '/^version:[[:space:]]*/ { sub(/^version:[[:space:]]*/, ""); sub(/[[:space:]]*(#.*)?$/, ""); print; exit }' pubspec.yaml)
-          CARGO_VER=$(awk '/^\[package\]/{in_pkg=1; next} /^\[/{in_pkg=0} in_pkg && /^version[[:space:]]*=/{gsub(/^version[[:space:]]*=[[:space:]]*"|".*$/, ""); print; exit}' rust/Cargo.toml)
-          if [ "v${PUBSPEC_VER}" != "$RELEASE_TAG" ]; then
-            echo "Version mismatch: pubspec.yaml has '$PUBSPEC_VER', expected '${RELEASE_TAG#v}'."
+          RELEASE_TAG="v${PUBSPEC_VER}"
+
+          if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "$GITHUB_REF_NAME" != "$RELEASE_TAG" ]; then
+            echo "Git tag mismatch: pushed tag is '$GITHUB_REF_NAME', but pubspec.yaml expects '$RELEASE_TAG'."
             exit 1
           fi
-          if [ "v${CARGO_VER}" != "$RELEASE_TAG" ]; then
-            echo "Version mismatch: rust/Cargo.toml has '$CARGO_VER', expected '${RELEASE_TAG#v}'."
+
+          CARGO_VER=$(awk '/^\[package\]/{in_pkg=1; next} /^\[/{in_pkg=0} in_pkg && /^version[[:space:]]*=/{gsub(/^version[[:space:]]*=[[:space:]]*"|".*$/, ""); print; exit}' rust/Cargo.toml)
+          if [ "$CARGO_VER" != "$PUBSPEC_VER" ]; then
+            echo "Version mismatch: rust/Cargo.toml has '$CARGO_VER', expected '$PUBSPEC_VER' from pubspec.yaml."
             exit 1
+          fi
+
+          if [ "$GITHUB_REF_TYPE" = "branch" ]; then
+            TARGET_BRANCH="$GITHUB_REF_NAME"
+          else
+            TARGET_BRANCH="$DEFAULT_BRANCH"
           fi
 
           WASM_BINDGEN_VER=$(awk '$0 == "name = \"wasm-bindgen\"" { found=1; next } found && /^version = / { gsub(/^version = "|"$/, ""); print; exit }' rust/Cargo.lock)
@@ -56,9 +62,13 @@ jobs:
             exit 1
           fi
 
-          echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
-          echo "wasm_bindgen_version=$WASM_BINDGEN_VER" >> "$GITHUB_OUTPUT"
-          echo "Validated RELEASE_TAG=$RELEASE_TAG (wasm-bindgen=$WASM_BINDGEN_VER)"
+          {
+            echo "tag=$RELEASE_TAG"
+            echo "version=$PUBSPEC_VER"
+            echo "target_branch=$TARGET_BRANCH"
+            echo "wasm_bindgen_version=$WASM_BINDGEN_VER"
+          } >> "$GITHUB_OUTPUT"
+          echo "Validated RELEASE_TAG=$RELEASE_TAG (version=$PUBSPEC_VER, branch=$TARGET_BRANCH, wasm-bindgen=$WASM_BINDGEN_VER)"
 
   # ===========================================================================
   # 1. Linux (x86_64, aarch64, i686) — Built with cargo-zigbuild targeting glibc 2.17
@@ -363,21 +373,29 @@ jobs:
           ls -lh assets/web/miniaudio_player.js assets/web/miniaudio_player_bg.wasm
 
   # ===========================================================================
-  # 6. Checksum Generation & GitHub Release Publication
+  # 6. Checksum Generation, hook/build.dart Sync & GitHub Release Publication
   # ===========================================================================
   publish-release:
     needs: [validate, build-linux, build-android, build-apple, build-windows, build-web]
     runs-on: ubuntu-26.04
     steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.validate.outputs.target_branch }}
+          fetch-depth: 0
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: stable
       - uses: actions/download-artifact@v8
         with:
-          path: dist
+          path: ${{ runner.temp }}/dist
           merge-multiple: true
       - name: Verify artifact completeness & generate checksums.sha256
         env:
           TAG: ${{ needs.validate.outputs.tag }}
+          DIST_DIR: ${{ runner.temp }}/dist
         run: |
-          cd dist
+          cd "$DIST_DIR"
           for expected in \
             "miniaudio_player-${TAG}-aarch64-linux-android.so.gz" \
             "miniaudio_player-${TAG}-armv7-linux-androideabi.so.gz" \
@@ -407,11 +425,41 @@ jobs:
           fi
           LC_ALL=C sha256sum miniaudio_player-*.gz > checksums.sha256
           cat checksums.sha256
+      - id: update_hashes
+        name: Update embedded SHA-256 hashes in hook/build.dart
+        env:
+          TAG: ${{ needs.validate.outputs.tag }}
+          EXPECTED_VERSION: ${{ needs.validate.outputs.version }}
+          TARGET_BRANCH: ${{ needs.validate.outputs.target_branch }}
+          DIST_DIR: ${{ runner.temp }}/dist
+        run: |
+          BRANCH_PUBSPEC_VER=$(awk '/^version:[[:space:]]*/ { sub(/^version:[[:space:]]*/, ""); sub(/[[:space:]]*(#.*)?$/, ""); print; exit }' pubspec.yaml)
+          if [ "$BRANCH_PUBSPEC_VER" != "$EXPECTED_VERSION" ]; then
+            echo "Skipping embedded hash update: branch '$TARGET_BRANCH' is at '$BRANCH_PUBSPEC_VER', whereas release is '$EXPECTED_VERSION'."
+            echo "commit_sha=${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          dart tool/update_release_hashes.dart "${DIST_DIR}/checksums.sha256"
+          if git diff --quiet -- hook/build.dart; then
+            echo "Embedded hashes in hook/build.dart are already up to date for ${TAG}."
+            echo "commit_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add hook/build.dart
+          git commit -m "chore(release): update embedded SHA-256 hashes for ${TAG}"
+          git pull --rebase origin "$TARGET_BRANCH"
+          git push origin "HEAD:${TARGET_BRANCH}"
+          echo "commit_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - name: Publish to GitHub Release
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ needs.validate.outputs.tag }}
+          target_commitish: ${{ github.ref_type != 'tag' && steps.update_hashes.outputs.commit_sha || '' }}
           files: |
-            dist/miniaudio_player-*.gz
-            dist/checksums.sha256
+            ${{ runner.temp }}/dist/miniaudio_player-*.gz
+            ${{ runner.temp }}/dist/checksums.sha256
           generate_release_notes: true

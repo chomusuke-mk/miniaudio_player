@@ -674,7 +674,7 @@ void main() {
 
         final fakePkgRoot = Directory('${tmp.path}/pub_pkg')..createSync();
         File('${fakePkgRoot.path}/pubspec.yaml')
-            .writeAsStringSync('name: miniaudio_player\nversion: 4.0.0\n');
+            .writeAsStringSync('name: miniaudio_player\nversion: 0.0.0-test\n');
 
         final targets = <({
           OS os,
@@ -706,7 +706,7 @@ void main() {
           final libName = target.os.dylibFileName('miniaudio_player');
           final archive = prebuiltArchiveName(
             packageName: 'miniaudio_player',
-            version: '4.0.0',
+            version: '0.0.0-test',
             rustTriple: triple,
             libFileName: libName,
           );
@@ -716,9 +716,9 @@ void main() {
         }
 
         // Also prepare a validly-hashed WRONG-arch binary (x64 served for arm64) and a hash mismatch.
-        const wrongArchName = 'miniaudio_player-v4.0.0-aarch64-unknown-linux-gnu.so.gz';
+        const wrongArchName = 'miniaudio_player-v0.0.0-test-aarch64-unknown-linux-gnu.so.gz';
         final wrongElfGz = gzip.encode(_makeElfHeader(eiClass: 2, eMachine: 0x003e));
-        const badHashName = 'miniaudio_player-v4.0.0-x86_64-unknown-linux-gnu.so.gz';
+        const badHashName = 'miniaudio_player-v0.0.0-test-x86_64-unknown-linux-gnu.so.gz';
         final tamperedGz = gzip.encode(_makeElfHeader(eiClass: 2, eMachine: 0x003e));
 
         final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
@@ -869,6 +869,81 @@ void main() {
           urlPrefix: 'wrong-arch',
         );
         expect(wrongArchRes.exitCode, isNot(0));
+      },
+    );
+
+    test(
+      'tool/update_release_hashes.dart updates _embeddedReleaseHashes standalone and idempotently',
+      () async {
+        final tmp = await Directory.systemTemp.createTemp('miniaudio_hash_tool_');
+        addTearDown(() => tmp.deleteSync(recursive: true));
+
+        final dartExe = _resolveDartExecutable();
+        final tmpHook = File(p.join(tmp.path, 'build.dart'));
+        await File('hook/build.dart').copy(tmpHook.path);
+
+        final fakeNames = <String>[
+          'miniaudio_player-v4.0.0-x86_64-pc-windows-msvc.dll.gz',
+          'miniaudio_player-v4.0.0-aarch64-linux-android.so.gz',
+          'miniaudio_player-v4.0.0-armv7-linux-androideabi.so.gz',
+          'miniaudio_player-v4.0.0-x86_64-linux-android.so.gz',
+          'miniaudio_player-v4.0.0-i686-linux-android.so.gz',
+          'miniaudio_player-v4.0.0-aarch64-apple-ios.dylib.gz',
+          'miniaudio_player-v4.0.0-aarch64-apple-ios-sim.dylib.gz',
+          'miniaudio_player-v4.0.0-x86_64-apple-ios.dylib.gz',
+          'miniaudio_player-v4.0.0-aarch64-apple-darwin.dylib.gz',
+          'miniaudio_player-v4.0.0-x86_64-apple-darwin.dylib.gz',
+          'miniaudio_player-v4.0.0-x86_64-unknown-linux-gnu.so.gz',
+          'miniaudio_player-v4.0.0-aarch64-unknown-linux-gnu.so.gz',
+          'miniaudio_player-v4.0.0-i686-unknown-linux-gnu.so.gz',
+          'miniaudio_player-v4.0.0-aarch64-pc-windows-msvc.dll.gz',
+          'miniaudio_player-v4.0.0-i686-pc-windows-msvc.dll.gz',
+        ];
+        final checksumsFile = File(p.join(tmp.path, 'checksums.sha256'));
+        final checksumBuf = StringBuffer();
+        final expectedHashes = <String, String>{};
+        for (var i = 0; i < fakeNames.length; i++) {
+          final hexChar = i.toRadixString(16);
+          final hash = List<String>.filled(64, hexChar).join();
+          expectedHashes[fakeNames[i]] = hash;
+          checksumBuf.writeln('$hash  ${fakeNames[i]}');
+        }
+        checksumsFile.writeAsStringSync(checksumBuf.toString());
+
+        // Run directly from tmp dir so standalone script is proven independent of pub/packages.
+        final scriptPath = File('tool/update_release_hashes.dart').absolute.path;
+        final run1 = await Process.run(
+          dartExe,
+          [scriptPath, checksumsFile.path, tmpHook.path],
+          workingDirectory: tmp.path,
+        );
+        expect(run1.exitCode, 0, reason: '${run1.stderr}\n${run1.stdout}');
+
+        final afterFirst = tmpHook.readAsStringSync();
+        final sortedNames = [...fakeNames]..sort();
+        var prevIndex = -1;
+        for (final name in sortedNames) {
+          final entry = "'$name':\n      '${expectedHashes[name]}',";
+          final idx = afterFirst.indexOf(entry);
+          expect(idx, greaterThan(prevIndex), reason: 'Missing/unsorted entry for $name');
+          prevIndex = idx;
+        }
+
+        // Running a second time with the same checksums.sha256 must be a byte-for-byte no-op.
+        final run2 = await Process.run(
+          dartExe,
+          [scriptPath, checksumsFile.path, tmpHook.path],
+          workingDirectory: tmp.path,
+        );
+        expect(run2.exitCode, 0, reason: '${run2.stderr}');
+        expect(tmpHook.readAsStringSync(), equals(afterFirst));
+
+        // Verify valid Dart syntax via `dart format --output=none`.
+        final fmtRes = await Process.run(
+          dartExe,
+          ['format', '--output=none', tmpHook.path],
+        );
+        expect(fmtRes.exitCode, 0, reason: '${fmtRes.stderr}');
       },
     );
   });
