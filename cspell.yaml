@@ -46,6 +46,7 @@ words:
   - autoplay
   - autotests
   - autovectoriza
+  - avrt
   - Ayllón
   - backpressure
   - Balster
@@ -174,6 +175,7 @@ words:
   - Denormals
   - deocder
   - depacket
+  - depfile
   - deptr
   - desalineación
   - deslizador
@@ -516,6 +518,7 @@ words:
   - normalised
   - notif
   - noxing
+  - NPTL
   - nsamples
   - nseg
   - nserialnos
@@ -631,6 +634,7 @@ words:
   - repacketized
   - repacketizer
   - repacketizing
+  - replaygain
   - reqs
   - requried
   - rereleased
@@ -816,6 +820,7 @@ words:
   - Vacia
   - varispeed
   - vbri
+  - vcvars
   - vcvarsall
   - vcvarsarm
   - vdelta
@@ -837,6 +842,7 @@ words:
   - vorbisfile
   - VSHR
   - vsize
+  - vswhere
   - vtool
   - wakeup
   - Wakeup

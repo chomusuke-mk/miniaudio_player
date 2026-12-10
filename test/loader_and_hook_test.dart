@@ -7,14 +7,13 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hooks/hooks.dart';
 import 'package:miniaudio_player/miniaudio_player.dart';
+import 'package:miniaudio_player/src/hook/binary_validator.dart';
+import 'package:miniaudio_player/src/hook/cargo_env.dart';
+import 'package:miniaudio_player/src/hook/depfile_parser.dart';
+import 'package:miniaudio_player/src/hook/gzip_extractor.dart';
+import 'package:miniaudio_player/src/hook/target_triple.dart';
 import 'package:miniaudio_player/src/loader/platform_loader.dart';
 import 'package:path/path.dart' as p;
-
-import '../hook/src/binary_validator.dart';
-import '../hook/src/cargo_env.dart';
-import '../hook/src/depfile_parser.dart';
-import '../hook/src/gzip_extractor.dart';
-import '../hook/src/target_triple.dart';
 
 void main() {
   group('Native Assets Loader & Concurrent Initialization', () {

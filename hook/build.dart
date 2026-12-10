@@ -4,13 +4,12 @@ import 'dart:io';
 import 'package:code_assets/code_assets.dart';
 import 'package:crypto/crypto.dart';
 import 'package:hooks/hooks.dart';
+import 'package:miniaudio_player/src/hook/binary_validator.dart';
+import 'package:miniaudio_player/src/hook/cargo_env.dart';
+import 'package:miniaudio_player/src/hook/depfile_parser.dart';
+import 'package:miniaudio_player/src/hook/gzip_extractor.dart';
+import 'package:miniaudio_player/src/hook/target_triple.dart';
 import 'package:path/path.dart' as p;
-
-import 'src/binary_validator.dart';
-import 'src/cargo_env.dart';
-import 'src/depfile_parser.dart';
-import 'src/gzip_extractor.dart';
-import 'src/target_triple.dart';
 
 const _packageName = 'miniaudio_player';
 const _defaultVersion = '4.0.0';
@@ -67,8 +66,15 @@ const _retryDelays = <Duration>[
 void main(List<String> args) async {
   await build(args, (input, output) async {
     // Track hook files as baseline dependencies.
-    output.dependencies.add(input.packageRoot.resolve('hook/build.dart'));
-    output.dependencies.add(input.packageRoot.resolve('pubspec.yaml'));
+    output.dependencies.addAll(<Uri>[
+      input.packageRoot.resolve('hook/build.dart'),
+      input.packageRoot.resolve('lib/src/hook/binary_validator.dart'),
+      input.packageRoot.resolve('lib/src/hook/cargo_env.dart'),
+      input.packageRoot.resolve('lib/src/hook/depfile_parser.dart'),
+      input.packageRoot.resolve('lib/src/hook/gzip_extractor.dart'),
+      input.packageRoot.resolve('lib/src/hook/target_triple.dart'),
+      input.packageRoot.resolve('pubspec.yaml'),
+    ]);
 
     if (!input.config.buildCodeAssets) {
       return;
