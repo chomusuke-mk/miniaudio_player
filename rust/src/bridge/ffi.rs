@@ -7,6 +7,11 @@ pub enum MapDeviceContextOpaque {}
 /// Type alias for the opaque device context pointer.
 pub type MapDeviceContext = MapDeviceContextOpaque;
 
+/// Opaque marker type representing a native OS audio device change watcher handle.
+pub enum MapOsDeviceWatcherOpaque {}
+/// Type alias for the opaque native OS device change watcher pointer.
+pub type MapOsDeviceWatcher = MapOsDeviceWatcherOpaque;
+
 // Canonical error codes for miniaudio_player.
 
 /// Operation completed successfully.
@@ -152,6 +157,34 @@ extern "C" {
     ///
     /// `ctx` must be a valid pointer (or null) and must not be used again after this call.
     pub fn map_device_destroy(ctx: *mut MapDeviceContext) -> i32;
+
+    /// Returns `1` if the native device context `ctx` is currently started, or `0` otherwise.
+    ///
+    /// # Safety
+    ///
+    /// `ctx` must be null or a valid initialized pointer returned by `map_device_create` or
+    /// `map_capture_device_create`.
+    pub fn map_device_is_started(ctx: *const MapDeviceContext) -> i32;
+
+    /// Registers a native OS-level watcher for default device and topology changes.
+    ///
+    /// # Safety
+    ///
+    /// If non-null, `callback` must remain valid and thread-safe while the watcher is alive,
+    /// and `user_data` must outlive the corresponding [`map_os_device_watcher_destroy`] call.
+    pub fn map_os_device_watcher_create(
+        callback: Option<unsafe extern "C" fn(*mut c_void, i32)>,
+        user_data: *mut c_void,
+    ) -> *mut MapOsDeviceWatcher;
+
+    /// Unregisters and frees a native OS device watcher returned by
+    /// [`map_os_device_watcher_create`].
+    ///
+    /// # Safety
+    ///
+    /// `watcher` must be null or a valid pointer returned by [`map_os_device_watcher_create`]
+    /// and must not be used again after this call.
+    pub fn map_os_device_watcher_destroy(watcher: *mut MapOsDeviceWatcher);
 
     /// Returns an estimated OS playback callback period in client-rate frames, or `0` if unavailable.
     ///

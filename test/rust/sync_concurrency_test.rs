@@ -210,6 +210,7 @@ fn test_capture_receiver_transfers_frames_lock_free() {
         producer,
         is_active,
         channels: 1,
+        device_trigger: None,
     };
 
     let input_samples = [0.1f32, 0.2f32, 0.3f32, 0.4f32];
@@ -909,4 +910,70 @@ fn test_adaptive_output_cushion_absorbs_large_bluetooth_bursts_zero_underruns() 
         c_esc.target_cushion_frames
     );
     assert!(c_esc.target_cushion_frames <= max_cap);
+}
+
+#[test]
+fn test_output_and_capture_notif_trampolines_wake_device_trigger() {
+    use std::sync::{Condvar, Mutex};
+    use miniaudio_player::core::output_manager::{
+        output_device_notif_trampoline, output_device_render_trampoline, OutputDeviceRenderer,
+    };
+    use miniaudio_player::core::renderer::{AntiPopState, PcmRendererHeader};
+
+    let trigger = Arc::new((Mutex::new(false), Condvar::new()));
+    let (_out_prod, out_cons) = rtrb::RingBuffer::new(256);
+    let mut out_renderer = OutputDeviceRenderer {
+        header: PcmRendererHeader {
+            render_fn: output_device_render_trampoline,
+            notif_fn: output_device_notif_trampoline,
+        },
+        consumer: out_cons,
+        channels: 2,
+        device_trigger: Some(trigger.clone()),
+        frames_consumed: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+        underrun_events: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+        max_callback_frames: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+        reroute_epoch: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+        has_received_audio: false,
+        anti_pop: AntiPopState::default(),
+    };
+    let out_ptr = (&mut out_renderer as *mut OutputDeviceRenderer).cast::<std::os::raw::c_void>();
+
+    // notif == 0 (started) must not wake device_trigger.
+    unsafe { output_device_notif_trampoline(out_ptr, 0) };
+    assert!(!*trigger.0.lock().unwrap());
+
+    // notif == 1 (stopped) and notif == 2 (rerouted) must wake device_trigger.
+    unsafe { output_device_notif_trampoline(out_ptr, 1) };
+    assert!(*trigger.0.lock().unwrap());
+    *trigger.0.lock().unwrap() = false;
+
+    unsafe { output_device_notif_trampoline(out_ptr, 2) };
+    assert!(*trigger.0.lock().unwrap());
+    assert_eq!(out_renderer.reroute_epoch.load(Ordering::Acquire), 1);
+    *trigger.0.lock().unwrap() = false;
+
+    // Symmetric capture notification trampoline checks.
+    let (cap_prod, _cap_cons) = rtrb::RingBuffer::new(256);
+    let mut cap_receiver = CaptureReceiver {
+        header: PcmCaptureHeader {
+            capture_fn: capture_receiver_capture_trampoline,
+            notif_fn: capture_receiver_notif_trampoline,
+        },
+        producer: cap_prod,
+        is_active: Arc::new(AtomicBool::new(true)),
+        channels: 1,
+        device_trigger: Some(trigger.clone()),
+    };
+    let cap_ptr = (&mut cap_receiver as *mut CaptureReceiver).cast::<std::os::raw::c_void>();
+
+    unsafe { capture_receiver_notif_trampoline(cap_ptr, 0) };
+    assert!(!*trigger.0.lock().unwrap());
+
+    unsafe { capture_receiver_notif_trampoline(cap_ptr, 1) };
+    assert!(*trigger.0.lock().unwrap());
+    *trigger.0.lock().unwrap() = false;
+
+    unsafe { capture_receiver_notif_trampoline(cap_ptr, 2) };
+    assert!(*trigger.0.lock().unwrap());
 }

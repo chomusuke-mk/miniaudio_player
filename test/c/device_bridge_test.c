@@ -31,6 +31,9 @@
 #else
 #define _POSIX_C_SOURCE 200809L
 #include <time.h>
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
 #endif
 #include <assert.h>
 #include <stdatomic.h>
@@ -89,7 +92,10 @@ static void test_null_pointer_contracts(void) {
     assert(map_device_start(NULL) == -2);
     assert(map_device_stop(NULL) == -2);
     assert(map_device_destroy(NULL) == 0);
+    assert(map_device_is_started(NULL) == 0);
     assert(map_device_get_callback_period_hint_frames(NULL) == 0);
+    assert(map_os_device_watcher_create(NULL, NULL) == NULL);
+    map_os_device_watcher_destroy(NULL);
 
     map_device_info_t* devices = NULL;
     uint32_t count = 0;
@@ -161,9 +167,11 @@ static void test_playback_lifecycle_and_callback_bridge(void) {
     }
 
     assert(out_result == 0);
+    assert(map_device_is_started(ctx) == 0);
     uint32_t hint = map_device_get_callback_period_hint_frames(ctx);
     assert(hint <= 48000u / 4u);
     assert(map_device_start(ctx) == 0);
+    assert(map_device_is_started(ctx) == 1);
 
     for (int i = 0; i < 50; ++i) {
         if (atomic_load_explicit(&state.render_calls, memory_order_relaxed) > 0) {
@@ -178,6 +186,7 @@ static void test_playback_lifecycle_and_callback_bridge(void) {
     assert(frames > 0);
 
     assert(map_device_stop(ctx) == 0);
+    assert(map_device_is_started(ctx) == 0);
     assert(map_device_destroy(ctx) == 0);
 
     /* Explicit "auto" create/start/stop/destroy cycle + alias checks */
@@ -229,10 +238,32 @@ static void test_capture_lifecycle_smoke(void) {
     assert(map_device_destroy(ctx) == 0);
 }
 
+typedef struct {
+    atomic_uint events;
+} watcher_test_state_t;
+
+static void test_os_watcher_cb(void* user_data, int32_t event_kind) {
+    (void)event_kind;
+    if (user_data != NULL) {
+        watcher_test_state_t* st = (watcher_test_state_t*)user_data;
+        atomic_fetch_add_explicit(&st->events, 1, memory_order_relaxed);
+    }
+}
+
+static void test_os_device_watcher_lifecycle(void) {
+    watcher_test_state_t state = {0};
+    map_os_device_watcher_t* watcher = map_os_device_watcher_create(test_os_watcher_cb, &state);
+#if defined(_WIN32) || (defined(__APPLE__) && !TARGET_OS_IPHONE)
+    assert(watcher != NULL);
+#endif
+    map_os_device_watcher_destroy(watcher);
+}
+
 int main(void) {
     printf("Running C hardware bridge tests (test/c/device_bridge_test.c)...\n");
     test_null_pointer_contracts();
     test_device_enumeration();
+    test_os_device_watcher_lifecycle();
     test_playback_lifecycle_and_callback_bridge();
     test_capture_lifecycle_smoke();
     printf("All C hardware bridge tests passed!\n");

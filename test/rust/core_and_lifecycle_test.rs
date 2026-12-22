@@ -2649,5 +2649,334 @@ fn test_mp4_fd_post_eof_seek_recovers_cleanly() {
     let _ = deck.stop();
 }
 
+#[test]
+fn test_resolve_default_device_id_standard_ios_and_empty() {
+    use miniaudio_player::api::types::RustAudioDevice;
+    use miniaudio_player::core::hw_supervisor::resolve_default_device_id;
+
+    let auto_only = vec![RustAudioDevice {
+        id: "AUTO".to_string(),
+        effective_id: String::new(),
+        name: "SYSTEM DEFAULT".to_string(),
+        is_default: true,
+        is_auto: true,
+    }];
+    assert_eq!(resolve_default_device_id(&auto_only), None);
+
+    // Standard desktop/Android case: explicit is_default=true non-auto entry wins.
+    let standard = vec![
+        RustAudioDevice {
+            id: "AUTO".to_string(),
+            effective_id: "dev_b".to_string(),
+            name: "Headphones".to_string(),
+            is_default: true,
+            is_auto: true,
+        },
+        RustAudioDevice {
+            id: "dev_a".to_string(),
+            effective_id: "dev_a".to_string(),
+            name: "Speakers".to_string(),
+            is_default: false,
+            is_auto: false,
+        },
+        RustAudioDevice {
+            id: "dev_b".to_string(),
+            effective_id: "dev_b".to_string(),
+            name: "Headphones".to_string(),
+            is_default: true,
+            is_auto: false,
+        },
+    ];
+    assert_eq!(
+        resolve_default_device_id(&standard),
+        Some("dev_b".to_string())
+    );
+
+    // iOS AVAudioSession case: all physical ports report is_default=false -> falls back to first physical port.
+    let ios_ports = vec![
+        RustAudioDevice {
+            id: "AUTO".to_string(),
+            effective_id: "airpods_uid".to_string(),
+            name: "AirPods".to_string(),
+            is_default: true,
+            is_auto: true,
+        },
+        RustAudioDevice {
+            id: "airpods_uid".to_string(),
+            effective_id: "airpods_uid".to_string(),
+            name: "AirPods".to_string(),
+            is_default: false,
+            is_auto: false,
+        },
+        RustAudioDevice {
+            id: "speaker_uid".to_string(),
+            effective_id: "speaker_uid".to_string(),
+            name: "Speaker".to_string(),
+            is_default: false,
+            is_auto: false,
+        },
+    ];
+    assert_eq!(
+        resolve_default_device_id(&ios_ports),
+        Some("airpods_uid".to_string())
+    );
+}
+
+#[test]
+fn test_wait_for_device_trigger_or_timeout_behavior() {
+    use std::sync::{Condvar, Mutex};
+    use std::time::{Duration, Instant};
+    use miniaudio_player::core::hw_supervisor::wait_for_device_trigger_or_timeout;
+
+    let trigger = Arc::new((Mutex::new(false), Condvar::new()));
+    let running = Arc::new(AtomicBool::new(true));
+
+    // 1. Timeout must return Some(false) promptly (regression guard for discarded WaitTimeoutResult).
+    let t0 = Instant::now();
+    let res = wait_for_device_trigger_or_timeout(&trigger, &running, Duration::from_millis(30));
+    assert_eq!(res, Some(false));
+    assert!(t0.elapsed() < Duration::from_secs(2));
+
+    // 2. External trigger returns Some(true) and clears the flag.
+    let trig_clone = trigger.clone();
+    let jh = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(15));
+        let (lock, cvar) = &*trig_clone;
+        *lock.lock().unwrap() = true;
+        cvar.notify_all();
+    });
+    let res = wait_for_device_trigger_or_timeout(&trigger, &running, Duration::from_secs(2));
+    jh.join().unwrap();
+    assert_eq!(res, Some(true));
+    assert!(!*trigger.0.lock().unwrap());
+
+    // 3. Shutdown returns None promptly.
+    running.store(false, Ordering::Release);
+    let (lock, cvar) = &*trigger;
+    let _g = lock.lock().unwrap();
+    cvar.notify_all();
+    drop(_g);
+    assert_eq!(
+        wait_for_device_trigger_or_timeout(&trigger, &running, Duration::from_secs(2)),
+        None
+    );
+}
+
+#[test]
+fn test_should_use_os_default_selector_platform_policy() {
+    use miniaudio_player::core::input_manager::InputManager;
+    use miniaudio_player::core::output_manager::OutputManager;
+
+    let expect_null_for_auto = cfg!(any(
+        target_os = "android",
+        target_os = "linux",
+        target_os = "ios"
+    ));
+
+    assert!(OutputManager::should_use_os_default_selector("AUTO", "AUTO"));
+    assert!(InputManager::should_use_os_default_selector("AUTO", "AUTO"));
+    assert_eq!(
+        OutputManager::should_use_os_default_selector("AUTO", "deadbeef"),
+        expect_null_for_auto
+    );
+    assert_eq!(
+        InputManager::should_use_os_default_selector("AUTO", "deadbeef"),
+        expect_null_for_auto
+    );
+    assert!(!OutputManager::should_use_os_default_selector(
+        "deadbeef", "deadbeef"
+    ));
+    assert!(!InputManager::should_use_os_default_selector(
+        "deadbeef", "deadbeef"
+    ));
+}
+
+#[test]
+fn test_reconcile_outputs_default_switch_and_pause_on_device_change() {
+    use std::sync::{Condvar, Mutex};
+    use miniaudio_player::api::types::{AudioOutputSource, RustAudioDevice, RustAudioOutput};
+    use miniaudio_player::buffer::source::CustomSourceRegistry;
+    use miniaudio_player::core::control_coordinator::ControlCoordinator;
+    use miniaudio_player::core::engine_actor::EngineActorHandle;
+    use miniaudio_player::core::hw_supervisor::HardwareDeviceSupervisor;
+
+    let mk_dev = |id: &str, name: &str, is_default: bool, is_auto: bool| RustAudioDevice {
+        id: id.to_string(),
+        effective_id: if is_auto { "dev_a".to_string() } else { id.to_string() },
+        name: name.to_string(),
+        is_default,
+        is_auto,
+    };
+
+    let trigger = Arc::new((Mutex::new(false), Condvar::new()));
+    let (engine, _notify_rx, hint_rx) = EngineActorHandle::spawn(
+        48000,
+        2,
+        1024,
+        16,
+        None,
+        Some(trigger.clone()),
+        false,
+        AudioOutputSource::All as i32,
+        vec![RustAudioOutput {
+            device_id: "AUTO".to_string(),
+            source: AudioOutputSource::All as i32,
+        }],
+    )
+    .expect("spawn EngineActorHandle");
+
+    let coord = ControlCoordinator::spawn(
+        engine.clone(),
+        CustomSourceRegistry::new(),
+        hint_rx,
+        Arc::new(|_| {}),
+    );
+    let hw = HardwareDeviceSupervisor::new(engine.clone(), engine.reaper().clone(), trigger);
+
+    let prev_list = vec![
+        mk_dev("AUTO", "Dev A", true, true),
+        mk_dev("dev_a", "Dev A", true, false),
+        mk_dev("dev_b", "Dev B", false, false),
+    ];
+    let next_list = vec![
+        RustAudioDevice {
+            id: "AUTO".to_string(),
+            effective_id: "dev_b".to_string(),
+            name: "Dev B".to_string(),
+            is_default: true,
+            is_auto: true,
+        },
+        mk_dev("dev_a", "Dev A", false, false),
+        mk_dev("dev_b", "Dev B", true, false),
+    ];
+
+    // 1. Default switch while playing with pause_on_device_change = false reconciles without pausing.
+    engine
+        .exec(|ply| {
+            ply.output_manager.set_pause_on_device_change(false);
+            ply.music_manager
+                .active_deck_ref()
+                .state
+                .store(STATE_PLAYING, Ordering::Release);
+        })
+        .unwrap();
+
+    let (paused, emitted) = hw.reconcile_outputs_from_watcher(
+        &coord,
+        Some(prev_list.clone()),
+        next_list.clone(),
+        Some("dev_b".to_string()),
+        true,
+        false,
+    );
+    assert!(!paused);
+    assert!(emitted.is_some());
+
+    // 2. Default switch while playing with pause_on_device_change = true pauses and reconciles.
+    engine
+        .exec(|ply| {
+            ply.output_manager.set_pause_on_device_change(true);
+            ply.music_manager
+                .active_deck_ref()
+                .state
+                .store(STATE_PLAYING, Ordering::Release);
+        })
+        .unwrap();
+
+    let (paused, emitted) = hw.reconcile_outputs_from_watcher(
+        &coord,
+        Some(prev_list.clone()),
+        next_list.clone(),
+        Some("dev_b".to_string()),
+        true,
+        false,
+    );
+    assert!(paused);
+    assert!(emitted.is_some());
+
+    // 3. Removing a previously connected pinned device evicts it and pauses when enabled.
+    let _ = hw.set_outputs(vec![RustAudioOutput {
+        device_id: "dev_b".to_string(),
+        source: AudioOutputSource::All as i32,
+    }]);
+    engine
+        .exec(|ply| {
+            ply.output_manager.set_pause_on_device_change(true);
+            ply.music_manager
+                .active_deck_ref()
+                .state
+                .store(STATE_PLAYING, Ordering::Release);
+        })
+        .unwrap();
+
+    let unplugged_list = vec![
+        mk_dev("AUTO", "Dev A", true, true),
+        mk_dev("dev_a", "Dev A", true, false),
+    ];
+    let (paused, emitted) = hw.reconcile_outputs_from_watcher(
+        &coord,
+        Some(prev_list),
+        unplugged_list,
+        Some("dev_a".to_string()),
+        false,
+        false,
+    );
+    assert!(paused);
+    assert_eq!(emitted, Some(Vec::new()));
+
+    coord.shutdown();
+    engine.shutdown();
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn test_native_os_device_watcher_and_is_started_lifecycle() {
+    use std::ffi::CString;
+    use std::os::raw::c_void;
+    use miniaudio_player::bridge::ffi::{
+        map_device_create, map_device_destroy, map_device_is_started, map_device_start,
+        map_device_stop, map_os_device_watcher_create, map_os_device_watcher_destroy,
+    };
+
+    unsafe extern "C" fn noop_cb(_user_data: *mut c_void, _event_kind: i32) {}
+
+    // Exercise watcher create/destroy repeatedly to verify COM/CoreAudio registration stability & zero hang.
+    for _ in 0..10 {
+        let watcher = unsafe { map_os_device_watcher_create(Some(noop_cb), std::ptr::null_mut()) };
+        #[cfg(target_os = "windows")]
+        assert!(
+            !watcher.is_null(),
+            "Windows IMMNotificationClient watcher must register cleanly"
+        );
+        unsafe { map_os_device_watcher_destroy(watcher) };
+    }
+
+    assert_eq!(unsafe { map_device_is_started(std::ptr::null()) }, 0);
+
+    let auto_id = CString::new("AUTO").unwrap();
+    let mut res = -1i32;
+    let ctx = unsafe {
+        map_device_create(
+            48000,
+            2,
+            512,
+            auto_id.as_ptr(),
+            std::ptr::null_mut(),
+            &mut res,
+        )
+    };
+    if ctx.is_null() {
+        // Headless CI host without audio output backend.
+        return;
+    }
+    assert_eq!(res, 0);
+    assert_eq!(unsafe { map_device_is_started(ctx) }, 0);
+    assert_eq!(unsafe { map_device_start(ctx) }, 0);
+    assert_eq!(unsafe { map_device_is_started(ctx) }, 1);
+    assert_eq!(unsafe { map_device_stop(ctx) }, 0);
+    assert_eq!(unsafe { map_device_is_started(ctx) }, 0);
+    assert_eq!(unsafe { map_device_destroy(ctx) }, 0);
+}
+
 
 

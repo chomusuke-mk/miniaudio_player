@@ -34,7 +34,7 @@
         "--web-header=Cross-Origin-Opener-Policy=same-origin",
         "--web-header=Cross-Origin-Embedder-Policy=require-corp",
         "--web-header=Cross-Origin-Resource-Policy=same-origin",
-        "--wasm"
+        //"--wasm"
       ],
       "flutterMode": "release"
     }

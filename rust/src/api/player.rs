@@ -19,7 +19,10 @@ use crate::core::engine_actor::{
     snapshot_queue_ids_with_version, EngineActorHandle, EngineUiSnapshots, RtEngineNotice,
     TrackTransitionSnapshot,
 };
-use crate::core::hw_supervisor::{device_id_matches, HardwareDeviceSupervisor};
+use crate::core::hw_supervisor::{
+    device_id_matches, resolve_default_device_id, wait_for_device_trigger_or_timeout,
+    HardwareDeviceSupervisor,
+};
 use crate::core::recording::RecordingEncoding;
 use crate::core::types::PlaybackState;
 use crate::core::voice_pool::{EffectCatalogItem, EffectConfig};
@@ -595,6 +598,57 @@ fn emit_track_transition_core(
     reporter.emit_batch(events);
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+unsafe extern "C" fn os_device_watcher_trampoline(
+    user_data: *mut std::os::raw::c_void,
+    _event_kind: i32,
+) {
+    if user_data.is_null() {
+        return;
+    }
+    let trigger = &*(user_data as *const (Mutex<bool>, Condvar));
+    let (lock, cvar) = trigger;
+    if let Ok(mut flag) = lock.lock() {
+        *flag = true;
+        cvar.notify_all();
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+struct OsDeviceWatcherGuard {
+    raw: *mut crate::bridge::ffi::MapOsDeviceWatcher,
+    _trigger: Arc<(Mutex<bool>, Condvar)>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl OsDeviceWatcherGuard {
+    fn new(trigger: Arc<(Mutex<bool>, Condvar)>) -> Self {
+        let ptr = Arc::as_ptr(&trigger) as *mut std::os::raw::c_void;
+        let raw = unsafe {
+            crate::bridge::ffi::map_os_device_watcher_create(
+                Some(os_device_watcher_trampoline),
+                ptr,
+            )
+        };
+        Self {
+            raw,
+            _trigger: trigger,
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Drop for OsDeviceWatcherGuard {
+    fn drop(&mut self) {
+        if !self.raw.is_null() {
+            unsafe {
+                crate::bridge::ffi::map_os_device_watcher_destroy(self.raw);
+            }
+            self.raw = std::ptr::null_mut();
+        }
+    }
+}
+
 impl RustMiniaudioPlayer {
     /// Initializes and boots the native miniaudio engine, DSP pipeline, and mixer
     /// using `config`, `sample_rate`, `channels`, `period_size`, and `initial_outputs`.
@@ -712,7 +766,8 @@ impl RustMiniaudioPlayer {
                 let _priority_guard = crate::sync::apply_current_thread_priority(
                     crate::sync::ThreadPriority::Low,
                 );
-                let (lock, cvar) = &*watcher_trigger;
+                #[cfg(not(target_arch = "wasm32"))]
+                let _os_watcher = OsDeviceWatcherGuard::new(watcher_trigger.clone());
                 let mut last_out_devices: Option<Vec<RustAudioDevice>> = None;
                 let mut last_in_devices: Option<Vec<RustAudioDevice>> = None;
                 let mut last_default_out_id: Option<String> = None;
@@ -721,34 +776,21 @@ impl RustMiniaudioPlayer {
                 while watcher_running.load(Ordering::Relaxed) {
                     #[cfg(target_arch = "wasm32")]
                     const WATCHER_POLL_MS: u64 = 2000;
-                    #[cfg(not(target_arch = "wasm32"))]
-                    const WATCHER_POLL_MS: u64 = 200;
-                    let mut triggered = lock_unpoisoned(lock);
-                    while !*triggered && watcher_running.load(Ordering::Relaxed) {
-                        let (new_triggered, _) = cvar
-                            .wait_timeout(triggered, Duration::from_millis(WATCHER_POLL_MS))
-                            .unwrap_or_else(|e| e.into_inner());
-                        triggered = new_triggered;
-                        if *triggered {
-                            break;
-                        }
-                    }
-                    if !watcher_running.load(Ordering::Relaxed) {
+                    #[cfg(all(not(target_arch = "wasm32"), any(target_os = "windows", target_os = "macos")))]
+                    const WATCHER_POLL_MS: u64 = 1000;
+                    #[cfg(all(not(target_arch = "wasm32"), not(any(target_os = "windows", target_os = "macos"))))]
+                    const WATCHER_POLL_MS: u64 = 500;
+                    let Some(urgent_hw_event) = wait_for_device_trigger_or_timeout(
+                        &watcher_trigger,
+                        &watcher_running,
+                        Duration::from_millis(WATCHER_POLL_MS),
+                    ) else {
                         break;
-                    }
-                    let urgent_disconnect = *triggered;
-                    *triggered = false;
-                    drop(triggered);
-
-                    map_log!(
-                        4,
-                        "[WATCHER] Woke up (reason: urgent_disconnect={})",
-                        urgent_disconnect
-                    );
-
-                    // If not an urgent hardware disconnection, sleep 50ms for USB bus to negotiate
-                    if !urgent_disconnect {
-                        thread::sleep(Duration::from_millis(50));
+                    };
+                    if urgent_hw_event {
+                        map_log!(4, "[WATCHER] Woke up (reason: urgent_hw_event=true)");
+                    } else {
+                        map_log!(5, "[WATCHER] Periodic poll tick");
                     }
 
                     let t_scan = Instant::now();
@@ -787,8 +829,7 @@ impl RustMiniaudioPlayer {
                         }
                         watcher_reporter.emit(RustPlayerEvent::OutputDevices(out_devs.clone()));
 
-                        let cur_out_def = out_devs.iter().find(|d| d.is_default && !d.is_auto);
-                        let cur_out_def_id = cur_out_def.map(|d| d.effective_id.clone());
+                        let cur_out_def_id = resolve_default_device_id(&out_devs);
                         let default_out_changed = last_default_out_id.is_some()
                             && last_default_out_id != cur_out_def_id;
                         let initial_or_dormant_attach =
@@ -868,6 +909,29 @@ impl RustMiniaudioPlayer {
                                 watcher_reporter.emit(RustPlayerEvent::Outputs(outs));
                             }
                         }
+                    } else if !is_first_out_check && watcher_hw.has_stopped_outputs() {
+                        map_log!(
+                            2,
+                            "[WATCHER:OUTPUTS] Active output device stopped without topology change; reconciling..."
+                        );
+                        let (auto_paused, reconciled_outs) =
+                            watcher_hw.reconcile_outputs_from_watcher(
+                                &watcher_coordinator,
+                                last_out_devices.clone(),
+                                out_devs.clone(),
+                                last_default_out_id.clone(),
+                                false,
+                                false,
+                            );
+                        if auto_paused {
+                            watcher_reporter.emit(RustPlayerEvent::PlaybackState(
+                                crate::core::types::PlaybackState::Paused.as_i32(),
+                            ));
+                            watcher_reporter.emit(RustPlayerEvent::IsPlaying(false));
+                        }
+                        if let Some(outs) = reconciled_outs {
+                            watcher_reporter.emit(RustPlayerEvent::Outputs(outs));
+                        }
                     }
 
                     // =========================================================================
@@ -916,8 +980,7 @@ impl RustMiniaudioPlayer {
                             watcher_reporter.emit(RustPlayerEvent::InputDevices(in_devs.clone()));
                         }
 
-                        let cur_in_def = in_devs.iter().find(|d| d.is_default && !d.is_auto);
-                        let cur_in_def_id = cur_in_def.map(|d| d.effective_id.clone());
+                        let cur_in_def_id = resolve_default_device_id(&in_devs);
                         let default_in_changed = last_default_in_id.is_some()
                             && last_default_in_id != cur_in_def_id;
                         let initial_or_dormant_attach_in =
@@ -979,6 +1042,20 @@ impl RustMiniaudioPlayer {
                             ) {
                                 watcher_reporter.emit(RustPlayerEvent::Inputs(reconciled_ins));
                             }
+                        }
+                    } else if !is_first_in_check && watcher_hw.has_stopped_inputs() {
+                        map_log!(
+                            2,
+                            "[WATCHER:INPUTS] Active input device stopped without topology change; reconciling..."
+                        );
+                        if let Some(reconciled_ins) = watcher_hw.reconcile_inputs_from_watcher(
+                            last_in_devices.clone(),
+                            in_devs.clone(),
+                            last_default_in_id.clone(),
+                            false,
+                            false,
+                        ) {
+                            watcher_reporter.emit(RustPlayerEvent::Inputs(reconciled_ins));
                         }
                     }
                 }

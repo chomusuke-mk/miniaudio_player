@@ -26,6 +26,49 @@ pub fn device_id_matches(d: &RustAudioDevice, configured_id: &str) -> bool {
     d.id == configured_id || d.effective_id == configured_id || d.name == configured_id
 }
 
+/// Resolves the physical endpoint ID representing the active OS default device from an enumerated
+/// device list (which begins with the synthetic `"AUTO"` entry).
+///
+/// Prefers the first non-auto device flagged `is_default == true`, falling back to the first
+/// non-auto physical device when the OS backend (e.g., iOS `AVAudioSession`) leaves `isDefault`
+/// unset on enumerated ports.
+pub fn resolve_default_device_id(devs: &[RustAudioDevice]) -> Option<String> {
+    devs.iter()
+        .find(|d| d.is_default && !d.is_auto)
+        .or_else(|| devs.iter().find(|d| !d.is_auto))
+        .map(|d| d.effective_id.clone())
+}
+
+/// Waits on `trigger` until signaled, `timeout` elapses, or `running` becomes `false`.
+///
+/// Returns:
+/// - `None` when `running` is `false` (watcher shutdown).
+/// - `Some(true)` when externally triggered by an OS device event or audio notification.
+/// - `Some(false)` when `timeout` elapsed (periodic fallback scan).
+pub fn wait_for_device_trigger_or_timeout(
+    trigger: &(Mutex<bool>, Condvar),
+    running: &std::sync::atomic::AtomicBool,
+    timeout: std::time::Duration,
+) -> Option<bool> {
+    let (lock, cvar) = trigger;
+    let mut triggered = lock_unpoisoned(lock);
+    while !*triggered && running.load(Ordering::Relaxed) {
+        let (new_triggered, wait_res) = cvar
+            .wait_timeout(triggered, timeout)
+            .unwrap_or_else(|e| e.into_inner());
+        triggered = new_triggered;
+        if *triggered || wait_res.timed_out() {
+            break;
+        }
+    }
+    if !running.load(Ordering::Relaxed) {
+        return None;
+    }
+    let urgent = *triggered;
+    *triggered = false;
+    Some(urgent)
+}
+
 /// Serializes physical hardware/recording setup and teardown off `map-engine-clock`.
 #[derive(Clone)]
 pub struct HardwareDeviceSupervisor {
@@ -132,6 +175,20 @@ impl HardwareDeviceSupervisor {
         Ok(Some(current))
     }
 
+    /// Returns whether any active physical output device has stopped running.
+    pub fn has_stopped_outputs(&self) -> bool {
+        self.engine
+            .exec(|ply| ply.output_manager.has_stopped_device())
+            .unwrap_or(false)
+    }
+
+    /// Returns whether any active physical capture input device has stopped or failed.
+    pub fn has_stopped_inputs(&self) -> bool {
+        self.engine
+            .exec(|ply| ply.input_manager.has_stopped_node())
+            .unwrap_or(false)
+    }
+
     /// Evaluates hot-swap / default output changes using `prev_devs_opt`, `out_devs`,
     /// `cur_def_opt`, `default_out_changed`, and `initial_or_dormant_attach`, auto-pausing via
     /// `coordinator` when configured and re-opening devices off-clock.
@@ -169,6 +226,7 @@ impl HardwareDeviceSupervisor {
                 });
             }
             let cur_has_auto = cur_outputs.iter().any(|o| o.device_id == "AUTO");
+            let has_stopped = ply.output_manager.has_stopped_device();
             let cur_should_pause = cur_disconnected || (cur_has_auto && default_out_changed);
             let pause_active = cur_should_pause
                 && ply
@@ -178,6 +236,7 @@ impl HardwareDeviceSupervisor {
                 && ply.music_manager.active_deck_ref().state.load(Ordering::Relaxed)
                     == STATE_PLAYING;
             let cur_reconcile = cur_mutated
+                || has_stopped
                 || (cur_has_auto && (default_out_changed || initial_or_dormant_attach));
             (cur_outputs, cur_reconcile, pause_active)
         }) else {
@@ -234,8 +293,14 @@ impl HardwareDeviceSupervisor {
             )
         })?;
 
-        let batch = InputManager::prepare_inputs_off_rt(sr, &existing, desired, resolved_auto)
-            .map_err(|e| {
+        let batch = InputManager::prepare_inputs_off_rt(
+            sr,
+            Some(self.device_trigger.clone()),
+            &existing,
+            desired,
+            resolved_auto,
+        )
+        .map_err(|e| {
                 map_log!(1, "[HW_SUP] Failed to prepare input devices: {}", e);
                 e
             })?;
@@ -349,7 +414,9 @@ impl HardwareDeviceSupervisor {
                 true
             });
             let cur_has_auto = cur_inputs.iter().any(|i| i.device_id == "AUTO");
+            let has_stopped = ply.input_manager.has_stopped_node();
             let cur_reconcile = cur_mutated
+                || has_stopped
                 || (cur_has_auto && (default_in_changed || initial_or_dormant_attach_in));
             (cur_inputs, cur_reconcile)
         }) else {

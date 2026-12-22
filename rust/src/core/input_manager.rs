@@ -5,6 +5,7 @@
 //! sidechain auto-ducking dynamics processors, and low-latency direct monitoring summation.
 
 use std::ffi::CString;
+use std::sync::{Arc, Condvar, Mutex};
 
 use crate::api::types::{RustAudioInput, RustAudioInputConfig};
 use crate::core::capture::DeviceCaptureNode;
@@ -202,10 +203,32 @@ impl InputManager {
         }
     }
 
-    /// Returns `(device_id, resolved_id)` keys for all currently active capture nodes.
+    /// Returns whether `map_capture_device_create` should receive a NULL selector (`pDeviceID == NULL`)
+    /// so the OS backend manages system-default routing directly.
+    #[inline]
+    pub fn should_use_os_default_selector(device_id: &str, target_resolved_id: &str) -> bool {
+        target_resolved_id == "AUTO"
+            || (device_id == "AUTO"
+                && cfg!(any(
+                    target_os = "android",
+                    target_os = "linux",
+                    target_os = "ios"
+                )))
+    }
+
+    /// Returns whether any active capture node has stopped or failed.
+    #[inline]
+    pub fn has_stopped_node(&self) -> bool {
+        self.active_inputs
+            .iter()
+            .any(|n| !n.capture_node.is_running() || n.capture_node.is_failed())
+    }
+
+    /// Returns `(device_id, resolved_id)` keys for all currently running capture nodes.
     pub fn current_device_keys(&self) -> Vec<(String, String)> {
         self.active_inputs
             .iter()
+            .filter(|n| n.capture_node.is_running() && !n.capture_node.is_failed())
             .map(|n| (n.device_id.clone(), n.resolved_id.clone()))
             .collect()
     }
@@ -272,6 +295,7 @@ impl InputManager {
     /// Returns an error string if creating the underlying [`DeviceCaptureNode`] fails.
     fn open_physical_input_node(
         sample_rate: u32,
+        device_trigger: Option<Arc<(Mutex<bool>, Condvar)>>,
         inp: &RustAudioInput,
         target_resolved_id: &str,
     ) -> Result<ActiveInputNode, String> {
@@ -282,16 +306,21 @@ impl InputManager {
             target_resolved_id,
             sample_rate
         );
-        let c_dev = if target_resolved_id == "AUTO"
-            || (cfg!(target_os = "android") && inp.device_id == "AUTO")
-        {
+        let c_dev = if Self::should_use_os_default_selector(&inp.device_id, target_resolved_id) {
             None
         } else {
             CString::new(target_resolved_id).ok()
         };
 
         let (capture_node, consumer) =
-            DeviceCaptureNode::new(sample_rate, 1, 512, c_dev.as_deref()).map_err(|e| {
+            DeviceCaptureNode::new_with_trigger(
+                sample_rate,
+                1,
+                512,
+                c_dev.as_deref(),
+                device_trigger,
+            )
+            .map_err(|e| {
                 crate::map_log!(
                     1,
                     "[INPUT] Failed to create capture device '{}' (resolved='{}', code={})",
@@ -333,6 +362,7 @@ impl InputManager {
     /// Returns an error string if opening any newly required capture device fails.
     pub fn prepare_inputs_off_rt(
         sample_rate: u32,
+        device_trigger: Option<Arc<(Mutex<bool>, Condvar)>>,
         existing_open: &[(String, String)],
         inputs: Vec<RustAudioInput>,
         pre_resolved_auto_id: Option<String>,
@@ -364,6 +394,7 @@ impl InputManager {
             if !already_open {
                 new_nodes.push(Self::open_physical_input_node(
                     sample_rate,
+                    device_trigger.clone(),
                     &inp,
                     &target_resolved_id,
                 )?);
@@ -392,14 +423,17 @@ impl InputManager {
         let mut evicted = Vec::new();
 
         for mut node in self.active_inputs.drain(..) {
-            if let Some((_, target_res_id, cfg)) = batch.updates.iter().find(|(dev_id, res_id, _)| {
-                *dev_id == node.device_id
-                    && (*res_id == node.resolved_id
-                        || (cfg!(target_arch = "wasm32")
-                            && *dev_id == "AUTO"
-                            && node.resolved_id == "AUTO"
-                            && *res_id == "default"))
-            }) {
+            let healthy = node.capture_node.is_running() && !node.capture_node.is_failed();
+            if let Some((_, target_res_id, cfg)) = healthy.then(|| {
+                batch.updates.iter().find(|(dev_id, res_id, _)| {
+                    *dev_id == node.device_id
+                        && (*res_id == node.resolved_id
+                            || (cfg!(target_arch = "wasm32")
+                                && *dev_id == "AUTO"
+                                && node.resolved_id == "AUTO"
+                                && *res_id == "default"))
+                })
+            }).flatten() {
                 node.resolved_id = target_res_id.clone();
                 node.config = cfg.clone();
                 Self::apply_ducker_params(&mut node.ducker, cfg);

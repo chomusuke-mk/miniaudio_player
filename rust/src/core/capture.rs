@@ -6,7 +6,7 @@
 use std::ffi::CStr;
 use std::os::raw::c_void;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Condvar, Mutex};
 
 use crate::bridge::ffi::{
     map_capture_device_create, map_device_destroy, map_device_start, map_device_stop,
@@ -24,6 +24,8 @@ pub struct CaptureReceiver {
     pub is_active: Arc<AtomicBool>,
     /// Number of channels in the captured stream.
     pub channels: usize,
+    /// Optional condition-variable trigger notified on capture disconnect or route notifications.
+    pub device_trigger: Option<Arc<(Mutex<bool>, Condvar)>>,
 }
 
 unsafe impl Send for CaptureReceiver {}
@@ -47,11 +49,26 @@ pub unsafe extern "C" fn capture_receiver_capture_trampoline(
     r.on_captured_pcm(in_slice);
 }
 
-/// C trampoline for capture notifications (no-op).
+/// C trampoline handling capture device lifecycle notifications (`notif == 1` stopped,
+/// `notif == 2` rerouted) by waking the background device watcher.
 ///
 /// # Safety
-/// Invoked by C audio device notification callbacks; `_ptr` and `_notif` are unused.
-pub unsafe extern "C" fn capture_receiver_notif_trampoline(_ptr: *mut c_void, _notif: i32) {}
+/// `ptr` must be null or point to a valid [`CaptureReceiver`].
+pub unsafe extern "C" fn capture_receiver_notif_trampoline(ptr: *mut c_void, notif: i32) {
+    if ptr.is_null() {
+        return;
+    }
+    let r = &mut *(ptr as *mut CaptureReceiver);
+    if notif == 1 || notif == 2 {
+        if let Some(ref trig) = r.device_trigger {
+            let (lock, cvar) = &**trig;
+            if let Ok(mut flag) = lock.lock() {
+                *flag = true;
+                cvar.notify_one();
+            }
+        }
+    }
+}
 
 impl CaptureReceiver {
     /// Processes incoming captured PCM frames from `in_slice` and enqueues them into the SPSC buffer.
@@ -135,6 +152,21 @@ impl DeviceCaptureNode {
         period_size: u32,
         capture_device_id: Option<&CStr>,
     ) -> Result<(Box<Self>, rtrb::Consumer<f32>), i32> {
+        Self::new_with_trigger(sample_rate, channels, period_size, capture_device_id, None)
+    }
+
+    /// Initializes a hardware audio capture device with an optional `device_trigger` condvar
+    /// woken on device stop or route-change notifications.
+    ///
+    /// # Errors
+    /// Returns the native miniaudio error code if the capture device cannot be created.
+    pub fn new_with_trigger(
+        sample_rate: u32,
+        channels: u32,
+        period_size: u32,
+        capture_device_id: Option<&CStr>,
+        device_trigger: Option<Arc<(Mutex<bool>, Condvar)>>,
+    ) -> Result<(Box<Self>, rtrb::Consumer<f32>), i32> {
         let sr = if sample_rate > 0 { sample_rate } else { 44100 };
         let ch = if channels > 0 { channels } else { 1 };
         let period = if period_size > 0 { period_size } else { 512 };
@@ -162,6 +194,7 @@ impl DeviceCaptureNode {
             producer,
             is_active: is_active.clone(),
             channels: ch as usize,
+            device_trigger,
         };
 
         let receiver_ptr = Box::into_raw(Box::new(receiver));
@@ -267,6 +300,20 @@ impl DeviceCaptureNode {
                     self.channels
                 );
             }
+        }
+    }
+
+    /// Returns whether the underlying capture hardware device is currently running.
+    #[inline]
+    pub fn is_running(&self) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        {
+            !self.is_failed()
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.device_ctx.is_null()
+                || unsafe { crate::bridge::ffi::map_device_is_started(self.device_ctx) != 0 }
         }
     }
 

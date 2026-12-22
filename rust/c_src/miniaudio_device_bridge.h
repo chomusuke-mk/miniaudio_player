@@ -85,6 +85,37 @@ extern "C"
     int32_t map_device_destroy(map_device_context_t *ctx);
 
     /**
+     * Returns 1 if the audio device is currently in the started state, 0 otherwise.
+     */
+    int32_t map_device_is_started(const map_device_context_t *ctx);
+
+    /**
+     * Opaque handle for an OS-level audio device default/topology change watcher.
+     */
+    typedef struct map_os_device_watcher map_os_device_watcher_t;
+
+    /**
+     * Callback invoked from OS audio notification threads when default or topology changes occur.
+     */
+    typedef void (*map_os_device_change_cb)(void *user_data, int32_t event_kind);
+
+    #define MAP_OS_DEVICE_EVENT_DEFAULT_CHANGED 1
+    #define MAP_OS_DEVICE_EVENT_TOPOLOGY_CHANGED 2
+
+    /**
+     * Registers an OS-level watcher for default device and topology changes (Windows IMMNotificationClient,
+     * macOS CoreAudio property listeners). Returns NULL on unsupported platforms or failure.
+     */
+    map_os_device_watcher_t *map_os_device_watcher_create(
+        map_os_device_change_cb callback,
+        void *user_data);
+
+    /**
+     * Unregisters and frees an OS-level device watcher created by map_os_device_watcher_create.
+     */
+    void map_os_device_watcher_destroy(map_os_device_watcher_t *watcher);
+
+    /**
      * Returns an estimated OS playback callback period size in client-rate frames,
      * or 0 if unavailable or uninitialized.
      */

@@ -284,6 +284,22 @@ pub struct ActiveOutputDevice {
 unsafe impl Send for ActiveOutputDevice {}
 unsafe impl Sync for ActiveOutputDevice {}
 
+impl ActiveOutputDevice {
+    /// Returns whether the underlying physical output device is currently running.
+    #[inline]
+    pub fn is_running(&self) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        {
+            true
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.device_ctx.is_null()
+                || unsafe { crate::bridge::ffi::map_device_is_started(self.device_ctx) != 0 }
+        }
+    }
+}
+
 impl Drop for ActiveOutputDevice {
     /// Destroys the native miniaudio device context and frees the associated [`OutputDeviceRenderer`].
     fn drop(&mut self) {
@@ -492,10 +508,35 @@ impl OutputManager {
         }
     }
 
-    /// Returns lightweight descriptors `(device_id, resolved_id, source)` for all open devices.
+    /// Returns whether `map_device_create` should receive a NULL selector (`pDeviceID == NULL`)
+    /// so the OS backend manages system-default routing directly.
+    ///
+    /// Android (AAudio), Linux (PulseAudio/PipeWire without `PA_STREAM_DONT_MOVE`, ALSA `"default"`),
+    /// and iOS (`AVAudioSession`) open `"AUTO"` with `NULL`; Windows (WASAPI) and macOS (CoreAudio)
+    /// pass the resolved physical endpoint ID while `map_os_device_watcher` + `HardwareDeviceSupervisor`
+    /// perform leak-free, zero-acoustic-leak hot-swaps off the OS callback thread.
+    #[inline]
+    pub fn should_use_os_default_selector(device_id: &str, target_resolved_id: &str) -> bool {
+        target_resolved_id == "AUTO"
+            || (device_id == "AUTO"
+                && cfg!(any(
+                    target_os = "android",
+                    target_os = "linux",
+                    target_os = "ios"
+                )))
+    }
+
+    /// Returns whether any active physical output device has transitioned out of the started state.
+    #[inline]
+    pub fn has_stopped_device(&self) -> bool {
+        self.active_devices.iter().any(|dev| !dev.is_running())
+    }
+
+    /// Returns lightweight descriptors `(device_id, resolved_id, source)` for all running open devices.
     pub fn current_device_keys(&self) -> Vec<(String, String, i32)> {
         self.active_devices
             .iter()
+            .filter(|dev| dev.is_running())
             .map(|dev| (dev.device_id.clone(), dev.resolved_id.clone(), dev.source as i32))
             .collect()
     }
@@ -587,9 +628,7 @@ impl OutputManager {
         });
         let renderer_ptr = Box::into_raw(renderer);
 
-        let dev_c = if target_resolved_id == "AUTO"
-            || (cfg!(target_os = "android") && cfg.device_id == "AUTO")
-        {
+        let dev_c = if Self::should_use_os_default_selector(&cfg.device_id, target_resolved_id) {
             None
         } else {
             CString::new(target_resolved_id).ok()
@@ -759,11 +798,12 @@ impl OutputManager {
         let mut evicted = Vec::new();
 
         for dev in self.active_devices.drain(..) {
-            let keep = batch.keep_keys.iter().any(|(dev_id, res_id, src)| {
-                *res_id == dev.resolved_id
-                    && *dev_id == dev.device_id
-                    && *src == (dev.source as i32)
-            });
+            let keep = dev.is_running()
+                && batch.keep_keys.iter().any(|(dev_id, res_id, src)| {
+                    *res_id == dev.resolved_id
+                        && *dev_id == dev.device_id
+                        && *src == (dev.source as i32)
+                });
             if keep {
                 kept.push(dev);
             } else {

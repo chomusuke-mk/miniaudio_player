@@ -1,5 +1,23 @@
 # Changelog
 
+## 4.0.1
+
+Cross-platform `"AUTO"` audio output/input hot-swap and recovery fixes, Native Assets hook packaging improvements, WebAssembly worker loader hardening, and dependency updates.
+
+- **Cross-Platform `"AUTO"` Output & Input Detection, Redirection & Recovery**:
+  - **Windows (WASAPI)**: Added a native COM `IMMNotificationClient` device watcher (`map_os_device_watcher_create` / `map_os_device_watcher_destroy`) in `rust/c_src/miniaudio_device_bridge.{h,c}` reacting immediately to default playback/capture endpoint switches (`eConsole` / `eMultimedia`), device state changes, and plug/unplug events. Enabled `wasapi.noAutoStreamRouting = MA_TRUE` so default-device switches route cleanly off the COM thread through `HardwareDeviceSupervisor`, preserving zero-leak `pauseOnDeviceChange` and consistent device diagnostics.
+  - **macOS (CoreAudio HAL)**: Added `AudioObjectAddPropertyListener` callbacks in `miniaudio_device_bridge.c` observing `kAudioHardwarePropertyDefaultOutputDevice`, `kAudioHardwarePropertyDefaultInputDevice`, and `kAudioHardwarePropertyDevices` for immediate `"AUTO"` output/input route transitions.
+  - **Linux, Android & iOS**: Updated `OutputManager` and `InputManager` (`should_use_os_default_selector`) to pass `NULL` (`pDeviceID == NULL`) for `"AUTO"` devices on Linux (PulseAudio/PipeWire/ALSA, avoiding `MA_PA_STREAM_DONT_MOVE`), Android, and iOS while preserving explicit physical IDs on Windows and macOS. Added `resolve_default_device_id` fallback in `HardwareDeviceSupervisor` and `map-device-watcher` for iOS `AVAudioSession` routes where `isDefault == 0`, ensuring `"AUTO"` route detection and `pauseOnDeviceChange` trigger reliably.
+  - **Watcher Loop, Stopped-Device Recovery & Symmetric Input Notifications**: Fixed the discarded `WaitTimeoutResult` in `map-device-watcher` (`wait_for_device_trigger_or_timeout`) restoring periodic fallback polling (`1000 ms` on Windows/macOS, `500 ms` on Linux/Android/iOS, `2000 ms` on Web). Added lock-free `map_device_is_started` plus stopped-device eviction/reopening in `OutputManager`, `InputManager`, and `HardwareDeviceSupervisor`, and wired `CaptureReceiver` notifications (`capture_receiver_notif_trampoline` / `DeviceCaptureNode::new_with_trigger`) for symmetric input hot-swap responsiveness.
+  - **Tests**: Expanded C11 bridge tests (`test/c/device_bridge_test.c`) and Rust concurrency/lifecycle tests (`test/rust/sync_concurrency_test.rs`, `test/rust/core_and_lifecycle_test.rs`) covering `map_device_is_started`, OS watcher lifecycle, trigger/timeout wakeup semantics, iOS default-device fallback, and per-OS `"AUTO"` selector rules.
+- **Native Assets Hook & Packaging (`hook/build.dart`)**:
+  - Moved internal hook helper modules from `hook/src/` into `lib/src/hook/` (`binary_validator.dart`, `cargo_env.dart`, `depfile_parser.dart`, `gzip_extractor.dart`, `target_triple.dart`) for clean package import resolution.
+  - Registered `hook/build.dart`, all `lib/src/hook/*.dart` helper files, and `pubspec.yaml` in `output.dependencies` so Dart Native Assets invalidates cached builds reliably.
+- **WebAssembly Worker Loader (`platform_loader_web.dart`, `rust/src/sync/mod.rs`)**:
+  - Published the resolved absolute `miniaudio_player.js` glue script URL on `globalThis.__miniaudioWasmScriptSrc` and hardened Web Worker script URL resolution across `<script>` tags, `Error.stack`, nested routes, and child workers (`self.__miniaudioWasmScriptSrc`).
+- **Dependencies & Examples**:
+  - Updated Dart/Flutter package constraints (`flutter_rust_bridge: ^2.13.0`, `meta: ^1.19.0`) and refreshed `example/` and `example_cli/` dependency versions (`path_provider: ^2.1.7`, `http: ^1.7.0`, `material_ui: ^1.14.0`, `test: ^1.34.0`).
+
 ## 4.0.0
 
 Major architectural evolution introducing a pure-Rust audio/DSP/buffering core paired with a thin C11 hardware device bridge and `flutter_rust_bridge` v2 bindings, unifying music playback, effects, multi-routing, recording, and acoustic analysis under `MiniaudioPlayer<T>`.

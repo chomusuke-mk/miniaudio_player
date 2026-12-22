@@ -18,6 +18,10 @@
 #include "miniaudio.h"
 #include "miniaudio_device_bridge.h"
 
+#if defined(_WIN32)
+#include <objbase.h>
+#endif
+
 #include <limits.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -432,6 +436,12 @@ map_device_context_t *map_device_create(
     dev_cfg.aaudio.usage = ma_aaudio_usage_media;
     dev_cfg.aaudio.contentType = ma_aaudio_content_type_music;
 #endif
+#if defined(_WIN32)
+    /* Let HardwareDeviceSupervisor + map_os_device_watcher own hot-swap routing off the COM
+     * callback thread: avoids miniaudio's in-callback IAudioClient leak, multi-role stutter,
+     * UnregisterEndpointNotificationCallback races, and pre-pause acoustic leakage. */
+    dev_cfg.wasapi.noAutoStreamRouting = MA_TRUE;
+#endif
     dev_cfg.dataCallback = map_device_data_callback;
     dev_cfg.notificationCallback = map_device_notification_callback;
     dev_cfg.pUserData = ctx;
@@ -471,6 +481,414 @@ map_device_context_t *map_device_create(
         *out_result = 0;
     return ctx;
 }
+
+int32_t map_device_is_started(const map_device_context_t *ctx)
+{
+    if (ctx == NULL || !ctx->is_device_init)
+    {
+        return 0;
+    }
+    return ma_device_is_started(&ctx->device) ? 1 : 0;
+}
+
+#if defined(_WIN32) && (defined(MA_WIN32_DESKTOP) || defined(MA_WIN32_GDK))
+typedef struct map_win_notification_client
+{
+    ma_IMMNotificationClientVtbl *lpVtbl;
+    volatile LONG ref_count;
+    volatile LONG active;
+    map_os_device_change_cb callback;
+    void *user_data;
+} map_win_notification_client_t;
+
+static HRESULT STDMETHODCALLTYPE map_win_notif_query_interface(
+    ma_IMMNotificationClient *pThis,
+    const IID *const riid,
+    void **ppObject)
+{
+    if (ppObject == NULL)
+    {
+        return E_POINTER;
+    }
+    if (!ma_is_guid_equal(riid, &MA_IID_IUnknown) &&
+        !ma_is_guid_equal(riid, &MA_IID_IMMNotificationClient))
+    {
+        *ppObject = NULL;
+        return E_NOINTERFACE;
+    }
+    *ppObject = pThis;
+    ((ma_IMMNotificationClientVtbl *)pThis->lpVtbl)->AddRef(pThis);
+    return S_OK;
+}
+
+static ULONG STDMETHODCALLTYPE map_win_notif_add_ref(ma_IMMNotificationClient *pThis)
+{
+    map_win_notification_client_t *self = (map_win_notification_client_t *)pThis;
+    return (ULONG)InterlockedIncrement(&self->ref_count);
+}
+
+static ULONG STDMETHODCALLTYPE map_win_notif_release(ma_IMMNotificationClient *pThis)
+{
+    map_win_notification_client_t *self = (map_win_notification_client_t *)pThis;
+    LONG remaining = InterlockedDecrement(&self->ref_count);
+    if (remaining == 0)
+    {
+        free(self);
+        return 0;
+    }
+    return (ULONG)remaining;
+}
+
+static HRESULT STDMETHODCALLTYPE map_win_notif_on_device_state_changed(
+    ma_IMMNotificationClient *pThis,
+    const WCHAR *pDeviceID,
+    DWORD dwNewState)
+{
+    (void)pDeviceID;
+    map_win_notification_client_t *self = (map_win_notification_client_t *)pThis;
+    if (InterlockedCompareExchange(&self->active, 0, 0) != 0 && self->callback != NULL)
+    {
+        MAP_LOG_INFO("[C_BRIDGE:OS_WATCHER] Windows audio device state changed (state=%u)",
+                     (unsigned int)dwNewState);
+        self->callback(self->user_data, MAP_OS_DEVICE_EVENT_TOPOLOGY_CHANGED);
+    }
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE map_win_notif_on_device_added(
+    ma_IMMNotificationClient *pThis,
+    const WCHAR *pDeviceID)
+{
+    (void)pDeviceID;
+    map_win_notification_client_t *self = (map_win_notification_client_t *)pThis;
+    if (InterlockedCompareExchange(&self->active, 0, 0) != 0 && self->callback != NULL)
+    {
+        MAP_LOG_INFO("[C_BRIDGE:OS_WATCHER] Windows audio device added");
+        self->callback(self->user_data, MAP_OS_DEVICE_EVENT_TOPOLOGY_CHANGED);
+    }
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE map_win_notif_on_device_removed(
+    ma_IMMNotificationClient *pThis,
+    const WCHAR *pDeviceID)
+{
+    (void)pDeviceID;
+    map_win_notification_client_t *self = (map_win_notification_client_t *)pThis;
+    if (InterlockedCompareExchange(&self->active, 0, 0) != 0 && self->callback != NULL)
+    {
+        MAP_LOG_INFO("[C_BRIDGE:OS_WATCHER] Windows audio device removed");
+        self->callback(self->user_data, MAP_OS_DEVICE_EVENT_TOPOLOGY_CHANGED);
+    }
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE map_win_notif_on_default_device_changed(
+    ma_IMMNotificationClient *pThis,
+    ma_EDataFlow dataFlow,
+    ma_ERole role,
+    const WCHAR *pDefaultDeviceID)
+{
+    (void)pDefaultDeviceID;
+    if (role != ma_eConsole && role != ma_eMultimedia)
+    {
+        return S_OK;
+    }
+    map_win_notification_client_t *self = (map_win_notification_client_t *)pThis;
+    if (InterlockedCompareExchange(&self->active, 0, 0) != 0 && self->callback != NULL)
+    {
+        MAP_LOG_INFO("[C_BRIDGE:OS_WATCHER] Windows default device changed (flow=%d, role=%d)",
+                     (int)dataFlow, (int)role);
+        self->callback(self->user_data, MAP_OS_DEVICE_EVENT_DEFAULT_CHANGED);
+    }
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE map_win_notif_on_property_value_changed(
+    ma_IMMNotificationClient *pThis,
+    const WCHAR *pDeviceID,
+    const PROPERTYKEY key)
+{
+    (void)pThis;
+    (void)pDeviceID;
+    (void)key;
+    return S_OK;
+}
+
+static ma_IMMNotificationClientVtbl g_map_win_notif_vtbl = {
+    map_win_notif_query_interface,
+    map_win_notif_add_ref,
+    map_win_notif_release,
+    map_win_notif_on_device_state_changed,
+    map_win_notif_on_device_added,
+    map_win_notif_on_device_removed,
+    map_win_notif_on_default_device_changed,
+    map_win_notif_on_property_value_changed
+};
+
+struct map_os_device_watcher
+{
+    ma_IMMDeviceEnumerator *enumerator;
+    map_win_notification_client_t *client;
+    int need_co_uninit;
+};
+
+map_os_device_watcher_t *map_os_device_watcher_create(
+    map_os_device_change_cb callback,
+    void *user_data)
+{
+    if (callback == NULL)
+    {
+        return NULL;
+    }
+
+    HRESULT co_hr = CoInitializeEx(NULL, MA_COINIT_VALUE);
+    int need_co_uninit = (co_hr == S_OK || co_hr == S_FALSE) ? 1 : 0;
+    if (FAILED(co_hr) && co_hr != RPC_E_CHANGED_MODE)
+    {
+        MAP_LOG_WARN("[C_BRIDGE:OS_WATCHER] CoInitializeEx failed (hr=0x%08lx)", (unsigned long)co_hr);
+        return NULL;
+    }
+
+    map_os_device_watcher_t *w = (map_os_device_watcher_t *)calloc(1, sizeof(map_os_device_watcher_t));
+    if (w == NULL)
+    {
+        if (need_co_uninit)
+        {
+            CoUninitialize();
+        }
+        return NULL;
+    }
+    w->need_co_uninit = need_co_uninit;
+
+    HRESULT hr = CoCreateInstance(
+        &MA_CLSID_MMDeviceEnumerator,
+        NULL,
+        CLSCTX_ALL,
+        &MA_IID_IMMDeviceEnumerator,
+        (void **)&w->enumerator);
+    if (FAILED(hr) || w->enumerator == NULL)
+    {
+        MAP_LOG_WARN("[C_BRIDGE:OS_WATCHER] CoCreateInstance(MMDeviceEnumerator) failed (hr=0x%08lx)",
+                     (unsigned long)hr);
+        free(w);
+        if (need_co_uninit)
+        {
+            CoUninitialize();
+        }
+        return NULL;
+    }
+
+    map_win_notification_client_t *client =
+        (map_win_notification_client_t *)calloc(1, sizeof(map_win_notification_client_t));
+    if (client == NULL)
+    {
+        ma_IMMDeviceEnumerator_Release(w->enumerator);
+        free(w);
+        if (need_co_uninit)
+        {
+            CoUninitialize();
+        }
+        return NULL;
+    }
+    client->lpVtbl = &g_map_win_notif_vtbl;
+    client->ref_count = 1;
+    client->active = 1;
+    client->callback = callback;
+    client->user_data = user_data;
+
+    hr = ma_IMMDeviceEnumerator_RegisterEndpointNotificationCallback(
+        w->enumerator, (ma_IMMNotificationClient *)client);
+    if (FAILED(hr))
+    {
+        MAP_LOG_WARN("[C_BRIDGE:OS_WATCHER] RegisterEndpointNotificationCallback failed (hr=0x%08lx)",
+                     (unsigned long)hr);
+        map_win_notif_release((ma_IMMNotificationClient *)client);
+        ma_IMMDeviceEnumerator_Release(w->enumerator);
+        free(w);
+        if (need_co_uninit)
+        {
+            CoUninitialize();
+        }
+        return NULL;
+    }
+
+    w->client = client;
+    MAP_LOG_INFO("[C_BRIDGE:OS_WATCHER] Registered Windows IMMNotificationClient watcher");
+    return w;
+}
+
+void map_os_device_watcher_destroy(map_os_device_watcher_t *watcher)
+{
+    if (watcher == NULL)
+    {
+        return;
+    }
+    int need_co_uninit = watcher->need_co_uninit;
+    if (watcher->client != NULL)
+    {
+        InterlockedExchange(&watcher->client->active, 0);
+    }
+    if (watcher->enumerator != NULL && watcher->client != NULL)
+    {
+        ma_IMMDeviceEnumerator_UnregisterEndpointNotificationCallback(
+            watcher->enumerator, (ma_IMMNotificationClient *)watcher->client);
+    }
+    if (watcher->enumerator != NULL)
+    {
+        ma_IMMDeviceEnumerator_Release(watcher->enumerator);
+        watcher->enumerator = NULL;
+    }
+    if (watcher->client != NULL)
+    {
+        map_win_notif_release((ma_IMMNotificationClient *)watcher->client);
+        watcher->client = NULL;
+    }
+    free(watcher);
+    if (need_co_uninit)
+    {
+        CoUninitialize();
+    }
+    MAP_LOG_INFO("[C_BRIDGE:OS_WATCHER] Unregistered Windows IMMNotificationClient watcher");
+}
+#elif defined(MA_APPLE_DESKTOP)
+struct map_os_device_watcher
+{
+    map_os_device_change_cb callback;
+    void *user_data;
+    volatile int32_t active;
+    int registered_default_out;
+    int registered_default_in;
+    int registered_devices;
+};
+
+static OSStatus map_macos_audio_property_listener(
+    AudioObjectID objectID,
+    UInt32 addressCount,
+    const AudioObjectPropertyAddress *pAddresses,
+    void *pUserData)
+{
+    (void)objectID;
+    map_os_device_watcher_t *w = (map_os_device_watcher_t *)pUserData;
+    if (w == NULL || __atomic_load_n(&w->active, __ATOMIC_ACQUIRE) == 0 || w->callback == NULL)
+    {
+        return noErr;
+    }
+
+    int32_t kind = 0;
+    for (UInt32 i = 0; i < addressCount; ++i)
+    {
+        if (pAddresses[i].mSelector == kAudioHardwarePropertyDefaultOutputDevice ||
+            pAddresses[i].mSelector == kAudioHardwarePropertyDefaultInputDevice)
+        {
+            kind = MAP_OS_DEVICE_EVENT_DEFAULT_CHANGED;
+            break;
+        }
+        if (pAddresses[i].mSelector == kAudioHardwarePropertyDevices)
+        {
+            kind = MAP_OS_DEVICE_EVENT_TOPOLOGY_CHANGED;
+        }
+    }
+    if (kind != 0)
+    {
+        MAP_LOG_INFO("[C_BRIDGE:OS_WATCHER] macOS CoreAudio property changed (kind=%d)", (int)kind);
+        w->callback(w->user_data, kind);
+    }
+    return noErr;
+}
+
+map_os_device_watcher_t *map_os_device_watcher_create(
+    map_os_device_change_cb callback,
+    void *user_data)
+{
+    if (callback == NULL)
+    {
+        return NULL;
+    }
+    map_os_device_watcher_t *w = (map_os_device_watcher_t *)calloc(1, sizeof(map_os_device_watcher_t));
+    if (w == NULL)
+    {
+        return NULL;
+    }
+    w->callback = callback;
+    w->user_data = user_data;
+    __atomic_store_n(&w->active, 1, __ATOMIC_RELEASE);
+
+    AudioObjectPropertyAddress addr;
+    addr.mScope = kAudioObjectPropertyScopeGlobal;
+    addr.mElement = AUDIO_OBJECT_PROPERTY_ELEMENT;
+
+    addr.mSelector = kAudioHardwarePropertyDefaultOutputDevice;
+    if (AudioObjectAddPropertyListener(kAudioObjectSystemObject, &addr, map_macos_audio_property_listener, w) == noErr)
+    {
+        w->registered_default_out = 1;
+    }
+    addr.mSelector = kAudioHardwarePropertyDefaultInputDevice;
+    if (AudioObjectAddPropertyListener(kAudioObjectSystemObject, &addr, map_macos_audio_property_listener, w) == noErr)
+    {
+        w->registered_default_in = 1;
+    }
+    addr.mSelector = kAudioHardwarePropertyDevices;
+    if (AudioObjectAddPropertyListener(kAudioObjectSystemObject, &addr, map_macos_audio_property_listener, w) == noErr)
+    {
+        w->registered_devices = 1;
+    }
+
+    if (!w->registered_default_out && !w->registered_default_in && !w->registered_devices)
+    {
+        MAP_LOG_WARN("[C_BRIDGE:OS_WATCHER] Failed to register any macOS CoreAudio property listener");
+        free(w);
+        return NULL;
+    }
+    MAP_LOG_INFO("[C_BRIDGE:OS_WATCHER] Registered macOS CoreAudio device watcher");
+    return w;
+}
+
+void map_os_device_watcher_destroy(map_os_device_watcher_t *watcher)
+{
+    if (watcher == NULL)
+    {
+        return;
+    }
+    __atomic_store_n(&watcher->active, 0, __ATOMIC_RELEASE);
+
+    AudioObjectPropertyAddress addr;
+    addr.mScope = kAudioObjectPropertyScopeGlobal;
+    addr.mElement = AUDIO_OBJECT_PROPERTY_ELEMENT;
+
+    if (watcher->registered_default_out)
+    {
+        addr.mSelector = kAudioHardwarePropertyDefaultOutputDevice;
+        AudioObjectRemovePropertyListener(kAudioObjectSystemObject, &addr, map_macos_audio_property_listener, watcher);
+    }
+    if (watcher->registered_default_in)
+    {
+        addr.mSelector = kAudioHardwarePropertyDefaultInputDevice;
+        AudioObjectRemovePropertyListener(kAudioObjectSystemObject, &addr, map_macos_audio_property_listener, watcher);
+    }
+    if (watcher->registered_devices)
+    {
+        addr.mSelector = kAudioHardwarePropertyDevices;
+        AudioObjectRemovePropertyListener(kAudioObjectSystemObject, &addr, map_macos_audio_property_listener, watcher);
+    }
+    free(watcher);
+    MAP_LOG_INFO("[C_BRIDGE:OS_WATCHER] Unregistered macOS CoreAudio device watcher");
+}
+#else
+map_os_device_watcher_t *map_os_device_watcher_create(
+    map_os_device_change_cb callback,
+    void *user_data)
+{
+    (void)callback;
+    (void)user_data;
+    return NULL;
+}
+
+void map_os_device_watcher_destroy(map_os_device_watcher_t *watcher)
+{
+    (void)watcher;
+}
+#endif
 
 uint32_t map_device_get_callback_period_hint_frames(const map_device_context_t *ctx)
 {
@@ -679,6 +1097,12 @@ map_device_context_t *map_capture_device_create(
     dev_cfg.capture.channels = ctx->channels;
     dev_cfg.sampleRate = ctx->sample_rate;
     dev_cfg.periodSizeInFrames = period_size_in_frames;
+#if defined(_WIN32)
+    /* Let HardwareDeviceSupervisor + map_os_device_watcher own hot-swap routing off the COM
+     * callback thread: avoids miniaudio's in-callback IAudioClient leak, multi-role stutter,
+     * UnregisterEndpointNotificationCallback races, and pre-pause acoustic leakage. */
+    dev_cfg.wasapi.noAutoStreamRouting = MA_TRUE;
+#endif
     dev_cfg.dataCallback = map_capture_data_callback;
     dev_cfg.notificationCallback = map_device_notification_callback;
     dev_cfg.pUserData = ctx;
