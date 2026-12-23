@@ -63,6 +63,8 @@ pub struct MiniaudioPlayer {
 
     /// Effective ReplayGain telemetry cached for the active foreground track `(gain_db, peak)`.
     pub active_replay_gain: (f32, f32),
+    /// Whether the most recent `render_pcm` pass produced non-silent audio on any output bus.
+    pub last_render_had_signal: bool,
 }
 
 unsafe impl Send for MiniaudioPlayer {}
@@ -150,6 +152,7 @@ impl MiniaudioPlayer {
             channels: ch,
             period_size: period,
             active_replay_gain: (0.0, 1.0),
+            last_render_had_signal: false,
         }))
     }
 
@@ -272,6 +275,28 @@ impl MiniaudioPlayer {
         // 9. Master True-Peak Brickwall Limiter & Soft-Knee Saturation Headroom on super_flow
         self.master_limiter.process_frames(&mut self.super_flow[..sample_count]);
 
+        // 9.5 Track whether any rendered output bus carried audible signal for idle standby gating.
+        self.last_render_had_signal = if self.output_manager.outputs.is_empty() {
+            false
+        } else {
+            const SIGNAL_EPS: f32 = 1e-5;
+            self.super_flow[..sample_count].iter().any(|&s| s.abs() > SIGNAL_EPS)
+                || self.scratch_music[..sample_count].iter().any(|&s| s.abs() > SIGNAL_EPS)
+                || self.scratch_voice[..sample_count].iter().any(|&s| s.abs() > SIGNAL_EPS)
+                || self
+                    .music_manager
+                    .active_deck_buffer()
+                    .iter()
+                    .take(sample_count)
+                    .any(|&s| s.abs() > SIGNAL_EPS)
+                || self
+                    .music_manager
+                    .standby_buffer()
+                    .iter()
+                    .take(sample_count)
+                    .any(|&s| s.abs() > SIGNAL_EPS)
+        };
+
         // 10. Symmetrical Output Dispatch to all active sinks:
         // - all_buffer (All Mix): super_flow (ducked music + all SFX + mic + limiter)
         // - music_mix_buffer (Music Only): scratch_music (pure music, ZERO SFX, ZERO DUCKING)
@@ -316,5 +341,53 @@ impl MiniaudioPlayer {
     #[inline]
     pub fn is_ducking_active(&self) -> bool {
         self.input_manager.is_ducking_active() || self.manual_ducker.is_ducking()
+    }
+
+    /// Returns whether live capture input is actively routed to any output destination.
+    #[inline]
+    pub fn has_live_input_to_output_routing(&self) -> bool {
+        !self.input_manager.active_inputs.is_empty()
+            && (self
+                .input_manager
+                .active_inputs
+                .iter()
+                .any(|n| n.config.monitor_direct)
+                || self.output_manager.outputs.iter().any(|o| {
+                    crate::api::types::AudioOutputSource::from(o.source)
+                        == crate::api::types::AudioOutputSource::VoiceOnly
+                }))
+    }
+
+    /// Returns whether any audio source, transition, live input monitor, or in-flight activation
+    /// requires physical output hardware to remain awake.
+    #[inline]
+    pub fn is_output_audio_active(&self) -> bool {
+        use std::sync::atomic::Ordering;
+        let playing = crate::core::types::PlaybackState::from_i32(
+            self.music_manager
+                .inner
+                .playback_state
+                .load(Ordering::Relaxed),
+        ) == crate::core::types::PlaybackState::Playing;
+        let pending_open = self
+            .music_manager
+            .inner
+            .pending_open_active
+            .load(Ordering::Acquire);
+        let xfading = self.music_manager.is_crossfading();
+        let fx_active = self.effects_manager.has_active_or_pending_voices();
+        let active_ops = self
+            .output_manager
+            .standby_ctrl
+            .active_ops
+            .load(Ordering::Acquire)
+            > 0;
+        playing
+            || pending_open
+            || xfading
+            || fx_active
+            || self.has_live_input_to_output_routing()
+            || active_ops
+            || self.last_render_had_signal
     }
 }

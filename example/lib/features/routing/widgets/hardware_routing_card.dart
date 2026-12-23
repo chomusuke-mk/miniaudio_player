@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:miniaudio_player/miniaudio_player.dart';
-import 'package:permission_handler/permission_handler.dart' show openAppSettings;
+import 'package:permission_handler/permission_handler.dart'
+    show openAppSettings;
 
 import '../../../core/theme/studio_colors.dart';
 import '../../../shared/widgets/studio_badge.dart';
@@ -44,7 +45,9 @@ class HardwareRoutingCard extends StatelessWidget {
     try {
       await controller.toggleInput(device);
     } catch (e) {
-      MapLogger.error('[ROUTING:UI] Failed toggling input "${device.displayName}": $e');
+      MapLogger.error(
+        '[ROUTING:UI] Failed toggling input "${device.displayName}": $e',
+      );
       if (!context.mounted) return;
       final message = e is MiniaudioPlayerException ? e.message : '$e';
       final isPermanent = message.toLowerCase().contains('settings');
@@ -106,8 +109,7 @@ class HardwareRoutingCard extends StatelessWidget {
                         return StudioCard(
                           icon: Icons.alt_route,
                           title: 'AUDIO HARDWARE ROUTING MATRIX',
-                          subtitle:
-                              'Multi-Destination Output Matrix • Multi-Capture Microphones with Auto-Ducking',
+                          subtitle: 'Multi-Destination Output Matrix • Multi-Capture Microphones with Auto-Ducking',
                           trailing: Wrap(
                             spacing: 6,
                             children: [

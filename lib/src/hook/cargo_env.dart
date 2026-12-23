@@ -59,7 +59,8 @@ Future<void> ensureRustTargetInstalled(String rustTriple) async {
     );
     if (addRes.exitCode != 0) {
       throw BuildError(
-        message: 'Failed to install Rust target `$rustTriple` via `rustup target add`: '
+        message:
+            'Failed to install Rust target `$rustTriple` via `rustup target add`: '
             '${addRes.stderr}\n${addRes.stdout}',
       );
     }

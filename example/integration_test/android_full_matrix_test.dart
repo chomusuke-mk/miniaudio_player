@@ -43,9 +43,8 @@ Uint8List _wavSine({
   ascii(36, 'data');
   bd.setUint32(40, dataBytes, Endian.little);
   for (var f = 0; f < frameCount; f++) {
-    final s =
-        (math.sin(2.0 * math.pi * frequencyHz * (f / sampleRate)) * 16000)
-            .round();
+    final s = (math.sin(2.0 * math.pi * frequencyHz * (f / sampleRate)) * 16000)
+        .round();
     for (var c = 0; c < channels; c++) {
       bd.setInt16(44 + (f * channels + c) * 2, s, Endian.little);
     }
@@ -118,8 +117,7 @@ void main() {
           final ext = f.path.split('.').last.toLowerCase();
           return ext != 'm3u8' &&
               miniAudioPlayerSupportedExtensions.contains(ext);
-        }).toList()
-          ..sort((a, b) => a.path.compareTo(b.path));
+        }).toList()..sort((a, b) => a.path.compareTo(b.path));
 
         expect(
           files.length,
@@ -262,24 +260,25 @@ void main() {
         }
 
         // Throttled queue next/previous/seek succession across mixed formats
-        final ratelimitQueue = <String>[
-          '01_Apex_Momentum.mp3',
-          '02_Bailando_con_tu_recuerdo.opus',
-          '04_Belaya_Tishina.flac',
-          '05_Burning_in_the_Electric_Light.ogg',
-          '06_Calculated_Motion_aac.m4a',
-          '09_Flesh_and_Chrome.wv',
-          '11_Mar_de_cristal.mka',
-          '13_Overture_for_the_Floor.webm',
-          '17_Running_To_Meet_The_Sun.wav',
-          '25_Velocity_of_One.ape',
-        ]
-            .map(
-              (f) => AudioSource(
-                '$base/ratelimit/$f?kbps=512&initial_burst=65536',
-              ),
-            )
-            .toList();
+        final ratelimitQueue =
+            <String>[
+                  '01_Apex_Momentum.mp3',
+                  '02_Bailando_con_tu_recuerdo.opus',
+                  '04_Belaya_Tishina.flac',
+                  '05_Burning_in_the_Electric_Light.ogg',
+                  '06_Calculated_Motion_aac.m4a',
+                  '09_Flesh_and_Chrome.wv',
+                  '11_Mar_de_cristal.mka',
+                  '13_Overture_for_the_Floor.webm',
+                  '17_Running_To_Meet_The_Sun.wav',
+                  '25_Velocity_of_One.ape',
+                ]
+                .map(
+                  (f) => AudioSource(
+                    '$base/ratelimit/$f?kbps=512&initial_burst=65536',
+                  ),
+                )
+                .toList();
 
         await player.action.setQueue(ratelimitQueue);
         await player.action.play();
@@ -333,7 +332,10 @@ void main() {
         await _waitForPosition(player, const Duration(milliseconds: 100));
         expect(player.state.isPlaying, isTrue);
         await player.action.seek(const Duration(seconds: 5));
-        expect(player.state.position.inMilliseconds, greaterThanOrEqualTo(3000));
+        expect(
+          player.state.position.inMilliseconds,
+          greaterThanOrEqualTo(3000),
+        );
         await player.action.stop();
 
         await player.action.setQueue([
@@ -349,7 +351,10 @@ void main() {
     testWidgets(
       'Group C: Real Android microphone permission (permission_handler), AAudio capture & auto-ducking',
       (tester) async {
-        expect(await Permission.microphone.status, equals(PermissionStatus.granted));
+        expect(
+          await Permission.microphone.status,
+          equals(PermissionStatus.granted),
+        );
 
         // Denied requester must fail cleanly without activating capture
         final deniedController = AudioEngineController(
@@ -358,7 +363,11 @@ void main() {
         addTearDown(deniedController.dispose);
         await expectLater(
           deniedController.toggleInput(
-            const AudioDevice(id: 'AUTO', name: 'DEFAULT MICROPHONE', isAuto: true),
+            const AudioDevice(
+              id: 'AUTO',
+              name: 'DEFAULT MICROPHONE',
+              isAuto: true,
+            ),
           ),
           throwsA(
             isA<MiniaudioPlayerException>().having(
@@ -439,7 +448,9 @@ void main() {
         await player.action.setReplayGain(
           const ReplayGainConfig(gainDb: -3.0, peak: 0.9),
         );
-        await player.action.setSilenceConfig(const SilenceSkipConfig.continuous());
+        await player.action.setSilenceConfig(
+          const SilenceSkipConfig.continuous(),
+        );
         await player.action.setVisualizerEnabled(true);
         await player.action.setMetadataEnabled(true);
         await _waitForPosition(player, const Duration(milliseconds: 100));
@@ -461,7 +472,9 @@ void main() {
         await player.action.setEffects([
           AudioEffect(
             id: 'ping',
-            source: AudioSource(_wavSine(durationSeconds: 1.0, frequencyHz: 880.0)),
+            source: AudioSource(
+              _wavSine(durationSeconds: 1.0, frequencyHz: 880.0),
+            ),
           ),
         ]);
         await player.action.setListener(
@@ -513,8 +526,9 @@ void main() {
         await player.action.setLoopMode(LoopMode.one);
         await player.action.play();
 
-        final supportedFormats =
-            AudioFileFormat.values.where((f) => f.wireCode >= 0).toList();
+        final supportedFormats = AudioFileFormat.values
+            .where((f) => f.wireCode >= 0)
+            .toList();
         expect(supportedFormats.length, equals(11));
 
         for (final fmt in supportedFormats) {
@@ -526,9 +540,21 @@ void main() {
           );
           await Future<void>.delayed(const Duration(milliseconds: 180));
           final res = await player.action.stopRecording();
-          expect(File(outPath).existsSync(), isTrue, reason: '${fmt.name} file missing');
-          expect(res.bytesWritten, greaterThan(0), reason: '${fmt.name} 0 bytes');
-          expect(res.droppedFrames, equals(0), reason: '${fmt.name} dropped frames');
+          expect(
+            File(outPath).existsSync(),
+            isTrue,
+            reason: '${fmt.name} file missing',
+          );
+          expect(
+            res.bytesWritten,
+            greaterThan(0),
+            reason: '${fmt.name} 0 bytes',
+          );
+          expect(
+            res.droppedFrames,
+            equals(0),
+            reason: '${fmt.name} dropped frames',
+          );
 
           final info = await MiniaudioPlayer.analyzeAudio(
             outPath,

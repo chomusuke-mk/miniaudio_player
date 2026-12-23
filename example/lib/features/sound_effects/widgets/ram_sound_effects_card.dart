@@ -78,8 +78,9 @@ class RamSoundEffectsCard extends StatelessWidget {
               effects: effects,
               allocatedRamBytes: ramBytes,
               onReload: controller.loadSampleEffects,
-              onUnloadAll:
-                  loadedIds.isNotEmpty ? controller.unloadAllEffects : null,
+              onUnloadAll: loadedIds.isNotEmpty
+                  ? controller.unloadAllEffects
+                  : null,
               onPlayEffect: (id) => controller.playSampleEffect(id),
             );
           },

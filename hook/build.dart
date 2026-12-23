@@ -495,7 +495,8 @@ Future<void> _downloadWithRetry(Uri url, File destination) async {
   }
 
   throw InfraError(
-    message: 'Failed to download $url after $totalAttempts attempts: $lastError',
+    message:
+        'Failed to download $url after $totalAttempts attempts: $lastError',
   );
 }
 

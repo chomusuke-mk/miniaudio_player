@@ -257,8 +257,7 @@ class AudioAnalyzerView extends StatelessWidget {
                 StudioCard(
                   icon: Icons.speed_outlined,
                   title: 'ANALYSIS PIPELINE & SESSION TELEMETRY',
-                  subtitle:
-                      'Live Single-Pass Timing, Session Cache Efficiency & Coalesced Queue Control',
+                  subtitle: 'Live Single-Pass Timing, Session Cache Efficiency & Coalesced Queue Control',
                   trailing: StudioBadge(
                     label: '${analyzerController.cachedTrackCount} CACHED',
                     color: analyzerController.cachedTrackCount > 0
@@ -353,8 +352,7 @@ class AudioAnalyzerView extends StatelessWidget {
             StudioCard(
               icon: Icons.bolt_outlined,
               title: 'SINGLE-PASS NATIVE PIPELINE (RUST DSP)',
-              subtitle:
-                  'Zero Duplicate Decoding Across Loudness, Waveform & Fingerprinting',
+              subtitle: 'Zero Duplicate Decoding Across Loudness, Waveform & Fingerprinting',
               trailing: const StudioBadge(
                 label: '1 Decode Pass',
                 color: StudioColors.accentCyan,
@@ -366,32 +364,28 @@ class AudioAnalyzerView extends StatelessWidget {
                     tag: 'STAGE 1',
                     title: 'Header & Container Fast-Path',
                     accentTag: '< 1 ms • Zero PCM Decode',
-                    description:
-                        'When ReplayGain, Waveform, and Chromaprint are disabled, native probing reads AudioInfo and container metadata tags straight from file headers without decoding sample frames.',
+                    description: 'When ReplayGain, Waveform, and Chromaprint are disabled, native probing reads AudioInfo and container metadata tags straight from file headers without decoding sample frames.',
                     color: StudioColors.accentCyan,
                   ),
                   _buildPipelineStageCard(
                     tag: 'STAGE 2',
                     title: 'Livestream Guard Short-Circuit',
                     accentTag: 'deck.is_live_stream()',
-                    description:
-                        'Unbounded broadcasts (ICY / live radio) skip whole-track loudness, waveform, and fingerprint scans immediately, returning codec info and stream metadata with duration: null.',
+                    description: 'Unbounded broadcasts (ICY / live radio) skip whole-track loudness, waveform, and fingerprint scans immediately, returning codec info and stream metadata with duration: null.',
                     color: StudioColors.accentRose,
                   ),
                   _buildPipelineStageCard(
                     tag: 'STAGE 3',
                     title: 'Unified PCM Pull Loop',
                     accentTag: 'analyze_audio_source',
-                    description:
-                        'One CPU pull loop feeds each decoded stereo frame simultaneously into BS.1770-4 K-weighting (1681.97 Hz HS + 38.14 Hz RLB biquads, 400 ms dual-gated LUFS to -18.0 LUFS target), 100-block waveform RMS, and Chromaprint (Algorithm::Test2).',
+                    description: 'One CPU pull loop feeds each decoded stereo frame simultaneously into BS.1770-4 K-weighting (1681.97 Hz HS + 38.14 Hz RLB biquads, 400 ms dual-gated LUFS to -18.0 LUFS target), 100-block waveform RMS, and Chromaprint (Algorithm::Test2).',
                     color: StudioColors.accentPurple,
                   ),
                   _buildPipelineStageCard(
                     tag: 'STAGE 4',
                     title: 'Zero-Churn Chromaprint Scratch Buffer',
                     accentTag: 'pcm_i16_buf reuse',
-                    description:
-                        'Converts decoded float chunks to 16-bit PCM inside a reusable pre-allocated Vec<i16> cleared in place between chunks, avoiding repeated heap allocations during fingerprinting.',
+                    description: 'Converts decoded float chunks to 16-bit PCM inside a reusable pre-allocated Vec<i16> cleared in place between chunks, avoiding repeated heap allocations during fingerprinting.',
                     color: StudioColors.accentEmerald,
                   ),
                 ],
@@ -402,8 +396,7 @@ class AudioAnalyzerView extends StatelessWidget {
             StudioCard(
               icon: Icons.memory_outlined,
               title: 'MEMORY, WORKER & CACHING OPTIMIZATIONS',
-              subtitle:
-                  'O(1) Native Envelope Memory • Serial Queue Coalescing & Cache Deduplication',
+              subtitle: 'O(1) Native Envelope Memory • Serial Queue Coalescing & Cache Deduplication',
               trailing: const StudioBadge(
                 label: 'O(1) RAM',
                 color: StudioColors.accentEmerald,
@@ -415,32 +408,28 @@ class AudioAnalyzerView extends StatelessWidget {
                     tag: 'OPT 1',
                     title: 'Dynamic 2:1 RMS Waveform Decimation',
                     accentTag: 'MAX_BUCKETS = 2048',
-                    description:
-                        'AdaptiveWaveformAccumulator begins at 256 frames/bucket. Reaching 2,048 buckets triggers pairwise quadratic RMS folding (sqrt((a² + b²) / 2)) and doubles frames_per_block, keeping memory under 16 KB even for 10+ hour tracks.',
+                    description: 'AdaptiveWaveformAccumulator begins at 256 frames/bucket. Reaching 2,048 buckets triggers pairwise quadratic RMS folding (sqrt((a² + b²) / 2)) and doubles frames_per_block, keeping memory under 16 KB even for 10+ hour tracks.',
                     color: StudioColors.accentEmerald,
                   ),
                   _buildPipelineStageCard(
                     tag: 'OPT 2',
                     title: 'Isolated Background Analysis Deck',
                     accentTag: 'new_analysis_deck',
-                    description:
-                        'Runs at maximum CPU throughput on an isolated offline StreamingDeck thread so real-time audio hardware callbacks and crossfades never suffer mutex contention or buffer dropouts.',
+                    description: 'Runs at maximum CPU throughput on an isolated offline StreamingDeck thread so real-time audio hardware callbacks and crossfades never suffer mutex contention or buffer dropouts.',
                     color: StudioColors.accentCyan,
                   ),
                   _buildPipelineStageCard(
                     tag: 'OPT 3',
                     title: 'Serial Worker & Track-Switch Coalescing',
                     accentTag: 'Latest-Wins Queue',
-                    description:
-                        'AudioAnalyzerController keeps only one active decode pass and replaces any unstarted pending request on rapid Next/Previous track changes, preventing redundant background decodes.',
+                    description: 'AudioAnalyzerController keeps only one active decode pass and replaces any unstarted pending request on rapid Next/Previous track changes, preventing redundant background decodes.',
                     color: StudioColors.accentAmber,
                   ),
                   _buildPipelineStageCard(
                     tag: 'OPT 4',
                     title: 'Session Cache & AcoustID Deduplication',
                     accentTag: '0 ms Revisits + Sync',
-                    description:
-                        'Completed results stay cached per track ID for instant revisits, synchronize ReplayGainConfig straight into engine.action.setReplayGain, and deduplicate concurrent AcoustID HTTP lookups.',
+                    description: 'Completed results stay cached per track ID for instant revisits, synchronize ReplayGainConfig straight into engine.action.setReplayGain, and deduplicate concurrent AcoustID HTTP lookups.',
                     color: StudioColors.accentPurple,
                   ),
                 ],

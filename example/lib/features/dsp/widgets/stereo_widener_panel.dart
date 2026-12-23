@@ -67,11 +67,7 @@ class StereoWidenerPanel extends StatelessWidget {
 }
 
 /// Preview rendering [StereoWidenerPanel] in an active `1.35x` width state.
-@StudioPreview(
-  name: 'Stereo Widener',
-  group: 'DSP',
-  size: Size(320, 170),
-)
+@StudioPreview(name: 'Stereo Widener', group: 'DSP', size: Size(320, 170))
 Widget stereoWidenerPanelPreview() {
   return const StereoWidenerPanel(
     enabled: true,

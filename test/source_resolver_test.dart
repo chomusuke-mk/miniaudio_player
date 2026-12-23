@@ -55,7 +55,8 @@ Uint8List _buildTestWavBytes({
 
   var off = 44;
   for (var i = 0; i < numFrames; i++) {
-    final s = (math.sin(2.0 * math.pi * 440.0 * i / sampleRate) * 12000).round();
+    final s =
+        (math.sin(2.0 * math.pi * 440.0 * i / sampleRate) * 12000).round();
     for (var ch = 0; ch < channels; ch++) {
       bd.setInt16(off, s, Endian.little);
       off += 2;
@@ -73,7 +74,9 @@ void main() {
   });
 
   group('URI Normalization & Scheme Dispatch Matrix', () {
-    test('normalizes file:// URIs on POSIX and Windows including # and localhost', () {
+    test(
+        'normalizes file:// URIs on POSIX and Windows including # and localhost',
+        () {
       expect(
         normalizeAudioSourceUri(
           'file:///tmp/%23BrooklynBloodPop%21-SyKo.opus',
@@ -172,8 +175,11 @@ void main() {
       expect(winDrive.hasError, isFalse);
     });
 
-    test('normalizes Web asset:// URLs across release, profile, and debug without HEAD probes', () {
-      final base = Uri.parse('https://user.github.io/miniaudio_player/index.html');
+    test(
+        'normalizes Web asset:// URLs across release, profile, and debug without HEAD probes',
+        () {
+      final base =
+          Uri.parse('https://user.github.io/miniaudio_player/index.html');
       final releaseHash = normalizeAudioSourceUri(
         'asset://assets/music/#BrooklynBloodPop!-SyKo.opus',
         isWeb: true,
@@ -254,7 +260,9 @@ void main() {
       expect(relWeb.strippedOpfsPrefix, isFalse);
     });
 
-    test('normalizes Web OPFS relative/absolute equivalence, optional opfs:// prefix, and strict invalid names', () {
+    test(
+        'normalizes Web OPFS relative/absolute equivalence, optional opfs:// prefix, and strict invalid names',
+        () {
       // Equivalence: '/temporal/sistema/test/1.wav' == 'temporal/sistema/test/1.wav' != '1.wav'
       final absWeb = normalizeAudioSourceUri(
         '/temporal/sistema/test/1.wav',
@@ -303,7 +311,8 @@ void main() {
       expect(prefixedWeb.hasError, isFalse);
       expect(prefixedWeb.resolveInDart, isFalse);
       expect(prefixedWeb.strippedOpfsPrefix, isTrue);
-      expect(prefixedWeb.normalizedSource, equals('temporal/sistema/test/1.wav'));
+      expect(
+          prefixedWeb.normalizedSource, equals('temporal/sistema/test/1.wav'));
 
       final logs = <(MiniaudioLogLevel, String)>[];
       final prevLog = MiniaudioPlayerGlobalConfig.onLog;
@@ -365,7 +374,9 @@ void main() {
       }
     });
 
-    test('normalizes data://, data:, icy://, package:, and preserves AudioSource.uri', () {
+    test(
+        'normalizes data://, data:, icy://, package:, and preserves AudioSource.uri',
+        () {
       final wavBytes = _buildTestWavBytes(durationMs: 120);
       final b64 = base64Encode(wavBytes);
       final dataSlash = AudioSource('data://audio/wav;base64,$b64');
@@ -379,7 +390,8 @@ void main() {
         isAndroid: false,
         isDebug: true,
       );
-      expect(pkgNative.normalizedSource, equals('asset://packages/my_pkg/assets/sfx.wav'));
+      expect(pkgNative.normalizedSource,
+          equals('asset://packages/my_pkg/assets/sfx.wav'));
       expect(pkgNative.resolveInDart, isTrue);
 
       final icyNorm = normalizeAudioSourceUri(
@@ -389,17 +401,21 @@ void main() {
         isAndroid: false,
         isDebug: true,
       );
-      expect(icyNorm.normalizedSource, equals('http://radio.example.com:8000/stream'));
+      expect(icyNorm.normalizedSource,
+          equals('http://radio.example.com:8000/stream'));
       expect(icyNorm.resolveInDart, isFalse);
 
-      final assetSrc = AudioSource('asset://assets/music/#BrooklynBloodPop!-SyKo.opus');
+      final assetSrc =
+          AudioSource('asset://assets/music/#BrooklynBloodPop!-SyKo.opus');
       expect(
         assetSrc.uri,
         equals('asset://assets/music/#BrooklynBloodPop!-SyKo.opus'),
       );
     });
 
-    test('assigns descriptive errorUnsupported (-10) and errorInvalidArgs (-2) cleanly', () {
+    test(
+        'assigns descriptive errorUnsupported (-10) and errorInvalidArgs (-2) cleanly',
+        () {
       for (final uri in [
         'ftp://files.example.com/song.mp3',
         'ftps://files.example.com/song.mp3',
@@ -453,7 +469,8 @@ void main() {
         isAndroid: false,
         isDebug: true,
       );
-      expect(nonAndroidContent.directErrorCode, equals(MapResult.errorUnsupported));
+      expect(nonAndroidContent.directErrorCode,
+          equals(MapResult.errorUnsupported));
 
       final androidContent = normalizeAudioSourceUri(
         'content://media/external/audio/media/42',
@@ -472,7 +489,8 @@ void main() {
         isAndroid: false,
         isDebug: true,
       );
-      expect(nonAndroidResource.directErrorCode, equals(MapResult.errorUnsupported));
+      expect(nonAndroidResource.directErrorCode,
+          equals(MapResult.errorUnsupported));
 
       final androidResource = normalizeAudioSourceUri(
         'android.resource://com.example.app/raw/tone',
@@ -487,20 +505,22 @@ void main() {
   });
 
   group('End-to-End Resolution & Error Handling', () {
-    test('unsupported and malformed sources fail cleanly on analyzeAudio, analyzeAudioSync, and player', () async {
+    test(
+        'unsupported and malformed sources fail cleanly on analyzeAudio, analyzeAudioSync, and player',
+        () async {
       await expectLater(
         () => MiniaudioPlayer.analyzeAudio('ftp://example.com/track.mp3'),
         throwsA(
-          isA<MiniaudioPlayerException>()
-              .having((e) => e.errorCode, 'errorCode', MapResult.errorUnsupported),
+          isA<MiniaudioPlayerException>().having(
+              (e) => e.errorCode, 'errorCode', MapResult.errorUnsupported),
         ),
       );
 
       expect(
         () => MiniaudioPlayer.analyzeAudioSync('rtsp://example.com/live'),
         throwsA(
-          isA<MiniaudioPlayerException>()
-              .having((e) => e.errorCode, 'errorCode', MapResult.errorUnsupported),
+          isA<MiniaudioPlayerException>().having(
+              (e) => e.errorCode, 'errorCode', MapResult.errorUnsupported),
         ),
       );
 
@@ -508,7 +528,8 @@ void main() {
         () => MiniaudioPlayer.analyzeAudioSync('asset://assets/test_tone.wav'),
         throwsA(
           isA<MiniaudioPlayerException>()
-              .having((e) => e.errorCode, 'errorCode', MapResult.errorUnsupported)
+              .having(
+                  (e) => e.errorCode, 'errorCode', MapResult.errorUnsupported)
               .having((e) => e.message, 'message', contains('analyzeAudio()')),
         ),
       );
@@ -516,8 +537,9 @@ void main() {
       final player = MiniaudioPlayer();
       try {
         await expectLater(
-          () => player.action.setQueue([AudioSource('ftp://example.com/a.mp3')])
-              .then((_) => player.action.play()),
+          () => player.action
+              .setQueue([AudioSource('ftp://example.com/a.mp3')]).then(
+                  (_) => player.action.play()),
           throwsA(isA<MiniaudioPlayerException>()),
         );
       } finally {
@@ -538,7 +560,8 @@ void main() {
           expect(analysis.audioInfo.duration?.inMilliseconds, greaterThan(500));
 
           final syncAnalysis = MiniaudioPlayer.analyzeAudioSync(uri);
-          expect(syncAnalysis.audioInfo.duration?.inMilliseconds, greaterThan(500));
+          expect(syncAnalysis.audioInfo.duration?.inMilliseconds,
+              greaterThan(500));
 
           final player = MiniaudioPlayer(queue: [AudioSource(uri)]);
           try {
@@ -555,7 +578,9 @@ void main() {
       }
     });
 
-    test('asset:// plays, pre-warms crossfade, analyzes, and decodes SFX via TestAssetBundle', () async {
+    test(
+        'asset:// plays, pre-warms crossfade, analyzes, and decodes SFX via TestAssetBundle',
+        () async {
       final wavBytes = _buildTestWavBytes(durationMs: 700);
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -575,20 +600,22 @@ void main() {
       }
 
       messenger.setMockMessageHandler('flutter/assets', assetHandler);
-      addTearDown(() => messenger.setMockMessageHandler('flutter/assets', null));
+      addTearDown(
+          () => messenger.setMockMessageHandler('flutter/assets', null));
 
-      final analysis = await MiniaudioPlayer.analyzeAudio('asset://assets/test #1.wav');
+      final analysis =
+          await MiniaudioPlayer.analyzeAudio('asset://assets/test #1.wav');
       expect(analysis.audioInfo.duration?.inMilliseconds, greaterThan(500));
 
-      final pkgAnalysis =
-          await MiniaudioPlayer.analyzeAudio('package:sample_pkg/assets/bell.wav');
+      final pkgAnalysis = await MiniaudioPlayer.analyzeAudio(
+          'package:sample_pkg/assets/bell.wav');
       expect(pkgAnalysis.audioInfo.duration?.inMilliseconds, greaterThan(500));
 
       await expectLater(
         () => MiniaudioPlayer.analyzeAudio('asset://assets/missing_audio.wav'),
         throwsA(
-          isA<MiniaudioPlayerException>()
-              .having((e) => e.errorCode, 'errorCode', MapResult.errorFileNotFound),
+          isA<MiniaudioPlayerException>().having(
+              (e) => e.errorCode, 'errorCode', MapResult.errorFileNotFound),
         ),
       );
 
@@ -617,7 +644,9 @@ void main() {
       }
     });
 
-    test('ws:// streams binary WAV from loopback WebSocket and cleans up on dispose', () async {
+    test(
+        'ws:// streams binary WAV from loopback WebSocket and cleans up on dispose',
+        () async {
       final wavBytes = _buildTestWavBytes(durationMs: 2500);
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       addTearDown(() => server.close(force: true));
@@ -650,9 +679,9 @@ void main() {
       final unreachablePlayer = MiniaudioPlayer();
       try {
         await expectLater(
-          () => unreachablePlayer.action
-              .setQueue([AudioSource('ws://127.0.0.1:${server.port + 1}/bad.wav')])
-              .then((_) => unreachablePlayer.action.play()),
+          () => unreachablePlayer.action.setQueue([
+            AudioSource('ws://127.0.0.1:${server.port + 1}/bad.wav')
+          ]).then((_) => unreachablePlayer.action.play()),
           throwsA(isA<MiniaudioPlayerException>()),
         );
       } finally {
@@ -660,7 +689,9 @@ void main() {
       }
     });
 
-    test('WebSocketFifoBuffer preserves partial frame offsets and enforces backpressure bound', () async {
+    test(
+        'WebSocketFifoBuffer preserves partial frame offsets and enforces backpressure bound',
+        () async {
       final fifo = WebSocketFifoBuffer(maxBufferedBytes: 16);
       fifo.push(Uint8List.fromList([1, 2, 3, 4, 5, 6]));
       fifo.push(Uint8List.fromList([7, 8, 9, 10]));
@@ -676,11 +707,14 @@ void main() {
       fifo.markClosed();
 
       final tail = await fifo.readUpTo(64);
-      expect(tail, equals(Uint8List.fromList(List<int>.generate(15, (i) => 20 + i))));
+      expect(tail,
+          equals(Uint8List.fromList(List<int>.generate(15, (i) => 20 + i))));
       expect(await fifo.readUpTo(64), isEmpty);
     });
 
-    test('data://, file://, and unbundled asset errors work cleanly inside Isolate.run', () async {
+    test(
+        'data://, file://, and unbundled asset errors work cleanly inside Isolate.run',
+        () async {
       final wavBytes = _buildTestWavBytes(durationMs: 400);
       final dataUri = 'data://audio/wav;base64,${base64Encode(wavBytes)}';
       final tmpDir = await Directory.systemTemp.createTemp('map_isolate_');
@@ -701,7 +735,8 @@ void main() {
           var unbundledCode = 0;
           var unbundledMsg = '';
           try {
-            await MiniaudioPlayer.analyzeAudio('asset://assets/iso_missing.wav');
+            await MiniaudioPlayer.analyzeAudio(
+                'asset://assets/iso_missing.wav');
           } on MiniaudioPlayerException catch (e) {
             unbundledCode = e.errorCode ?? 0;
             unbundledMsg = e.message;
@@ -724,9 +759,12 @@ void main() {
       }
     });
 
-    test('extractExtensionHintFromSource preserves # in local paths and strips query/fragment on URLs', () {
+    test(
+        'extractExtensionHintFromSource preserves # in local paths and strips query/fragment on URLs',
+        () {
       expect(
-        extractExtensionHintFromSource('assets/music/#BrooklynBloodPop!-SyKo.opus'),
+        extractExtensionHintFromSource(
+            'assets/music/#BrooklynBloodPop!-SyKo.opus'),
         equals('opus'),
       );
       expect(
@@ -734,16 +772,20 @@ void main() {
         equals('flac'),
       );
       expect(
-        extractExtensionHintFromSource('wss://audio.example.com/live.ogg?token=1#top'),
+        extractExtensionHintFromSource(
+            'wss://audio.example.com/live.ogg?token=1#top'),
         equals('ogg'),
       );
       expect(
-        extractExtensionHintFromSource('content://media/external/audio/media/42.mp3?foo=bar'),
+        extractExtensionHintFromSource(
+            'content://media/external/audio/media/42.mp3?foo=bar'),
         equals('mp3'),
       );
     });
 
-    test('Dart resolver rejects native Android schemes on host VM without MethodChannel', () async {
+    test(
+        'Dart resolver rejects native Android schemes on host VM without MethodChannel',
+        () async {
       expect(isAndroidNativeAssetFastPathSupported, equals(Platform.isAndroid));
 
       for (final uri in <String>[
@@ -758,12 +800,15 @@ void main() {
             'code',
             MapResult.errorUnsupported,
           ),
-          reason: '$uri must be handled natively on Android rather than Dart MethodChannel',
+          reason:
+              '$uri must be handled natively on Android rather than Dart MethodChannel',
         );
       }
     });
 
-    test('findBundleFlutterAssetFileForTest locates iOS, macOS, and Linux/Windows bundle assets', () async {
+    test(
+        'findBundleFlutterAssetFileForTest locates iOS, macOS, and Linux/Windows bundle assets',
+        () async {
       final tmp = await Directory.systemTemp.createTemp('map_bundle_assets_');
       try {
         // 1. iOS primary bundle layout: <exe>/Frameworks/App.framework/flutter_assets

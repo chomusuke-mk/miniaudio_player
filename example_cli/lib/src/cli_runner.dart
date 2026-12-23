@@ -34,7 +34,8 @@ class MiniaudioCliRunner extends CommandRunner<int> {
       ..addOption(
         'lib-path',
         abbr: 'L',
-        help: 'Override native library path (libminiaudio_player.{so,dylib,dll}).',
+        help:
+            'Override native library path (libminiaudio_player.{so,dylib,dll}).',
       )
       ..addOption(
         'log-level',
@@ -60,7 +61,8 @@ class MiniaudioCliRunner extends CommandRunner<int> {
       ..addMultiOption(
         'output',
         abbr: 'O',
-        help: 'Output destination as <deviceId> or <deviceId>:<busSource> (repeatable).',
+        help:
+            'Output destination as <deviceId> or <deviceId>:<busSource> (repeatable).',
       )
       ..addFlag(
         'no-color',
@@ -120,10 +122,12 @@ Future<int> runCli(
     term.errWriteln('Invalid argument: $e');
     return ExitCode.usage.code;
   } on FileSystemException catch (e) {
-    term.errWriteln('File not found / I/O error: ${e.message} (${e.path ?? ''})');
+    term.errWriteln(
+        'File not found / I/O error: ${e.message} (${e.path ?? ''})');
     return ExitCode.noInput.code;
   } on MiniaudioPlayerException catch (e) {
-    term.errWriteln('Audio engine error (${e.errorCode ?? 'unknown'}): ${e.message}');
+    term.errWriteln(
+        'Audio engine error (${e.errorCode ?? 'unknown'}): ${e.message}');
     return ExitCode.data.code;
   } catch (e, st) {
     term.errWriteln('Unexpected error: $e');

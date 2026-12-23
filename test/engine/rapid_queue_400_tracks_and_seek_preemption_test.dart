@@ -44,8 +44,9 @@ void main() {
     test(
         'Rapid consecutive seeks preempt previous in-flight seeks without delay',
         () async {
-      final player =
-          MiniaudioPlayer(queue: [AudioSource('example/assets/music/17_Running_To_Meet_The_Sun.wav')]);
+      final player = MiniaudioPlayer(queue: [
+        AudioSource('example/assets/music/17_Running_To_Meet_The_Sun.wav')
+      ]);
       await player.action.play();
 
       final stopwatch = Stopwatch()..start();

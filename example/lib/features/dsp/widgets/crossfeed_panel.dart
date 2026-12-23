@@ -179,11 +179,7 @@ class CrossfeedPanel extends StatelessWidget {
 void _noopCrossfeedPreset(Crossfeed _) {}
 
 /// Preview rendering [CrossfeedPanel] with the Moffat-Bauer preset enabled.
-@StudioPreview(
-  name: 'Bauer BS2B Crossfeed',
-  group: 'DSP',
-  size: Size(320, 240),
-)
+@StudioPreview(name: 'Bauer BS2B Crossfeed', group: 'DSP', size: Size(320, 240))
 Widget crossfeedPanelPreview() {
   return CrossfeedPanel(
     crossfeed: Crossfeed.moffatBauer.copyWith(enabled: true),

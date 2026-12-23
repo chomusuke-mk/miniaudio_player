@@ -191,9 +191,7 @@ class WaveformPainter extends CustomPainter {
     // Layer 3c: Played region ahead of buffered end.
     if (playheadX > endX) {
       canvas.save();
-      canvas.clipRect(
-        Rect.fromLTWH(endX, 0, playheadX - endX, size.height),
-      );
+      canvas.clipRect(Rect.fromLTWH(endX, 0, playheadX - endX, size.height));
 
       final tailPaint = Paint()
         ..color = playedColor.withValues(alpha: 0.30)
@@ -247,8 +245,10 @@ class WaveformPainter extends CustomPainter {
 
     // Layer 5: Playhead scrubber cursor.
     if (clampedProgress >= 0.0 && clampedProgress <= 1.0) {
-      final clampedPlayheadX =
-          (size.width * clampedProgress).clamp(0.0, size.width);
+      final clampedPlayheadX = (size.width * clampedProgress).clamp(
+        0.0,
+        size.width,
+      );
       final playheadPaint = Paint()
         ..color = Colors.white
         ..strokeWidth = 2.0;

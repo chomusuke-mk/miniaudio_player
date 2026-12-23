@@ -35,7 +35,9 @@ String describeEqualizer(Equalizer eq) {
   for (final entry in eqPresetCycle) {
     if (eq == entry.eq) return entry.name;
   }
-  return eq.enabled ? 'custom(${eq.hz31.toStringAsFixed(1)}..${eq.hz16k.toStringAsFixed(1)})' : 'off';
+  return eq.enabled
+      ? 'custom(${eq.hz31.toStringAsFixed(1)}..${eq.hz16k.toStringAsFixed(1)})'
+      : 'off';
 }
 
 String describeReverb(Reverb r) {
@@ -51,7 +53,9 @@ String describeCrossfeed(Crossfeed c) {
   for (final entry in crossfeedPresetCycle) {
     if (c == entry.crossfeed) return entry.name;
   }
-  return c.enabled ? '${c.cutoffHz.round()}Hz/${c.feedDb.toStringAsFixed(1)}dB' : 'off';
+  return c.enabled
+      ? '${c.cutoffHz.round()}Hz/${c.feedDb.toStringAsFixed(1)}dB'
+      : 'off';
 }
 
 /// Renders a rich status snapshot of [player] for CLI & HUD views.
@@ -85,9 +89,8 @@ List<String> buildPlayerStatusLines(
   };
 
   final durMs = st.duration?.inMilliseconds ?? 0;
-  final bufferedRatio = durMs > 0
-      ? (st.buffer.end.inMilliseconds / durMs).clamp(0.0, 1.0)
-      : 0.0;
+  final bufferedRatio =
+      durMs > 0 ? (st.buffer.end.inMilliseconds / durMs).clamp(0.0, 1.0) : 0.0;
 
   lines.add('$stateBadge ${term.bold(trackLabel)}  ${term.dim('($qLabel)')}');
   lines.add(
@@ -143,7 +146,8 @@ List<String> buildPlayerStatusLines(
     'RG=${st.replayGainMode.name}',
   );
 
-  final outDesc = st.outputs.map((o) => '${o.deviceId}:${o.source.name}').join(', ');
+  final outDesc =
+      st.outputs.map((o) => '${o.deviceId}:${o.source.name}').join(', ');
   final micDesc = st.inputs.isEmpty
       ? 'off'
       : '${st.inputs.map((i) => i.deviceId).join(',')} '
@@ -207,14 +211,16 @@ Future<HudExitReason> runLiveHudLoop({
 
   var eqIdx = eqPresetCycle.indexWhere((e) => e.eq == player.state.equalizer);
   if (eqIdx < 0) eqIdx = 0;
-  var revIdx = reverbPresetCycle.indexWhere((e) => e.reverb == player.state.reverb);
+  var revIdx =
+      reverbPresetCycle.indexWhere((e) => e.reverb == player.state.reverb);
   if (revIdx < 0) revIdx = 0;
-  var cfIdx =
-      crossfeedPresetCycle.indexWhere((e) => e.crossfeed == player.state.crossfeed);
+  var cfIdx = crossfeedPresetCycle
+      .indexWhere((e) => e.crossfeed == player.state.crossfeed);
   if (cfIdx < 0) cfIdx = 0;
 
   String? notice;
-  var seenPlaying = player.state.isPlaying || player.state.playbackState.isPlaying;
+  var seenPlaying =
+      player.state.isPlaying || player.state.playbackState.isPlaying;
   var mutatingChain = Future<void>.value();
 
   void scheduleAction(String label, Future<void> Function() fn) {
@@ -232,7 +238,9 @@ Future<HudExitReason> runLiveHudLoop({
     switch (key) {
       case SpecialKeyInput(key: SpecialKey.escape):
         completeWith(
-          allowBackToRepl ? HudExitReason.backToRepl : HudExitReason.quitRequested,
+          allowBackToRepl
+              ? HudExitReason.backToRepl
+              : HudExitReason.quitRequested,
         );
       case SpecialKeyInput(key: SpecialKey.left):
         final t = parseSeekTarget('-5s', player.state.position);
@@ -312,7 +320,8 @@ Future<HudExitReason> runLiveHudLoop({
             scheduleAction('pitch', () => player.action.setPitch(pt));
           case 'l':
             final modes = LoopMode.values;
-            final nextMode = modes[(player.state.loopMode.index + 1) % modes.length];
+            final nextMode =
+                modes[(player.state.loopMode.index + 1) % modes.length];
             notice = 'LoopMode -> ${nextMode.name}';
             scheduleAction('loop', () => player.action.setLoopMode(nextMode));
           case 's':
@@ -326,7 +335,8 @@ Future<HudExitReason> runLiveHudLoop({
           case 'v':
             final nextViz = !player.state.visualizerEnabled;
             notice = 'Visualizer -> ${nextViz ? 'ON' : 'off'}';
-            scheduleAction('visualizer', () => player.action.setVisualizerEnabled(nextViz));
+            scheduleAction('visualizer',
+                () => player.action.setVisualizerEnabled(nextViz));
           case 'e':
             eqIdx = (eqIdx + 1) % eqPresetCycle.length;
             final preset = eqPresetCycle[eqIdx];
@@ -336,17 +346,20 @@ Future<HudExitReason> runLiveHudLoop({
             revIdx = (revIdx + 1) % reverbPresetCycle.length;
             final preset = reverbPresetCycle[revIdx];
             notice = 'Reverb -> ${preset.name}';
-            scheduleAction('reverb', () => player.action.setReverb(preset.reverb));
+            scheduleAction(
+                'reverb', () => player.action.setReverb(preset.reverb));
           case 'c':
             cfIdx = (cfIdx + 1) % crossfeedPresetCycle.length;
             final preset = crossfeedPresetCycle[cfIdx];
             notice = 'Crossfeed -> ${preset.name}';
-            scheduleAction('crossfeed', () => player.action.setCrossfeed(preset.crossfeed));
+            scheduleAction('crossfeed',
+                () => player.action.setCrossfeed(preset.crossfeed));
           case 'd':
             final hasMic = player.state.inputs.isNotEmpty;
             if (hasMic) {
               notice = 'Mic -> OFF';
-              scheduleAction('mic off', () => player.action.setInputs(const {}));
+              scheduleAction(
+                  'mic off', () => player.action.setInputs(const {}));
             } else {
               notice = 'Mic -> ON (AUTO + ducking)';
               scheduleAction(
@@ -354,7 +367,8 @@ Future<HudExitReason> runLiveHudLoop({
                 () => player.action.setInputs({
                   const AudioInput(
                     deviceId: 'AUTO',
-                    config: AudioInputConfig(ducking: DuckingConfig(enabled: true)),
+                    config:
+                        AudioInputConfig(ducking: DuckingConfig(enabled: true)),
                   ),
                 }),
               );

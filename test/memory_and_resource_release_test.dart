@@ -13,8 +13,7 @@ class _LoopbackAudioServer {
 
   int get port => server.port;
 
-  String rangeUrl(String filename) =>
-      'http://127.0.0.1:$port/range/$filename';
+  String rangeUrl(String filename) => 'http://127.0.0.1:$port/range/$filename';
 
   String nonRangeUrl(String filename) =>
       'http://127.0.0.1:$port/norange/$filename';
@@ -77,19 +76,19 @@ class _LoopbackAudioServer {
       req.response.headers.set(HttpHeaders.acceptRangesHeader, 'bytes');
       final rangeHdr = req.headers.value(HttpHeaders.rangeHeader);
       if (rangeHdr != null) {
-        final match = RegExp(r'^bytes=(\d*)-(\d*)$').firstMatch(rangeHdr.trim());
+        final match =
+            RegExp(r'^bytes=(\d*)-(\d*)$').firstMatch(rangeHdr.trim());
         if (match != null) {
           final start =
               match.group(1)!.isEmpty ? 0 : int.parse(match.group(1)!);
-          final rawEnd = match.group(2)!.isEmpty
-              ? total - 1
-              : int.parse(match.group(2)!);
+          final rawEnd =
+              match.group(2)!.isEmpty ? total - 1 : int.parse(match.group(2)!);
           final end = rawEnd >= total ? total - 1 : rawEnd;
           if (start >= 0 && start <= end && start < total) {
             final len = end - start + 1;
             req.response.statusCode = HttpStatus.partialContent;
-            req.response.headers
-                .set(HttpHeaders.contentRangeHeader, 'bytes $start-$end/$total');
+            req.response.headers.set(
+                HttpHeaders.contentRangeHeader, 'bytes $start-$end/$total');
             req.response.contentLength = len;
             try {
               req.response.add(Uint8List.sublistView(bytes, start, end + 1));
@@ -156,7 +155,8 @@ void main() {
               server.nonRangeUrl('05_Burning_in_the_Electric_Light.ogg'),
             ),
             AudioSource(
-              _resolveLocalPath('example/assets/music/17_Running_To_Meet_The_Sun.wav'),
+              _resolveLocalPath(
+                  'example/assets/music/17_Running_To_Meet_The_Sun.wav'),
             ),
           ],
         );
@@ -231,8 +231,8 @@ void main() {
       'Repeated MiniaudioPlayer create/play/dispose cycles release native resources cleanly',
       () async {
         final rangeMp3 = server.rangeUrl('01_Apex_Momentum.mp3');
-        final localWav =
-            _resolveLocalPath('example/assets/music/17_Running_To_Meet_The_Sun.wav');
+        final localWav = _resolveLocalPath(
+            'example/assets/music/17_Running_To_Meet_The_Sun.wav');
 
         Future<void> runLifecycle() async {
           final p = MiniaudioPlayer(

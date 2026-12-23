@@ -67,13 +67,71 @@ abstract final class StudioPreviewData {
 
   /// Sample sinusoidal waveform amplitude curve containing 64 points.
   static List<double> get sampleWaveform => const [
-        0.18, 0.34, 0.56, 0.72, 0.49, 0.65, 0.88, 0.92, 0.74, 0.51, 0.38, 0.62,
-        0.79, 0.85, 0.67, 0.44, 0.31, 0.54, 0.82, 0.95, 0.77, 0.61, 0.46, 0.28,
-        0.36, 0.64, 0.75, 0.58, 0.42, 0.69, 0.87, 0.91, 0.71, 0.52, 0.35, 0.49,
-        0.73, 0.84, 0.66, 0.48, 0.29, 0.57, 0.81, 0.89, 0.70, 0.53, 0.39, 0.61,
-        0.76, 0.63, 0.45, 0.32, 0.55, 0.78, 0.86, 0.68, 0.50, 0.37, 0.60, 0.74,
-        0.59, 0.41, 0.26, 0.19,
-      ];
+    0.18,
+    0.34,
+    0.56,
+    0.72,
+    0.49,
+    0.65,
+    0.88,
+    0.92,
+    0.74,
+    0.51,
+    0.38,
+    0.62,
+    0.79,
+    0.85,
+    0.67,
+    0.44,
+    0.31,
+    0.54,
+    0.82,
+    0.95,
+    0.77,
+    0.61,
+    0.46,
+    0.28,
+    0.36,
+    0.64,
+    0.75,
+    0.58,
+    0.42,
+    0.69,
+    0.87,
+    0.91,
+    0.71,
+    0.52,
+    0.35,
+    0.49,
+    0.73,
+    0.84,
+    0.66,
+    0.48,
+    0.29,
+    0.57,
+    0.81,
+    0.89,
+    0.70,
+    0.53,
+    0.39,
+    0.61,
+    0.76,
+    0.63,
+    0.45,
+    0.32,
+    0.55,
+    0.78,
+    0.86,
+    0.68,
+    0.50,
+    0.37,
+    0.60,
+    0.74,
+    0.59,
+    0.41,
+    0.26,
+    0.19,
+  ];
 
   /// Sample track descriptor used across playback, queue, and analyzer previews.
   static final AudioTrack sampleTrack = AudioTrack(
@@ -105,14 +163,8 @@ abstract final class StudioPreviewData {
       resolvedName: 'Studio USB-C DAC',
       isAuto: true,
     ),
-    AudioDevice(
-      id: 'hw_dac_main',
-      name: 'Focusrite Scarlett 2i2',
-    ),
-    AudioDevice(
-      id: 'hw_cue_phones',
-      name: 'Monitor Headphones (Line Out)',
-    ),
+    AudioDevice(id: 'hw_dac_main', name: 'Focusrite Scarlett 2i2'),
+    AudioDevice(id: 'hw_cue_phones', name: 'Monitor Headphones (Line Out)'),
   ];
 
   /// Sample hardware input devices for microphone routing matrix previews.
@@ -123,10 +175,7 @@ abstract final class StudioPreviewData {
       resolvedName: 'Shure MV7 USB',
       isAuto: true,
     ),
-    AudioDevice(
-      id: 'mic_usb_podcast',
-      name: 'Shure MV7 USB',
-    ),
+    AudioDevice(id: 'mic_usb_podcast', name: 'Shure MV7 USB'),
   ];
 
   /// Sample 10-band visualizer frame displaying balanced bass, mids, and stereo RMS.
@@ -170,16 +219,8 @@ abstract final class StudioPreviewData {
     replayGainAlbumPeak: '1.089200',
     lyrics: 'Verse 1\nSynthesized waves across midnight skies.',
     chapters: const [
-      AudioChapter(
-        title: 'Intro Pulse',
-        startMs: 0,
-        endMs: 42000,
-      ),
-      AudioChapter(
-        title: 'Main Kinetic Drop',
-        startMs: 42000,
-        endMs: 135000,
-      ),
+      AudioChapter(title: 'Intro Pulse', startMs: 0, endMs: 42000),
+      AudioChapter(title: 'Main Kinetic Drop', startMs: 42000, endMs: 135000),
     ],
     customTags: const {'ENCODER': 'LAME 3.100', 'STUDIO_MIX': 'Master Rev B'},
     extended: const ExtendedMetadata(
@@ -215,27 +256,24 @@ abstract final class StudioPreviewData {
 
   /// Sample AcoustID match result list for lookup dialog body previews.
   static final AcoustIdLookupResult sampleAcoustIdResult =
-      AcoustIdLookupResult.success(
-        const [
-          AcoustIdMatch(
-            id: 'acoustid-match-01',
-            score: 0.96,
-            recordings: [
-              AcoustIdRecording(
-                id: 'mb-rec-01',
-                title: 'Apex Momentum',
-                artists: ['Elena Vance'],
-                releaseGroups: [
-                  AcoustIdReleaseGroup(
-                    id: 'mb-rg-01',
-                    title: 'Kinetic Landscapes',
-                    type: 'Album',
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ],
-        isFromCache: true,
-      );
+      AcoustIdLookupResult.success(const [
+        AcoustIdMatch(
+          id: 'acoustid-match-01',
+          score: 0.96,
+          recordings: [
+            AcoustIdRecording(
+              id: 'mb-rec-01',
+              title: 'Apex Momentum',
+              artists: ['Elena Vance'],
+              releaseGroups: [
+                AcoustIdReleaseGroup(
+                  id: 'mb-rg-01',
+                  title: 'Kinetic Landscapes',
+                  type: 'Album',
+                ),
+              ],
+            ),
+          ],
+        ),
+      ], isFromCache: true);
 }

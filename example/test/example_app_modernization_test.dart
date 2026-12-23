@@ -102,7 +102,10 @@ void main() {
         final eqCard = find.byType(EqualizerSubCard);
         expect(eqCard, findsOneWidget);
         expect(
-          find.descendant(of: eqCard, matching: find.text('Acoustic RBJ Curves')),
+          find.descendant(
+            of: eqCard,
+            matching: find.text('Acoustic RBJ Curves'),
+          ),
           findsNothing,
         );
         expect(
@@ -117,11 +120,7 @@ void main() {
           of: eqCard,
           matching: find.byType(Switch),
         );
-        await tester.scrollUntilVisible(
-          eqSwitch,
-          200,
-          scrollable: scrollable,
-        );
+        await tester.scrollUntilVisible(eqSwitch, 200, scrollable: scrollable);
         expect(tester.widget<Switch>(eqSwitch).value, isFalse);
         await tester.tap(eqSwitch);
         await tester.runAsync(() async {
@@ -459,8 +458,9 @@ void main() {
           100,
           scrollable: scrollable,
         );
-        final initialMetaValue =
-            tester.widget<Switch>(metadataSwitchFinder).value;
+        final initialMetaValue = tester
+            .widget<Switch>(metadataSwitchFinder)
+            .value;
         await tester.tap(metadataSwitchFinder);
         await tester.pump(const Duration(milliseconds: 100));
         expect(
@@ -549,7 +549,10 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 100));
         expect(tester.takeException(), isNull);
-        expect(find.text('ANALYSIS PIPELINE & SESSION TELEMETRY'), findsOneWidget);
+        expect(
+          find.text('ANALYSIS PIPELINE & SESSION TELEMETRY'),
+          findsOneWidget,
+        );
         expect(find.text('UNIFIED AUDIO ANALYZER'), findsOneWidget);
         expect(
           find.text('SINGLE-PASS NATIVE PIPELINE (RUST DSP)'),

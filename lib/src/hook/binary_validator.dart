@@ -16,7 +16,8 @@ void validateBinaryArchitectureOrThrow({
 }) {
   if (!file.existsSync()) {
     throw BuildError(
-      message: 'Native binary ($sourceDescription) does not exist at ${file.path}.',
+      message:
+          'Native binary ($sourceDescription) does not exist at ${file.path}.',
     );
   }
   final length = file.lengthSync();

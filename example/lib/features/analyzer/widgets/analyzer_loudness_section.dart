@@ -117,8 +117,7 @@ class AnalyzerLoudnessSection extends StatelessWidget {
             icon: Icons.tune,
             accentColor: StudioColors.accentPurple,
             title: 'REPLAY GAIN (BS.1770-4 / EBU R128)',
-            subtitle:
-                'ReplayGain normalizes playback volume to target loudness (-18.0 LUFS). Peak represents true-peak sample headroom to prevent clipping, and Gain specifies the recommended volume compensation offset.',
+            subtitle: 'ReplayGain normalizes playback volume to target loudness (-18.0 LUFS). Peak represents true-peak sample headroom to prevent clipping, and Gain specifies the recommended volume compensation offset.',
           ),
           Padding(
             padding: const EdgeInsets.all(10),
@@ -305,7 +304,9 @@ class AnalyzerAudioInfoSection extends StatelessWidget {
         'Channels',
         isLoading
             ? 'loading...'
-            : (info != null && info.channels > 0 ? '${info.channels} ch' : '--'),
+            : (info != null && info.channels > 0
+                  ? '${info.channels} ch'
+                  : '--'),
       ),
       (
         'Bit Depth',
@@ -340,10 +341,7 @@ class AnalyzerAudioInfoSection extends StatelessWidget {
                   ? _formatDuration(info.duration)
                   : '--'),
       ),
-      (
-        'Total Frames',
-        isLoading ? 'loading...' : _formatTotalFrames(info),
-      ),
+      ('Total Frames', isLoading ? 'loading...' : _formatTotalFrames(info)),
       ('File Size', isLoading ? 'loading...' : _formatByteSize(info?.fileSize)),
       (
         'Lossless',
@@ -369,8 +367,7 @@ class AnalyzerAudioInfoSection extends StatelessWidget {
             icon: Icons.info_outline,
             accentColor: StudioColors.accentCyan,
             title: 'AUDIO INFO',
-            subtitle:
-                'Extracted directly from headers at zero decoding cost without affecting playback performance.',
+            subtitle: 'Extracted directly from headers at zero decoding cost without affecting playback performance.',
           ),
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 4),

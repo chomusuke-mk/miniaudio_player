@@ -217,9 +217,7 @@ class StudioSubCardHeader extends StatelessWidget {
             ),
           if (subtitleSpans != null) ...[
             const SizedBox(height: 3),
-            Text.rich(
-              TextSpan(style: subtitleStyle, children: subtitleSpans),
-            ),
+            Text.rich(TextSpan(style: subtitleStyle, children: subtitleSpans)),
           ] else if (subtitle != null) ...[
             const SizedBox(height: 3),
             Text(subtitle!, style: subtitleStyle),

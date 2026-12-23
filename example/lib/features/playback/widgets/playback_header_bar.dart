@@ -192,11 +192,7 @@ class PlaybackHeaderBar extends StatelessWidget {
             children: [
               Row(
                 crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  thumbnail,
-                  const SizedBox(width: 10),
-                  titleColumn,
-                ],
+                children: [thumbnail, const SizedBox(width: 10), titleColumn],
               ),
               const SizedBox(height: 6),
               trailingWidgets,

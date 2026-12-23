@@ -17,6 +17,8 @@ Future<String> createTempRecordingFilePath(String fileName) async {
   }
   final recDir = await baseDir.createTemp('miniaudio_player_example_');
   final sep = Platform.pathSeparator;
-  final dirPath = recDir.path.endsWith(sep) ? recDir.path : '${recDir.path}$sep';
+  final dirPath = recDir.path.endsWith(sep)
+      ? recDir.path
+      : '${recDir.path}$sep';
   return '$dirPath$fileName';
 }

@@ -324,8 +324,7 @@ String resolveFileUriToPath(String rawUri, {required bool isWindows}) {
       normalized =
           'file:///${driveMatch.group(1)!}${driveMatch.group(2)!.replaceAll('\\', '/')}';
     } else if (normalized.toLowerCase().startsWith('file:///')) {
-      normalized =
-          'file:///${normalized.substring(8).replaceAll('\\', '/')}';
+      normalized = 'file:///${normalized.substring(8).replaceAll('\\', '/')}';
     }
   }
   // Preserve literal '#' as part of the filename instead of a URI fragment.

@@ -22,14 +22,16 @@ class AnalyzeCommand extends Command<int> {
       'Analyze local files, directories, or URLs (AudioInfo, EBU R128 LUFS, waveform, tags, Chromaprint).';
 
   @override
-  String get invocation => '${runner?.executableName ?? 'miniaudio_cli'} analyze <source...>';
+  String get invocation =>
+      '${runner?.executableName ?? 'miniaudio_cli'} analyze <source...>';
 
   AnalyzeCommand(this._terminalProvider) {
     argParser
       ..addFlag(
         'replay-gain',
         defaultsTo: true,
-        help: 'Compute EBU R128 integrated loudness (LUFS), peak, and ReplayGain.',
+        help:
+            'Compute EBU R128 integrated loudness (LUFS), peak, and ReplayGain.',
       )
       ..addFlag(
         'waveform',
@@ -65,7 +67,8 @@ class AnalyzeCommand extends Command<int> {
       ..addFlag(
         'sync',
         negatable: false,
-        help: 'Use synchronous MiniaudioPlayer.analyzeAudioSync (local files only).',
+        help:
+            'Use synchronous MiniaudioPlayer.analyzeAudioSync (local files only).',
       )
       ..addFlag(
         'demo',
@@ -222,13 +225,16 @@ void printAnalysisText(
   required AudioAnalysisResult result,
 }) {
   final info = result.audioInfo;
-  term.writeln('${term.bold(term.cyan(sourceLabel))} ${term.dim('(${elapsedMs}ms)')}');
+  term.writeln(
+      '${term.bold(term.cyan(sourceLabel))} ${term.dim('(${elapsedMs}ms)')}');
 
   final sr = info.rawSampleRate != null
       ? '${info.sampleRate} Hz (raw ${info.rawSampleRate} Hz)'
       : '${info.sampleRate} Hz';
-  final bps = info.bitsPerSample != null ? '${info.bitsPerSample}-bit' : 'float/lossy';
-  final sizeStr = info.fileSize != null ? formatBytes(info.fileSize!) : 'stream';
+  final bps =
+      info.bitsPerSample != null ? '${info.bitsPerSample}-bit' : 'float/lossy';
+  final sizeStr =
+      info.fileSize != null ? formatBytes(info.fileSize!) : 'stream';
 
   term.writeln(
     '  Format    : ${info.containerFormat} / ${info.codec} '
@@ -254,7 +260,8 @@ void printAnalysisText(
   final wf = result.waveform;
   if (wf != null && wf.points.isNotEmpty) {
     final asciiWidth = wf.length < 64 ? wf.length : 64;
-    term.writeln('  Waveform  : |${renderWaveformAscii(wf, width: asciiWidth)}| (${wf.length} pts)');
+    term.writeln(
+        '  Waveform  : |${renderWaveformAscii(wf, width: asciiWidth)}| (${wf.length} pts)');
   }
 
   final md = result.metadata;
@@ -269,7 +276,9 @@ void printAnalysisText(
     if (parts.isNotEmpty) {
       term.writeln('  Metadata  : ${parts.join('  ')}');
     }
-    if (md.tagFormats.isNotEmpty || md.chapters.isNotEmpty || md.pictures.isNotEmpty) {
+    if (md.tagFormats.isNotEmpty ||
+        md.chapters.isNotEmpty ||
+        md.pictures.isNotEmpty) {
       term.writeln(
         '  Tags/Extra: formats=${md.tagFormats}, '
         'pictures=${md.pictures.length}, chapters=${md.chapters.length}, '
@@ -343,7 +352,8 @@ Map<String, Object?> analysisToJson({
         'tagFormats': md.tagFormats,
         'picturesCount': md.pictures.length,
         'chapters': md.chapters
-            .map((c) => {'title': c.title, 'startMs': c.startMs, 'endMs': c.endMs})
+            .map((c) =>
+                {'title': c.title, 'startMs': c.startMs, 'endMs': c.endMs})
             .toList(),
         'customTags': md.customTags,
       },

@@ -2978,5 +2978,282 @@ fn test_native_os_device_watcher_and_is_started_lifecycle() {
     assert_eq!(unsafe { map_device_destroy(ctx) }, 0);
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn test_output_standby_initial_watcher_and_activity_guard() {
+    use std::sync::{Condvar, Mutex};
+    use std::time::{Duration, Instant};
+    use miniaudio_player::api::types::{
+        AudioOutputSource, RustAudioDevice, RustAudioInputConfig, RustAudioOutput,
+    };
+    use miniaudio_player::buffer::source::CustomSourceRegistry;
+    use miniaudio_player::core::capture::DeviceCaptureNode;
+    use miniaudio_player::core::control_coordinator::ControlCoordinator;
+    use miniaudio_player::core::engine_actor::EngineActorHandle;
+    use miniaudio_player::core::hw_supervisor::HardwareDeviceSupervisor;
+    use miniaudio_player::core::input_manager::ActiveInputNode;
+    use miniaudio_player::core::output_manager::{
+        ActiveOutputDevice, OutputManager, OUTPUT_IDLE_STANDBY_DELAY,
+    };
+    use miniaudio_player::dsp::ducking::AutoDucker;
+
+    let make_virtual_output = |source: AudioOutputSource| {
+        let (producer, _consumer) = rtrb::RingBuffer::new(4096);
+        ActiveOutputDevice {
+            device_id: "AUTO".to_string(),
+            resolved_id: "dev_a".to_string(),
+            source,
+            device_ctx: std::ptr::null_mut(),
+            renderer_ptr: std::ptr::null_mut(),
+            producer,
+            buffer_capacity: 4096,
+            frames_consumed: Arc::new(AtomicU64::new(0)),
+            underrun_events: Arc::new(AtomicU64::new(0)),
+            max_callback_frames: Arc::new(AtomicU64::new(0)),
+            reroute_epoch: Arc::new(AtomicU64::new(0)),
+            last_seen_consumed: 0,
+            last_seen_reroute_epoch: 0,
+            last_seen_underruns: 0,
+            observed_burst_frames: 0,
+            underrun_headroom_frames: 0,
+            last_polled_at: None,
+            last_consumed_at: None,
+        }
+    };
+
+    let make_virtual_input = |monitor_direct: bool| {
+        let (_prod, consumer) = rtrb::RingBuffer::new(1024);
+        ActiveInputNode {
+            device_id: "AUTO".to_string(),
+            resolved_id: "mic_a".to_string(),
+            config: RustAudioInputConfig {
+                volume: 1.0,
+                monitor_direct,
+                monitor_volume: 1.0,
+                ducking: None,
+            },
+            capture_node: Box::new(DeviceCaptureNode {
+                device_ctx: std::ptr::null_mut(),
+                receiver_ptr: std::ptr::null_mut(),
+                is_active: Arc::new(AtomicBool::new(true)),
+                sample_rate: 48000,
+                channels: 1,
+            }),
+            consumer,
+            ducker: AutoDucker::new(48000),
+            scratch_buffer: vec![0.0; 1024],
+        }
+    };
+
+    // 1. Standby initialization keeps declarative outputs intact with zero open hardware handles
+    //    and never reports stopped devices.
+    let mut mgr = OutputManager::new(48000, 2, 512, None);
+    mgr.standby_ctrl.set_auto_standby_enabled(true);
+    let initial_outs = vec![
+        RustAudioOutput {
+            device_id: "AUTO".to_string(),
+            source: AudioOutputSource::All as i32,
+        },
+        RustAudioOutput {
+            device_id: "dev_b".to_string(),
+            source: AudioOutputSource::All as i32,
+        },
+    ];
+    mgr.set_outputs_standby_initial(initial_outs.clone());
+    assert_eq!(mgr.outputs, initial_outs);
+    assert!(mgr.active_devices.is_empty());
+    assert!(mgr.standby_ctrl.is_in_standby());
+    assert!(!mgr.has_stopped_device());
+
+    let trigger = Arc::new((Mutex::new(false), Condvar::new()));
+    let (engine, _notify_rx, hint_rx) = EngineActorHandle::spawn(
+        48000,
+        2,
+        512,
+        8,
+        None,
+        Some(trigger.clone()),
+        false,
+        AudioOutputSource::All as i32,
+        Vec::new(),
+    )
+    .expect("spawn EngineActorHandle");
+    let coord = ControlCoordinator::spawn(
+        engine.clone(),
+        CustomSourceRegistry::new(),
+        hint_rx,
+        Arc::new(|_| {}),
+    );
+    let hw = HardwareDeviceSupervisor::new(engine.clone(), engine.reaper().clone(), trigger.clone());
+
+    engine
+        .exec(move |ply| {
+            ply.output_manager.standby_ctrl.set_auto_standby_enabled(true);
+            ply.output_manager.set_outputs_standby_initial(initial_outs);
+        })
+        .unwrap();
+    assert!(hw.is_outputs_standby());
+
+    // 2. reconcile_outputs_from_watcher while in standby ignores default switches and evicts
+    //    disappeared pinned devices without waking hardware.
+    let mk_dev = |id: &str, is_default: bool, is_auto: bool| RustAudioDevice {
+        id: id.to_string(),
+        effective_id: if is_auto { "dev_a".to_string() } else { id.to_string() },
+        name: id.to_string(),
+        is_default,
+        is_auto,
+    };
+    let prev_devs = vec![
+        mk_dev("AUTO", true, true),
+        mk_dev("dev_a", true, false),
+        mk_dev("dev_b", false, false),
+    ];
+    let switched_devs = vec![
+        RustAudioDevice {
+            id: "AUTO".to_string(),
+            effective_id: "dev_b".to_string(),
+            name: "AUTO".to_string(),
+            is_default: true,
+            is_auto: true,
+        },
+        mk_dev("dev_a", false, false),
+        mk_dev("dev_b", true, false),
+    ];
+    let (paused, emitted) = hw.reconcile_outputs_from_watcher(
+        &coord,
+        Some(prev_devs.clone()),
+        switched_devs,
+        Some("dev_b".to_string()),
+        true,
+        false,
+    );
+    assert!(!paused);
+    assert!(emitted.is_none());
+    assert!(hw.is_outputs_standby());
+    assert_eq!(engine.exec(|ply| ply.output_manager.active_devices.len()).unwrap(), 0);
+
+    let unplugged_devs = vec![mk_dev("AUTO", true, true), mk_dev("dev_a", true, false)];
+    let (paused, emitted) = hw.reconcile_outputs_from_watcher(
+        &coord,
+        Some(prev_devs),
+        unplugged_devs,
+        Some("dev_a".to_string()),
+        false,
+        false,
+    );
+    assert!(!paused);
+    let remaining = emitted.expect("expected evicted pinned device update");
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].device_id, "AUTO");
+    assert!(hw.is_outputs_standby());
+    assert_eq!(engine.exec(|ply| ply.output_manager.active_devices.len()).unwrap(), 0);
+
+    // 3. OutputActivityGuard prevents standby while active or after activity_epoch advances.
+    let virtual_all = make_virtual_output(AudioOutputSource::All);
+    engine
+        .exec(move |ply| {
+            ply.output_manager.standby_ctrl.in_standby.store(false, Ordering::Release);
+            ply.output_manager.active_devices.push(virtual_all);
+        })
+        .unwrap();
+
+    let stale_ep = engine.output_standby().activity_epoch.load(Ordering::Acquire);
+    engine
+        .output_standby()
+        .standby_requested_epoch
+        .store(stale_ep, Ordering::Release);
+    engine
+        .output_standby()
+        .standby_requested
+        .store(true, Ordering::Release);
+    let guard = hw.begin_output_activity();
+    hw.process_standby_requests();
+    assert!(!hw.is_outputs_standby());
+    assert_eq!(engine.exec(|ply| ply.output_manager.active_devices.len()).unwrap(), 1);
+
+    // Dropping guard leaves activity_epoch bumped, so stale request must still be ignored.
+    drop(guard);
+    engine
+        .output_standby()
+        .standby_requested_epoch
+        .store(stale_ep, Ordering::Release);
+    engine
+        .output_standby()
+        .standby_requested
+        .store(true, Ordering::Release);
+    hw.process_standby_requests();
+    assert!(!hw.is_outputs_standby());
+    assert_eq!(engine.exec(|ply| ply.output_manager.active_devices.len()).unwrap(), 1);
+
+    // 4. After silence persists past OUTPUT_IDLE_STANDBY_DELAY, map-engine-clock requests
+    //    standby and process_standby_requests releases active devices cleanly.
+    let deadline = Instant::now() + OUTPUT_IDLE_STANDBY_DELAY + Duration::from_millis(600);
+    while Instant::now() < deadline {
+        if engine.output_standby().standby_requested.load(Ordering::Acquire) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(
+        engine.output_standby().standby_requested.load(Ordering::Acquire),
+        "expected map-engine-clock to request standby after idle delay"
+    );
+    hw.process_standby_requests();
+    assert!(hw.is_outputs_standby());
+    assert_eq!(engine.exec(|ply| ply.output_manager.active_devices.len()).unwrap(), 0);
+
+    // 5. VoiceOnly output or monitor_direct input keeps output audio active (blocks standby).
+    engine
+        .exec(move |ply| {
+            ply.output_manager.standby_ctrl.in_standby.store(false, Ordering::Release);
+            ply.output_manager.outputs = vec![RustAudioOutput {
+                device_id: "AUTO".to_string(),
+                source: AudioOutputSource::VoiceOnly as i32,
+            }];
+            ply.output_manager
+                .active_devices
+                .push(make_virtual_output(AudioOutputSource::VoiceOnly));
+            ply.input_manager.active_inputs.push(make_virtual_input(false));
+            assert!(ply.has_live_input_to_output_routing());
+            assert!(ply.is_output_audio_active());
+        })
+        .unwrap();
+
+    let ep = engine.output_standby().activity_epoch.load(Ordering::Acquire);
+    engine
+        .output_standby()
+        .standby_requested_epoch
+        .store(ep, Ordering::Release);
+    engine
+        .output_standby()
+        .standby_requested
+        .store(true, Ordering::Release);
+    hw.process_standby_requests();
+    assert!(!hw.is_outputs_standby());
+    assert_eq!(engine.exec(|ply| ply.output_manager.active_devices.len()).unwrap(), 1);
+
+    // Switch output back to All while input uses monitor_direct=true -> still active!
+    engine
+        .exec(move |ply| {
+            ply.output_manager.outputs = vec![RustAudioOutput {
+                device_id: "AUTO".to_string(),
+                source: AudioOutputSource::All as i32,
+            }];
+            ply.input_manager.active_inputs[0].config.monitor_direct = true;
+            assert!(ply.has_live_input_to_output_routing());
+            assert!(ply.is_output_audio_active());
+
+            // Disable monitor_direct -> now eligible for standby again.
+            ply.input_manager.active_inputs[0].config.monitor_direct = false;
+            assert!(!ply.has_live_input_to_output_routing());
+            assert!(!ply.is_output_audio_active());
+        })
+        .unwrap();
+
+    coord.shutdown();
+    engine.shutdown();
+}
+
+
 
 

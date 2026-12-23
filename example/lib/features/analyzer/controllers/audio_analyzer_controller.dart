@@ -321,11 +321,7 @@ class AudioAnalyzerController extends ChangeNotifier {
 
     final completer = Completer<AudioAnalysisResult?>();
     unawaited(
-      _drainAnalysisLoop(
-        track,
-        engine: engine,
-        initialCompleter: completer,
-      ),
+      _drainAnalysisLoop(track, engine: engine, initialCompleter: completer),
     );
     return await completer.future;
   }

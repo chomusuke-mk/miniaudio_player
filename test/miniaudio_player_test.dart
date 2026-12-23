@@ -266,7 +266,8 @@ void main() {
 
   test('switching memory tracks does not crash and updates correctly',
       () async {
-    final file1 = File('example/assets/music/03_Before_The_Dawn_cbr_noxing.mp3');
+    final file1 =
+        File('example/assets/music/03_Before_The_Dawn_cbr_noxing.mp3');
     final file2 = File('example/assets/music/01_Apex_Momentum.mp3');
     expect(file1.existsSync(), isTrue);
     expect(file2.existsSync(), isTrue);

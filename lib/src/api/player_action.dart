@@ -174,9 +174,8 @@ class PlayerAction<T> {
         'Queue position must be non-negative',
       );
     }
-    final seekMs = seek != null
-        ? (seek < Duration.zero ? 0 : seek.inMilliseconds)
-        : null;
+    final seekMs =
+        seek != null ? (seek < Duration.zero ? 0 : seek.inMilliseconds) : null;
     MapLogger.info(
       'play(id: $id, position: $position, shuffled: $shuffled, seekMs: $seekMs, seq: $seq) requested',
     );
@@ -228,8 +227,7 @@ class PlayerAction<T> {
   /// Seeks to [position] in the currently playing track on the immediate RT lane.
   Future<void> seek(Duration position) async {
     _player._ensureNotDisposed();
-    final targetPosition =
-        position < Duration.zero ? Duration.zero : position;
+    final targetPosition = position < Duration.zero ? Duration.zero : position;
     MapLogger.info(
       '[ACTION:SEEK] seek() requested -> ${targetPosition.inMilliseconds}ms. Calling native rust.seek()...',
     );
@@ -894,18 +892,14 @@ class PlayerAction<T> {
         'Effect volume must be >= 0.0',
       );
     }
-    if (config.pitch.isNaN ||
-        config.pitch.isInfinite ||
-        config.pitch <= 0.0) {
+    if (config.pitch.isNaN || config.pitch.isInfinite || config.pitch <= 0.0) {
       throw ArgumentError.value(
         config.pitch,
         'pitch',
         'Effect pitch must be > 0.0',
       );
     }
-    if (config.rate.isNaN ||
-        config.rate.isInfinite ||
-        config.rate <= 0.0) {
+    if (config.rate.isNaN || config.rate.isInfinite || config.rate <= 0.0) {
       throw ArgumentError.value(
         config.rate,
         'rate',
@@ -928,9 +922,8 @@ class PlayerAction<T> {
         priority: config.priority,
         pitchJitter: config.pitchJitter,
         volumeJitter: config.volumeJitter,
-        spatial: config.spatial != null
-            ? _toRustEmitter(config.spatial!)
-            : null,
+        spatial:
+            config.spatial != null ? _toRustEmitter(config.spatial!) : null,
         dspRouting: config.dspRouting.value,
       ),
     );
@@ -1231,7 +1224,8 @@ class PlayerAction<T> {
         }
         if (parsed.hasError) {
           throw MiniaudioPlayerException(
-            parsed.errorMessage ?? 'Invalid Web OPFS recording path "$trimmedPath".',
+            parsed.errorMessage ??
+                'Invalid Web OPFS recording path "$trimmedPath".',
             errorCode: parsed.errorCode ?? MapResult.errorInvalidArgs,
           );
         }

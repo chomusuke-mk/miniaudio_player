@@ -70,8 +70,9 @@ void main() {
     late MiniaudioPlayer player;
 
     setUp(() {
-      player = MiniaudioPlayer(
-          queue: [AudioSource('example/assets/music/tripartite/eof_chirp.mp3')]);
+      player = MiniaudioPlayer(queue: [
+        AudioSource('example/assets/music/tripartite/eof_chirp.mp3')
+      ]);
     });
 
     tearDown(() async {
@@ -82,7 +83,8 @@ void main() {
         'decodes and plays MP3 directly from memory buffer with accurate duration and frees Dart bytes',
         () async {
       final mp3File = resolveAsset('example/assets/music/01_Apex_Momentum.mp3');
-      expect(mp3File.existsSync(), isTrue, reason: '01_Apex_Momentum.mp3 must exist');
+      expect(mp3File.existsSync(), isTrue,
+          reason: '01_Apex_Momentum.mp3 must exist');
       final bytes = await mp3File.readAsBytes();
       final memSource = AudioSource(bytes);
 
@@ -105,7 +107,8 @@ void main() {
     });
 
     test('decodes and plays FLAC directly from memory buffer', () async {
-      final flacFile = resolveAsset('example/assets/music/04_Belaya_Tishina.flac');
+      final flacFile =
+          resolveAsset('example/assets/music/04_Belaya_Tishina.flac');
       expect(flacFile.existsSync(), isTrue);
       final bytes = await flacFile.readAsBytes();
 
@@ -118,7 +121,8 @@ void main() {
     });
 
     test('decodes and plays WAV directly from memory buffer', () async {
-      final wavFile = resolveAsset('example/assets/music/17_Running_To_Meet_The_Sun.wav');
+      final wavFile =
+          resolveAsset('example/assets/music/17_Running_To_Meet_The_Sun.wav');
       expect(wavFile.existsSync(), isTrue);
       final bytes = await wavFile.readAsBytes();
 
@@ -131,7 +135,8 @@ void main() {
     });
 
     test('decodes and plays OGG directly from memory buffer', () async {
-      final oggFile = resolveAsset('example/assets/music/05_Burning_in_the_Electric_Light.ogg');
+      final oggFile = resolveAsset(
+          'example/assets/music/05_Burning_in_the_Electric_Light.ogg');
       expect(oggFile.existsSync(), isTrue);
       final bytes = await oggFile.readAsBytes();
 
@@ -144,7 +149,8 @@ void main() {
     });
 
     test('decodes and plays OPUS directly from memory buffer', () async {
-      final opusFile = resolveAsset('example/assets/music/02_Bailando_con_tu_recuerdo.opus');
+      final opusFile =
+          resolveAsset('example/assets/music/02_Bailando_con_tu_recuerdo.opus');
       expect(opusFile.existsSync(), isTrue);
       final bytes = await opusFile.readAsBytes();
 
@@ -198,8 +204,9 @@ void main() {
     late MiniaudioPlayer player;
 
     setUp(() {
-      player = MiniaudioPlayer(
-          queue: [AudioSource('example/assets/music/tripartite/eof_chirp.mp3')]);
+      player = MiniaudioPlayer(queue: [
+        AudioSource('example/assets/music/tripartite/eof_chirp.mp3')
+      ]);
     });
 
     tearDown(() async {
@@ -219,7 +226,8 @@ void main() {
     });
 
     test('resolves local file candidate', () async {
-      await player.action.setQueue([AudioSource('example/assets/music/01_Apex_Momentum.mp3')]);
+      await player.action
+          .setQueue([AudioSource('example/assets/music/01_Apex_Momentum.mp3')]);
       await player.action.play();
       expect(player.state.duration?.inSeconds, greaterThan(0));
       expect(player.state.isPlaying, isTrue);
@@ -299,8 +307,9 @@ void main() {
     });
 
     setUp(() {
-      player = MiniaudioPlayer(
-          queue: [AudioSource('example/assets/music/tripartite/eof_chirp.mp3')]);
+      player = MiniaudioPlayer(queue: [
+        AudioSource('example/assets/music/tripartite/eof_chirp.mp3')
+      ]);
     });
 
     tearDown(() async {
@@ -347,7 +356,8 @@ void main() {
     test(
         'progressive HTTP playback of CBR MP3 without Xing header correctly detects duration and supports seeking',
         () async {
-      final url = 'http://127.0.0.1:$serverPort/music/03_Before_The_Dawn_cbr_noxing.mp3';
+      final url =
+          'http://127.0.0.1:$serverPort/music/03_Before_The_Dawn_cbr_noxing.mp3';
       await player.action.setQueue([AudioSource(url)]);
       await player.action.play();
 
@@ -367,7 +377,8 @@ void main() {
     });
 
     test('progressive HTTP playback with custom request headers', () async {
-      final url = 'http://127.0.0.1:$serverPort/music/17_Running_To_Meet_The_Sun.wav';
+      final url =
+          'http://127.0.0.1:$serverPort/music/17_Running_To_Meet_The_Sun.wav';
       await player.action.setQueue([
         AudioSource(
           Uri.parse(url),
@@ -395,7 +406,8 @@ void main() {
 
     test('progressive HTTP playback of OGG with forward and backward seeking',
         () async {
-      final url = 'http://127.0.0.1:$serverPort/music/05_Burning_in_the_Electric_Light.ogg';
+      final url =
+          'http://127.0.0.1:$serverPort/music/05_Burning_in_the_Electric_Light.ogg';
       await player.action.setQueue([AudioSource(url)]);
       await player.action.play();
 
@@ -588,7 +600,8 @@ void main() {
         expect(player.state.isPlaying, isTrue);
 
         // 3. Asset
-        await player.action.setQueue([AudioSource('example/assets/music/01_Apex_Momentum.mp3')]);
+        await player.action.setQueue(
+            [AudioSource('example/assets/music/01_Apex_Momentum.mp3')]);
         await player.action.play();
         expect(player.state.isPlaying, isTrue);
 

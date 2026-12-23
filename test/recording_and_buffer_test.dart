@@ -42,7 +42,8 @@ Uint8List _generateWavSine({
   bd.setUint32(40, dataBytes, Endian.little);
 
   for (var f = 0; f < frameCount; f++) {
-    final s = math.sin(2.0 * math.pi * frequencyHz * (f / sampleRate)) * amplitude;
+    final s =
+        math.sin(2.0 * math.pi * frequencyHz * (f / sampleRate)) * amplitude;
     final sample = (s.clamp(-1.0, 1.0) * 32767.0).round();
     for (var ch = 0; ch < channels; ch++) {
       bd.setInt16(44 + (f * channels + ch) * 2, sample, Endian.little);
@@ -52,7 +53,8 @@ Uint8List _generateWavSine({
 }
 
 final class _DelayedAsyncBuffer implements RecordingByteBuffer {
-  final MemoryRecordingBuffer _inner = MemoryRecordingBuffer(path: 'async://mem.wav');
+  final MemoryRecordingBuffer _inner =
+      MemoryRecordingBuffer(path: 'async://mem.wav');
   final int failAfterWrites;
   int _writeCount = 0;
 
@@ -119,10 +121,14 @@ void main() {
   });
 
   group('Phase 2 & 3 MemoryRecordingBuffer & Core Robustness', () {
-    test('MemoryRecordingBuffer chunking, cross-boundary writeAt, takeBytes, clear', () {
-      expect(() => MemoryRecordingBuffer(chunkSizeBytes: 0), throwsArgumentError);
+    test(
+        'MemoryRecordingBuffer chunking, cross-boundary writeAt, takeBytes, clear',
+        () {
+      expect(
+          () => MemoryRecordingBuffer(chunkSizeBytes: 0), throwsArgumentError);
 
-      final buf = MemoryRecordingBuffer(path: 'mem/test.wav', chunkSizeBytes: 8);
+      final buf =
+          MemoryRecordingBuffer(path: 'mem/test.wav', chunkSizeBytes: 8);
       expect(buf.path, equals('mem/test.wav'));
       expect(buf.lengthInBytes, equals(0));
       expect(() => buf.writeAt(-1, Uint8List(2)), throwsRangeError);
@@ -149,7 +155,8 @@ void main() {
       expect(buf.isClosed, isTrue);
     });
 
-    test('Validates missing target, unsupported mp3/flac, bad URIs, and double startRecording',
+    test(
+        'Validates missing target, unsupported mp3/flac, bad URIs, and double startRecording',
         () async {
       final player = MiniaudioPlayer(
         outputs: const {},
@@ -162,7 +169,10 @@ void main() {
         throwsArgumentError,
       );
 
-      for (final unsupportedFmt in [AudioFileFormat.mp3, AudioFileFormat.flac]) {
+      for (final unsupportedFmt in [
+        AudioFileFormat.mp3,
+        AudioFileFormat.flac
+      ]) {
         await expectLater(
           () => player.action.startRecording(
             null,
@@ -198,7 +208,8 @@ void main() {
       final memBuf = MemoryRecordingBuffer();
       await player.action.startRecording(null, buffer: memBuf);
       await expectLater(
-        () => player.action.startRecording(null, buffer: MemoryRecordingBuffer()),
+        () =>
+            player.action.startRecording(null, buffer: MemoryRecordingBuffer()),
         throwsA(
           isA<MiniaudioPlayerException>().having(
             (e) => e.errorCode,
@@ -210,9 +221,11 @@ void main() {
       await player.action.stopRecording();
     });
 
-    test('Records valid PCM16 and Float32 WAV to MemoryRecordingBuffer & prioritizes buffer with warning',
+    test(
+        'Records valid PCM16 and Float32 WAV to MemoryRecordingBuffer & prioritizes buffer with warning',
         () async {
-      final wavBytes = _generateWavSine(sampleRate: 48000, channels: 2, frequencyHz: 440.0);
+      final wavBytes =
+          _generateWavSine(sampleRate: 48000, channels: 2, frequencyHz: 440.0);
       final player = MiniaudioPlayer(
         queue: [AudioSource(wavBytes, data: 'sine440')],
         outputs: const {},
@@ -239,7 +252,9 @@ void main() {
         buffer: pcmBuf,
         format: AudioFileFormat.wav,
       );
-      expect(warnings.any((w) => w.contains('Prioritizing RecordingByteBuffer')), isTrue);
+      expect(
+          warnings.any((w) => w.contains('Prioritizing RecordingByteBuffer')),
+          isTrue);
       expect(File(ignoredDiskPath).existsSync(), isFalse);
       expect(player.state.isRecording, isTrue);
 
@@ -285,9 +300,11 @@ void main() {
       expect(bd2.getUint32(40, Endian.little), equals(res2.bytesWritten));
     });
 
-    test('Async FIFO buffer ordering, fail-fast writeAt, and mid-recording error propagation',
+    test(
+        'Async FIFO buffer ordering, fail-fast writeAt, and mid-recording error propagation',
         () async {
-      final wavBytes = _generateWavSine(sampleRate: 48000, channels: 2, frequencyHz: 520.0);
+      final wavBytes =
+          _generateWavSine(sampleRate: 48000, channels: 2, frequencyHz: 520.0);
       final player = MiniaudioPlayer(
         queue: [AudioSource(wavBytes, data: 'sine520')],
         outputs: const {},
@@ -335,9 +352,11 @@ void main() {
       expect(player.state.isRecording, isFalse);
     });
 
-    test('file:// URI normalization and dispose() auto-finalizes WAV headers on disk & buffer',
+    test(
+        'file:// URI normalization and dispose() auto-finalizes WAV headers on disk & buffer',
         () async {
-      final wavBytes = _generateWavSine(sampleRate: 48000, channels: 2, frequencyHz: 330.0);
+      final wavBytes =
+          _generateWavSine(sampleRate: 48000, channels: 2, frequencyHz: 330.0);
       final tempDir = await Directory.systemTemp.createTemp('map_uri_disp_');
       addTearDown(() => tempDir.deleteSync(recursive: true));
 
@@ -350,7 +369,8 @@ void main() {
         outputs: const {},
         config: const PlayerConfig(sampleRate: 48000, channels: 2),
       );
-      await p1.action.startRecording(fileUri, format: AudioFileFormat.wavFloat32);
+      await p1.action
+          .startRecording(fileUri, format: AudioFileFormat.wavFloat32);
       await p1.action.play();
       await Future<void>.delayed(const Duration(milliseconds: 160));
       await p1.dispose();
@@ -362,7 +382,8 @@ void main() {
       final diskBd = ByteData.sublistView(diskBytes);
       expect(diskBd.getUint16(20, Endian.little), equals(3)); // Float32 WAV
       expect(diskBd.getUint32(4, Endian.little), equals(diskBytes.length - 8));
-      expect(diskBd.getUint32(40, Endian.little), equals(diskBytes.length - 44));
+      expect(
+          diskBd.getUint32(40, Endian.little), equals(diskBytes.length - 44));
 
       // 2. MemoryRecordingBuffer auto-finalized on dispose() too
       final memBuf = MemoryRecordingBuffer();
@@ -392,7 +413,8 @@ void main() {
       expect(supported, isNot(contains(AudioFileFormat.flac)));
 
       expect(
-        () => AudioFileFormat.aiff.resolveForRecording(wavFormat: WavFormat.float32),
+        () => AudioFileFormat.aiff
+            .resolveForRecording(wavFormat: WavFormat.float32),
         throwsA(
           isA<MiniaudioPlayerException>().having(
             (e) => e.errorCode,
@@ -402,7 +424,8 @@ void main() {
         ),
       );
 
-      final tempDir = await Directory.systemTemp.createTemp('miniaudio_rec_formats_');
+      final tempDir =
+          await Directory.systemTemp.createTemp('miniaudio_rec_formats_');
       addTearDown(() async {
         if (tempDir.existsSync()) {
           await tempDir.delete(recursive: true);
@@ -437,7 +460,8 @@ void main() {
 
       for (final entry in expectedContainer.entries) {
         final fmt = entry.key;
-        final memBuf = MemoryRecordingBuffer(path: 'mem://rec.${fmt.extension}');
+        final memBuf =
+            MemoryRecordingBuffer(path: 'mem://rec.${fmt.extension}');
         await player.action.startRecordingToBuffer(memBuf, format: fmt);
         await Future<void>.delayed(const Duration(milliseconds: 90));
         final res = await player.action.stopRecording();
@@ -452,7 +476,8 @@ void main() {
             .audioInfo;
         expect(info.sampleRate, equals(48000), reason: 'sampleRate $fmt');
         expect(info.channels, equals(2), reason: 'channels $fmt');
-        expect(info.bitsPerSample, equals(fmt.bitsPerSample), reason: 'bps $fmt');
+        expect(info.bitsPerSample, equals(fmt.bitsPerSample),
+            reason: 'bps $fmt');
         expect(
           info.containerFormat,
           contains(entry.value),
@@ -485,7 +510,8 @@ void main() {
             .audioInfo;
         expect(info.sampleRate, equals(48000), reason: 'disk sr $fmt');
         expect(info.channels, equals(2), reason: 'disk ch $fmt');
-        expect(info.bitsPerSample, equals(fmt.bitsPerSample), reason: 'disk bps $fmt');
+        expect(info.bitsPerSample, equals(fmt.bitsPerSample),
+            reason: 'disk bps $fmt');
         expect(
           info.containerFormat,
           contains(expectedContainer[fmt]!),
@@ -494,10 +520,13 @@ void main() {
       }
     });
 
-    test('sanitizeOpfsRecordingPath handles equivalence, invalid-name sanitization, opfs:// stripping, and errors', () {
+    test(
+        'sanitizeOpfsRecordingPath handles equivalence, invalid-name sanitization, opfs:// stripping, and errors',
+        () {
       final abs = sanitizeOpfsRecordingPath('/temporal/sistema/test/1.wav');
       final rel = sanitizeOpfsRecordingPath('temporal/sistema/test/1.wav');
-      final pre = sanitizeOpfsRecordingPath('opfs:///temporal/sistema/test/1.wav');
+      final pre =
+          sanitizeOpfsRecordingPath('opfs:///temporal/sistema/test/1.wav');
       final root = sanitizeOpfsRecordingPath('1.wav');
       expect(abs.hasError, isFalse);
       expect(abs.canonicalPath, equals('temporal/sistema/test/1.wav'));
@@ -506,11 +535,13 @@ void main() {
       expect(pre.hadOpfsPrefix, isTrue);
       expect(root.canonicalPath, equals('1.wav'));
 
-      final dirty = sanitizeOpfsRecordingPath('/temporal/sistema/bad:name*?.wav');
+      final dirty =
+          sanitizeOpfsRecordingPath('/temporal/sistema/bad:name*?.wav');
       expect(dirty.hasError, isFalse);
       expect(dirty.canonicalPath, equals('temporal/sistema/bad_name__.wav'));
 
-      final reserved = sanitizeOpfsRecordingPath('opfs://temporal/CON/aux.. /take .wav.');
+      final reserved =
+          sanitizeOpfsRecordingPath('opfs://temporal/CON/aux.. /take .wav.');
       expect(reserved.hasError, isFalse);
       expect(reserved.hadOpfsPrefix, isTrue);
       expect(reserved.canonicalPath, equals('temporal/_CON/_aux/take .wav'));
@@ -522,7 +553,14 @@ void main() {
       expect(utf8.encode(leaf).length, lessThanOrEqualTo(255));
       expect(utf8.encode(leaf).length, greaterThan(100));
 
-      for (final bad in ['', '  ', '/', 'temporal/', '../escape.wav', 'temporal/.../a.wav']) {
+      for (final bad in [
+        '',
+        '  ',
+        '/',
+        'temporal/',
+        '../escape.wav',
+        'temporal/.../a.wav'
+      ]) {
         final err = sanitizeOpfsRecordingPath(bad);
         expect(err.errorCode, equals(MapResult.errorInvalidArgs), reason: bad);
       }
@@ -532,8 +570,11 @@ void main() {
       );
     });
 
-    test('RecordingResult exposes fileName, mimeType, readBytes, toAudioSource, saveTo, exists, delete, and download', () async {
-      final tempDir = await Directory.systemTemp.createTemp('miniaudio_rec_result_');
+    test(
+        'RecordingResult exposes fileName, mimeType, readBytes, toAudioSource, saveTo, exists, delete, and download',
+        () async {
+      final tempDir =
+          await Directory.systemTemp.createTemp('miniaudio_rec_result_');
       addTearDown(() async {
         if (tempDir.existsSync()) {
           await tempDir.delete(recursive: true);

@@ -331,8 +331,7 @@ void main() {
         );
         expect(dur, isNotNull);
 
-        await loopEngine.action
-            .seek(dur! - const Duration(milliseconds: 1500));
+        await loopEngine.action.seek(dur! - const Duration(milliseconds: 1500));
         await awaitStateOrStream<Duration>(
           stream: loopEngine.stream.position,
           current: () => loopEngine.state.position,

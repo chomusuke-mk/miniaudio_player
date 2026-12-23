@@ -948,6 +948,12 @@ impl VoicePoolRt {
         }
     }
 
+    /// Returns whether any voice slot is currently active or a voice command is queued.
+    #[inline]
+    pub fn has_active_or_pending_voices(&self) -> bool {
+        !self.cmd_rx.is_empty() || self.voices[..self.max_voices].iter().any(|v| v.active)
+    }
+
     /// Attaches an off-RT `reaper` sink receiving retired `SoundBuffer` instances when slots deactivate.
     pub fn set_reaper(&mut self, reaper: SoundBufferReaperFn) {
         self.reaper_fn = Some(reaper);

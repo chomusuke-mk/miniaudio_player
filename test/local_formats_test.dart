@@ -212,8 +212,8 @@ void main() {
     });
 
     test('4.4: Raw path String passed to player.action.setQueue()', () async {
-      await player.action
-          .setQueue([AudioSource('example/assets/music/06_Calculated_Motion_aac.m4a')]);
+      await player.action.setQueue(
+          [AudioSource('example/assets/music/06_Calculated_Motion_aac.m4a')]);
       await player.action.play();
       expect(player.state.duration?.inMilliseconds, greaterThan(0));
       expect(player.state.isPlaying, isTrue);
@@ -229,8 +229,9 @@ void main() {
     late File corruptFile;
 
     setUp(() async {
-      player = MiniaudioPlayer(
-          queue: [AudioSource('example/assets/music/tripartite/eof_chirp.mp3')]);
+      player = MiniaudioPlayer(queue: [
+        AudioSource('example/assets/music/tripartite/eof_chirp.mp3')
+      ]);
       corruptFile =
           File('${Directory.systemTemp.path}/temp_corrupt_test_file.mp3');
       // Create artificial garbage file
@@ -261,7 +262,8 @@ void main() {
       expect(player.state.isPlaying, isFalse);
 
       // 3. Immediately recover by queueing and playing valid local file
-      await player.action.setQueue([AudioSource('example/assets/music/01_Apex_Momentum.mp3')]);
+      await player.action
+          .setQueue([AudioSource('example/assets/music/01_Apex_Momentum.mp3')]);
       await player.action.play();
       expect(player.state.duration?.inMilliseconds, greaterThan(0));
       expect(player.state.isPlaying, isTrue);
@@ -292,8 +294,8 @@ void main() {
         );
 
         // Player must be immediately reusable
-        await player.action
-            .setQueue([AudioSource('example/assets/music/07_Fevered_Strings_alac.m4a')]);
+        await player.action.setQueue(
+            [AudioSource('example/assets/music/07_Fevered_Strings_alac.m4a')]);
         await player.action.play();
         expect(player.state.duration?.inMilliseconds, greaterThan(0));
         expect(player.state.isPlaying, isTrue);

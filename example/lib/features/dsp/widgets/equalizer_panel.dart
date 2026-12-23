@@ -254,11 +254,7 @@ void _noopEqPreset(String _) {}
 void _noopEqBand(int _, double _) {}
 
 /// Preview rendering [EqualizerPanel] with the built-in Rock curve enabled.
-@StudioPreview(
-  name: '10-Band Equalizer',
-  group: 'DSP',
-  size: Size(620, 340),
-)
+@StudioPreview(name: '10-Band Equalizer', group: 'DSP', size: Size(620, 340))
 Widget equalizerPanelPreview() {
   return EqualizerPanel(
     equalizer: Equalizer.rock.copyWith(enabled: true),

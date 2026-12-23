@@ -83,9 +83,6 @@ Widget spectrumVisualizerPanelPreview() {
       borderRadius: BorderRadius.circular(10),
       border: Border.all(color: StudioColors.cardBorder),
     ),
-    child: SpectrumVisualizerPanel(
-      dataListenable: notifier,
-      isActive: true,
-    ),
+    child: SpectrumVisualizerPanel(dataListenable: notifier, isActive: true),
   );
 }

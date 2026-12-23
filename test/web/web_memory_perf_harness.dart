@@ -129,7 +129,8 @@ Future<void> main() async {
     // Phase 1: Startup & single idle/active player memory footprint
     final swInit = Stopwatch()..start();
     await MiniaudioPlayer.ensureInitialized();
-    await _mark('01a_after_ensureInitialized', 'ms=${swInit.elapsedMilliseconds}');
+    await _mark(
+        '01a_after_ensureInitialized', 'ms=${swInit.elapsedMilliseconds}');
 
     final origin = Uri.base.origin;
     final allFormatUrls = <String>[
@@ -331,18 +332,27 @@ Future<void> main() async {
     // Phase 3b: Error-track & 30s tarpit rapid-switch torture tests (no 40s hangs, no revert to initial track)
     final swP3b = Stopwatch()..start();
     final tortureQueue = <AudioSource<String>>[
-      AudioSource<String>('$origin/music/01_Apex_Momentum.mp3', data: 't0_track1'),
+      AudioSource<String>('$origin/music/01_Apex_Momentum.mp3',
+          data: 't0_track1'),
       AudioSource<String>('$origin/error-404.mp3', data: 't1_err404'),
-      AudioSource<String>('$origin/music/02_Bailando_con_tu_recuerdo.opus', data: 't2_track2'),
-      AudioSource<String>('$origin/music/04_Belaya_Tishina.flac', data: 't3_track3'),
-      AudioSource<String>('$origin/music/05_Burning_in_the_Electric_Light.ogg', data: 't4_track4'),
-      AudioSource<String>('$origin/music/06_Calculated_Motion_aac.m4a', data: 't5_track5'),
+      AudioSource<String>('$origin/music/02_Bailando_con_tu_recuerdo.opus',
+          data: 't2_track2'),
+      AudioSource<String>('$origin/music/04_Belaya_Tishina.flac',
+          data: 't3_track3'),
+      AudioSource<String>('$origin/music/05_Burning_in_the_Electric_Light.ogg',
+          data: 't4_track4'),
+      AudioSource<String>('$origin/music/06_Calculated_Motion_aac.m4a',
+          data: 't5_track5'),
       AudioSource<String>('$origin/error-500.mp3', data: 't6_err500'),
-      AudioSource<String>('$origin/music/07_Fevered_Strings_alac.m4a', data: 't7_track7'),
+      AudioSource<String>('$origin/music/07_Fevered_Strings_alac.m4a',
+          data: 't7_track7'),
       AudioSource<String>('$origin/error-corrupt.mp3', data: 't8_errcorrupt'),
-      AudioSource<String>('$origin/error-tarpit-hdr.mp3', data: 't9_tarpit_hdr'),
-      AudioSource<String>('$origin/error-tarpit-body.mp3', data: 't10_tarpit_body'),
-      AudioSource<String>('$origin/music/hls/26_Where_Miracles_Start_aes.m3u8', data: 't11_aes_hls'),
+      AudioSource<String>('$origin/error-tarpit-hdr.mp3',
+          data: 't9_tarpit_hdr'),
+      AudioSource<String>('$origin/error-tarpit-body.mp3',
+          data: 't10_tarpit_body'),
+      AudioSource<String>('$origin/music/hls/26_Where_Miracles_Start_aes.m3u8',
+          data: 't11_aes_hls'),
     ];
     await player.action.setQueue(tortureQueue);
 
@@ -357,7 +367,10 @@ Future<void> main() async {
       await player.action.play(position: 0);
       _check(
         await _waitUntil(
-          () => player.state.currentIndex == 0 && player.state.isPlaying && player.state.position > Duration.zero,
+          () =>
+              player.state.currentIndex == 0 &&
+              player.state.isPlaying &&
+              player.state.position > Duration.zero,
         ),
         'Failed starting track 1 for xfade=$manualMs rapid torture',
       );
@@ -404,7 +417,10 @@ Future<void> main() async {
       await player.action.play(position: 0);
       _check(
         await _waitUntil(
-          () => player.state.currentIndex == 0 && player.state.isPlaying && player.state.position > Duration.zero,
+          () =>
+              player.state.currentIndex == 0 &&
+              player.state.isPlaying &&
+              player.state.position > Duration.zero,
         ),
         'Failed starting track 1 before tarpitIdx=$tarpitIdx',
       );
@@ -431,7 +447,9 @@ Future<void> main() async {
       );
       await Future<void>.delayed(const Duration(milliseconds: 350));
       _check(
-        player.state.currentIndex == 7 && player.state.isPlaying && !player.state.isBuffering,
+        player.state.currentIndex == 7 &&
+            player.state.isPlaying &&
+            !player.state.isBuffering,
         'Post-tarpit playback drifted off index 7 (got ${player.state.currentIndex})',
       );
     }
@@ -439,12 +457,16 @@ Future<void> main() async {
     // 1 -> err_500 -> 2, 1 -> err_corrupt -> 2, and 1 -> aes_hls -> 2
     for (final errIdx in [6, 8, 11]) {
       await player.action.play(position: 0);
-      await _waitUntil(() => player.state.currentIndex == 0 && player.state.isPlaying);
+      await _waitUntil(
+          () => player.state.currentIndex == 0 && player.state.isPlaying);
       unawaited(player.action.play(position: errIdx).catchError((_) {}));
       await Future<void>.delayed(const Duration(milliseconds: 30));
       await player.action.play(position: 2);
       final ok = await _waitUntil(
-        () => player.state.currentIndex == 2 && player.state.isPlaying && !player.state.isBuffering,
+        () =>
+            player.state.currentIndex == 2 &&
+            player.state.isPlaying &&
+            !player.state.isBuffering,
         timeout: const Duration(milliseconds: 2500),
       );
       _check(ok, '1->err($errIdx)->2 failed to land on index 2');
@@ -454,7 +476,10 @@ Future<void> main() async {
     await player.action.play(position: 0);
     _check(
       await _waitUntil(
-        () => player.state.currentIndex == 0 && player.state.isPlaying && player.state.position > Duration.zero,
+        () =>
+            player.state.currentIndex == 0 &&
+            player.state.isPlaying &&
+            player.state.position > Duration.zero,
       ),
       'Failed starting track 1 before stay-on-error Playing check',
     );
@@ -465,7 +490,8 @@ Future<void> main() async {
     } catch (_) {
       threwPlayingErr = true;
     }
-    _check(threwPlayingErr, 'Staying on error-404 from Playing must reject play()');
+    _check(threwPlayingErr,
+        'Staying on error-404 from Playing must reject play()');
     _check(
       await _waitUntil(
         () =>
@@ -481,7 +507,8 @@ Future<void> main() async {
     // Stay on error from Stopped -> throws, emits stream.errors, !isBuffering, Stopped
     await player.action.stop();
     _check(
-      await _waitUntil(() => player.state.playbackState == PlaybackState.stopped),
+      await _waitUntil(
+          () => player.state.playbackState == PlaybackState.stopped),
       'Failed stopping player before Stopped error check',
     );
     recordedErrors.clear();
@@ -491,7 +518,8 @@ Future<void> main() async {
     } catch (_) {
       threwStoppedErr = true;
     }
-    _check(threwStoppedErr, 'Staying on error-corrupt from Stopped must reject play()');
+    _check(threwStoppedErr,
+        'Staying on error-corrupt from Stopped must reject play()');
     _check(
       await _waitUntil(
         () =>
@@ -511,7 +539,8 @@ Future<void> main() async {
     } catch (_) {
       threwAesHls = true;
     }
-    _check(threwAesHls, 'Staying on AES-128 encrypted HLS must reject play() cleanly');
+    _check(threwAesHls,
+        'Staying on AES-128 encrypted HLS must reject play() cleanly');
     _check(
       await _waitUntil(
         () =>
@@ -545,7 +574,10 @@ Future<void> main() async {
     );
     _check(
       await _waitUntil(
-        () => player.state.currentIndex == 7 && player.state.isPlaying && !player.state.isBuffering,
+        () =>
+            player.state.currentIndex == 7 &&
+            player.state.isPlaying &&
+            !player.state.isBuffering,
         timeout: const Duration(milliseconds: 3000),
       ),
       'Player failed to settle on 7 during concurrent analyzeAudio',
@@ -611,7 +643,8 @@ Future<void> main() async {
     var pushBytes = 0;
     var pullFrames = 0;
     final tapSub = player
-        .watchAudioBus(source: AudioOutputSource.all, format: AudioTapFormat.float32)
+        .watchAudioBus(
+            source: AudioOutputSource.all, format: AudioTapFormat.float32)
         .listen((batch) {
       pushChunks++;
       pushBytes += batch.bytes.length;
@@ -627,7 +660,8 @@ Future<void> main() async {
     }
     pullTap.close();
     await tapSub.cancel();
-    _check(pushChunks > 0 && pushBytes > 0, 'Push tap received no audio batches');
+    _check(
+        pushChunks > 0 && pushBytes > 0, 'Push tap received no audio batches');
     _check(pullFrames > 0, 'Pull tap polled zero frames');
     await _mark(
       '05_taps_perf',
@@ -637,7 +671,8 @@ Future<void> main() async {
     // Phase 6: Offline analyzeAudio accuracy parity vs native Rust ground truth across 16 formats
     final swP6 = Stopwatch()..start();
     final groundTruthRaw = await _fetchText('$origin/ground-truth.json');
-    final groundTruth = (jsonDecode(groundTruthRaw) as Map).cast<String, dynamic>();
+    final groundTruth =
+        (jsonDecode(groundTruthRaw) as Map).cast<String, dynamic>();
     var minPearson = 1.0;
     var maxMae = 0.0;
     var maxLufsDiff = 0.0;
@@ -649,7 +684,8 @@ Future<void> main() async {
       final gtCh = (gt['channels'] as num).toInt();
       final gtLufs = (gt['lufs'] as num).toDouble();
       final gtPeak = (gt['peak'] as num).toDouble();
-      final gtWave = (gt['waveform'] as List).map((e) => (e as num).toDouble()).toList();
+      final gtWave =
+          (gt['waveform'] as List).map((e) => (e as num).toDouble()).toList();
 
       final info = await MiniaudioPlayer.analyzeAudio(
         AudioSource<void>('$origin/music/$rel'),
@@ -686,7 +722,8 @@ Future<void> main() async {
         'analyzeAudio peak mismatch for $rel: web=${rg.peak.toStringAsFixed(4)} vs native=${gtPeak.toStringAsFixed(4)}',
       );
       final wf = info.waveform?.points;
-      _check(wf != null && wf.length == 100, 'analyzeAudio waveform length != 100 for $rel');
+      _check(wf != null && wf.length == 100,
+          'analyzeAudio waveform length != 100 for $rel');
       final pearson = _pearsonCorrelation(wf!, gtWave);
       if (pearson < minPearson) minPearson = pearson;
       var sumAbs = 0.0;
@@ -754,7 +791,8 @@ Future<void> main() async {
       opfsRes.bytesWritten > 44,
       'OPFS recording produced insufficient bytes: ${opfsRes.bytesWritten}',
     );
-    _check(await opfsRes.exists(), 'OPFS recording does not exist after stopRecording');
+    _check(await opfsRes.exists(),
+        'OPFS recording does not exist after stopRecording');
     final opfsBytes = await opfsRes.readBytes();
     _check(
       opfsBytes.length == opfsRes.bytesWritten + 44,
@@ -772,7 +810,8 @@ Future<void> main() async {
           opfsBytes[11] == 0x45,
       'OPFS WAV header magic mismatch (expected RIFF/WAVE)',
     );
-    _check(await opfsRes.delete(), 'Failed deleting OPFS recording direct_bench.wav');
+    _check(await opfsRes.delete(),
+        'Failed deleting OPFS recording direct_bench.wav');
     _check(!(await opfsRes.exists()), 'OPFS file still exists after delete()');
     await deleteOpfsRecordingFile(savedPath);
 
@@ -830,7 +869,8 @@ Future<void> main() async {
     await Future<void>.delayed(const Duration(milliseconds: 250));
     await _jsTrimIdleWorkers(0.toJS).toDart;
     await Future<void>.delayed(const Duration(milliseconds: 200));
-    await _mark('09b_after_3_disposed', 'totalMs=${swTotal.elapsedMilliseconds}');
+    await _mark(
+        '09b_after_3_disposed', 'totalMs=${swTotal.elapsedMilliseconds}');
 
     _jsOnBenchDone('WEB_BENCH_OK totalMs=${swTotal.elapsedMilliseconds}'.toJS);
   } catch (e, st) {

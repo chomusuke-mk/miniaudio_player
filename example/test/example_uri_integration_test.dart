@@ -82,8 +82,9 @@ void main() {
                   MockData.isAudioFile(a),
             )
             .length;
-        final assetTracks =
-            tracks.where((t) => t.resourceBadge == 'ASSET').toList();
+        final assetTracks = tracks
+            .where((t) => t.resourceBadge == 'ASSET')
+            .toList();
         expect(assetTracks.length, equals(bundledMusicCount));
         if (bundledMusicCount == 27) {
           for (final expectedPath in const [
@@ -129,8 +130,13 @@ void main() {
     );
 
     test('AudioSource polymorphically builds first-class sources for all schemes and bytes', () {
-      final assetSource = AudioSource('asset://assets/music/01_Apex_Momentum.mp3');
-      expect(assetSource.uri, equals('asset://assets/music/01_Apex_Momentum.mp3'));
+      final assetSource = AudioSource(
+        'asset://assets/music/01_Apex_Momentum.mp3',
+      );
+      expect(
+        assetSource.uri,
+        equals('asset://assets/music/01_Apex_Momentum.mp3'),
+      );
 
       final httpSource = AudioSource(
         'https://example.com/audio.mp3',
@@ -153,125 +159,121 @@ void main() {
       expect(customSource.isCustom, isTrue);
     });
 
-    test(
-      'MockData hybrid completion preserves 4 mobile/web assets and fills missing songs remotely',
-      () async {
-        final mobileWebBundle = _FakeAssetManifestBundle(const [
-          'assets/music/01_Apex_Momentum.mp3',
-          'assets/music/02_Bailando_con_tu_recuerdo.opus',
-          'assets/music/05_Burning_in_the_Electric_Light.ogg',
-          'assets/music/06_Calculated_Motion_aac.m4a',
-        ]);
+    test('MockData hybrid completion preserves 4 mobile/web assets and fills missing songs remotely', () async {
+      final mobileWebBundle = _FakeAssetManifestBundle(const [
+        'assets/music/01_Apex_Momentum.mp3',
+        'assets/music/02_Bailando_con_tu_recuerdo.opus',
+        'assets/music/05_Burning_in_the_Electric_Light.ogg',
+        'assets/music/06_Calculated_Motion_aac.m4a',
+      ]);
 
-        final mobileTracks = await MockData.loadTracks(bundle: mobileWebBundle);
-        expect(mobileTracks.length, equals(30));
-        expect(
-          mobileTracks.where((t) => t.resourceBadge == 'ASSET').length,
-          equals(4),
-        );
-        expect(
-          mobileTracks.where((t) => t.resourceBadge == 'NETWORK').length,
-          equals(23),
-        );
-        expect(
-          mobileTracks.where((t) => t.resourceBadge == 'HLS VOD').length,
-          equals(1),
-        );
-        expect(
-          mobileTracks.where((t) => t.resourceBadge == 'LIVE STREAM').length,
-          equals(1),
-        );
-        expect(
-          mobileTracks.where((t) => t.resourceBadge == 'DATA URI').length,
-          equals(1),
-        );
+      final mobileTracks = await MockData.loadTracks(bundle: mobileWebBundle);
+      expect(mobileTracks.length, equals(30));
+      expect(
+        mobileTracks.where((t) => t.resourceBadge == 'ASSET').length,
+        equals(4),
+      );
+      expect(
+        mobileTracks.where((t) => t.resourceBadge == 'NETWORK').length,
+        equals(23),
+      );
+      expect(
+        mobileTracks.where((t) => t.resourceBadge == 'HLS VOD').length,
+        equals(1),
+      );
+      expect(
+        mobileTracks.where((t) => t.resourceBadge == 'LIVE STREAM').length,
+        equals(1),
+      );
+      expect(
+        mobileTracks.where((t) => t.resourceBadge == 'DATA URI').length,
+        equals(1),
+      );
 
-        // Verify percent-encoded remote UTF-8 filenames
-        final remoteDsf = mobileTracks.firstWhere(
-          (t) => t.source.uri?.endsWith('.dsf') ?? false,
-        );
-        expect(remoteDsf.resourceBadge, equals('NETWORK'));
-        expect(remoteDsf.source.uri, contains('29_%'));
+      // Verify percent-encoded remote UTF-8 filenames
+      final remoteDsf = mobileTracks.firstWhere(
+        (t) => t.source.uri?.endsWith('.dsf') ?? false,
+      );
+      expect(remoteDsf.resourceBadge, equals('NETWORK'));
+      expect(remoteDsf.source.uri, contains('29_%'));
 
-        // Empty bundle (e.g. pub.dev download without submodule) falls back cleanly to 100% remote + icy + synth
-        final emptyTracks =
-            await MockData.loadTracks(bundle: _FakeAssetManifestBundle(const []));
-        expect(emptyTracks.length, equals(30));
-        expect(
-          emptyTracks.where((t) => t.resourceBadge == 'ASSET').length,
-          equals(0),
-        );
-        expect(
-          emptyTracks.where((t) => t.resourceBadge == 'NETWORK').length,
-          equals(27),
-        );
-      },
-    );
+      // Empty bundle (e.g. pub.dev download without submodule) falls back cleanly to 100% remote + icy + synth
+      final emptyTracks = await MockData.loadTracks(
+        bundle: _FakeAssetManifestBundle(const []),
+      );
+      expect(emptyTracks.length, equals(30));
+      expect(
+        emptyTracks.where((t) => t.resourceBadge == 'ASSET').length,
+        equals(0),
+      );
+      expect(
+        emptyTracks.where((t) => t.resourceBadge == 'NETWORK').length,
+        equals(27),
+      );
+    });
 
-    test(
-      'MockData decodes both raw UTF-8 and percent-encoded AssetManifest keys without aborting',
-      () async {
-        final mixedUnicodeBundle = _FakeAssetManifestBundle(const [
-          'assets/music/09_Flesh_and_Chrome.wv',
-          'assets/music/10_La_cicatriz_del_and%C3%A9n.aac',
-          'assets/music/11_Mar_de_cristal.mka',
-          'assets/music/12_Mi_más_bonita_coincidencia_24bit_stereo.wav',
-          'assets/music/25_Velocity_of_One.ape',
-          'assets/music/27_%C2%A1Yo_me_opongo_.caf',
-          'assets/music/29_%E9%A7%86%E3%81%91%E6%8A%9C%E3%81%91%E3%81%A6%E3%80%81%E3%81%93%E3%81%AE%E7%A9%BA%E3%82%92.dsf',
-          'assets/music/100%_canción%20demo.mp3',
-        ]);
+    test('MockData decodes both raw UTF-8 and percent-encoded AssetManifest keys without aborting', () async {
+      final mixedUnicodeBundle = _FakeAssetManifestBundle(const [
+        'assets/music/09_Flesh_and_Chrome.wv',
+        'assets/music/10_La_cicatriz_del_and%C3%A9n.aac',
+        'assets/music/11_Mar_de_cristal.mka',
+        'assets/music/12_Mi_más_bonita_coincidencia_24bit_stereo.wav',
+        'assets/music/25_Velocity_of_One.ape',
+        'assets/music/27_%C2%A1Yo_me_opongo_.caf',
+        'assets/music/29_%E9%A7%86%E3%81%91%E6%8A%9C%E3%81%91%E3%81%A6%E3%80%81%E3%81%93%E3%81%AE%E7%A9%BA%E3%82%92.dsf',
+        'assets/music/100%_canción%20demo.mp3',
+      ]);
 
-        final tracks = await MockData.loadTracks(bundle: mixedUnicodeBundle);
-        final assetTracks =
-            tracks.where((t) => t.resourceBadge == 'ASSET').toList();
+      final tracks = await MockData.loadTracks(bundle: mixedUnicodeBundle);
+      final assetTracks = tracks
+          .where((t) => t.resourceBadge == 'ASSET')
+          .toList();
 
-        expect(assetTracks.length, equals(8));
-        expect(
-          assetTracks.any(
-            (t) =>
-                t.source.uri ==
-                    'asset://assets/music/10_La_cicatriz_del_and%C3%A9n.aac' &&
-                t.title == 'La cicatriz del andén (AAC ADTS)',
-          ),
-          isTrue,
-        );
-        expect(
-          assetTracks.any(
-            (t) =>
-                t.source.uri ==
-                    'asset://assets/music/12_Mi_más_bonita_coincidencia_24bit_stereo.wav' &&
-                t.title == 'Mi más bonita coincidencia (WAV 24-bit Stereo)',
-          ),
-          isTrue,
-        );
-        expect(
-          assetTracks.any(
-            (t) =>
-                t.source.uri ==
-                    'asset://assets/music/27_%C2%A1Yo_me_opongo_.caf' &&
-                t.title == '¡Yo me opongo! (CAF)',
-          ),
-          isTrue,
-        );
-        expect(
-          assetTracks.any(
-            (t) =>
-                t.source.uri ==
-                    'asset://assets/music/29_%E9%A7%86%E3%81%91%E6%8A%9C%E3%81%91%E3%81%A6%E3%80%81%E3%81%93%E3%81%AE%E7%A9%BA%E3%82%92.dsf' &&
-                t.title == '駆け抜けて、この空を (DSF DSD64)',
-          ),
-          isTrue,
-        );
-        expect(
-          assetTracks.any(
-            (t) =>
-                t.source.uri == 'asset://assets/music/100%_canción%20demo.mp3' &&
-                t.title == '100%_canción demo.mp3',
-          ),
-          isTrue,
-        );
-      },
-    );
+      expect(assetTracks.length, equals(8));
+      expect(
+        assetTracks.any(
+          (t) =>
+              t.source.uri ==
+                  'asset://assets/music/10_La_cicatriz_del_and%C3%A9n.aac' &&
+              t.title == 'La cicatriz del andén (AAC ADTS)',
+        ),
+        isTrue,
+      );
+      expect(
+        assetTracks.any(
+          (t) =>
+              t.source.uri ==
+                  'asset://assets/music/12_Mi_más_bonita_coincidencia_24bit_stereo.wav' &&
+              t.title == 'Mi más bonita coincidencia (WAV 24-bit Stereo)',
+        ),
+        isTrue,
+      );
+      expect(
+        assetTracks.any(
+          (t) =>
+              t.source.uri ==
+                  'asset://assets/music/27_%C2%A1Yo_me_opongo_.caf' &&
+              t.title == '¡Yo me opongo! (CAF)',
+        ),
+        isTrue,
+      );
+      expect(
+        assetTracks.any(
+          (t) =>
+              t.source.uri ==
+                  'asset://assets/music/29_%E9%A7%86%E3%81%91%E6%8A%9C%E3%81%91%E3%81%A6%E3%80%81%E3%81%93%E3%81%AE%E7%A9%BA%E3%82%92.dsf' &&
+              t.title == '駆け抜けて、この空を (DSF DSD64)',
+        ),
+        isTrue,
+      );
+      expect(
+        assetTracks.any(
+          (t) =>
+              t.source.uri == 'asset://assets/music/100%_canción%20demo.mp3' &&
+              t.title == '100%_canción demo.mp3',
+        ),
+        isTrue,
+      );
+    });
   });
 }

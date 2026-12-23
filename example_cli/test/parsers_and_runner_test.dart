@@ -35,7 +35,8 @@ void main() {
       expect(parseDurationSpec('12s'), const Duration(seconds: 12));
       expect(parseDurationSpec('1.5'), const Duration(milliseconds: 1500));
       expect(parseDurationSpec('1:30'), const Duration(seconds: 90));
-      expect(parseDurationSpec('1:02:03'), const Duration(hours: 1, minutes: 2, seconds: 3));
+      expect(parseDurationSpec('1:02:03'),
+          const Duration(hours: 1, minutes: 2, seconds: 3));
 
       expect(
         parseSeekTarget('+10s', const Duration(seconds: 25)),
@@ -56,43 +57,64 @@ void main() {
 
       expect(parseReverbSpec('concert_hall'), Reverb.concertHall);
       expect(parseCrossfeedSpec('moffat_bauer'), Crossfeed.moffatBauer);
-      expect(parseAudioOutputSpec('AUTO:musicMix'),
-          const AudioOutput(deviceId: 'AUTO', source: AudioOutputSource.musicMix));
-      expect(parseAudioOutputSpec('hw_id_123:standbyTrack'),
-          const AudioOutput(deviceId: 'hw_id_123', source: AudioOutputSource.standbyTrack));
+      expect(
+          parseAudioOutputSpec('AUTO:musicMix'),
+          const AudioOutput(
+              deviceId: 'AUTO', source: AudioOutputSource.musicMix));
+      expect(
+          parseAudioOutputSpec('hw_id_123:standbyTrack'),
+          const AudioOutput(
+              deviceId: 'hw_id_123', source: AudioOutputSource.standbyTrack));
     });
 
-    test('formatters render deterministic durations, bytes, bars, and waveforms', () {
+    test(
+        'formatters render deterministic durations, bytes, bars, and waveforms',
+        () {
       expect(formatDuration(null), '--:--');
       expect(formatDuration(const Duration(seconds: 95)), '01:35');
       expect(formatBytes(1536), '1.5 KiB');
-      expect(renderProgressBar(const Duration(seconds: 5), const Duration(seconds: 10), width: 10),
+      expect(
+          renderProgressBar(
+              const Duration(seconds: 5), const Duration(seconds: 10),
+              width: 10),
           '[====>     ]');
       expect(
-        renderWaveformAscii(const WaveformResult(points: [0.0, 0.5, 1.0]), width: 8).length,
+        renderWaveformAscii(const WaveformResult(points: [0.0, 0.5, 1.0]),
+                width: 8)
+            .length,
         8,
       );
     });
   });
 
   group('pure Dart resolver behavior', () {
-    test('normalizePlatformAudioSourceUri and resolveSourceAsync work without Flutter', () async {
-      final normAsset = normalizePlatformAudioSourceUri('asset://assets/song.mp3');
+    test(
+        'normalizePlatformAudioSourceUri and resolveSourceAsync work without Flutter',
+        () async {
+      final normAsset =
+          normalizePlatformAudioSourceUri('asset://assets/song.mp3');
       expect(normAsset.resolveInDart, isTrue);
-      final resolvedAsset = await resolveSourceAsync(normAsset.normalizedSource);
+      final resolvedAsset =
+          await resolveSourceAsync(normAsset.normalizedSource);
       expect(resolvedAsset, isA<DartResolvedError>());
-      expect((resolvedAsset as DartResolvedError).code, MapResult.errorUnsupported);
+      expect((resolvedAsset as DartResolvedError).code,
+          MapResult.errorUnsupported);
 
-      final normContent = normalizePlatformAudioSourceUri('content://media/external/audio/media/1');
+      final normContent = normalizePlatformAudioSourceUri(
+          'content://media/external/audio/media/1');
       expect(normContent.resolveInDart, isTrue);
-      final resolvedContent = await resolveSourceAsync(normContent.normalizedSource);
+      final resolvedContent =
+          await resolveSourceAsync(normContent.normalizedSource);
       expect(resolvedContent, isA<DartResolvedError>());
-      expect((resolvedContent as DartResolvedError).code, MapResult.errorUnsupported);
+      expect((resolvedContent as DartResolvedError).code,
+          MapResult.errorUnsupported);
 
       expect(isAndroidNativeAssetFastPathSupported, isFalse);
-      final resolvedRes = await resolveSourceAsync('android.resource://com.example.app/raw/tone');
+      final resolvedRes = await resolveSourceAsync(
+          'android.resource://com.example.app/raw/tone');
       expect(resolvedRes, isA<DartResolvedError>());
-      expect((resolvedRes as DartResolvedError).code, MapResult.errorUnsupported);
+      expect(
+          (resolvedRes as DartResolvedError).code, MapResult.errorUnsupported);
     });
   });
 
@@ -113,7 +135,9 @@ void main() {
       expect(err.toString(), isEmpty);
     });
 
-    test('missing required arguments prints error and usage to stderr and exits 64', () async {
+    test(
+        'missing required arguments prints error and usage to stderr and exits 64',
+        () async {
       final out = StringBuffer();
       final err = StringBuffer();
       final term = CliTerminal(

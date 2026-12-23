@@ -74,7 +74,8 @@ void main() {
         final tmp = Directory.systemTemp.createTempSync('map_manifest_test_');
         addTearDown(() => tmp.deleteSync(recursive: true));
 
-        final missingFile = File(p.join(tmp.path, 'missing_native_assets.yaml'));
+        final missingFile =
+            File(p.join(tmp.path, 'missing_native_assets.yaml'));
         expect(resolveNativeAssetsManifestPaths(missingFile), isEmpty);
 
         final malformedFile = File(p.join(tmp.path, 'malformed.yaml'))
@@ -141,7 +142,8 @@ void main() {
     test(
       'resolveHooksRunnerLibraryPaths orders newest output.json first and scans shared build non-recursively excluding cargo_target',
       () {
-        final tmp = Directory.systemTemp.createTempSync('map_hooks_runner_test_');
+        final tmp =
+            Directory.systemTemp.createTempSync('map_hooks_runner_test_');
         addTearDown(() => tmp.deleteSync(recursive: true));
 
         final dartToolDir = Directory(p.join(tmp.path, '.dart_tool'))
@@ -204,7 +206,8 @@ void main() {
               {
                 'encoding': {
                   'id': 'package:miniaudio_player/miniaudio_player',
-                  'file': p.join(tmp.path, 'fake_failed', 'miniaudio_player.dll'),
+                  'file':
+                      p.join(tmp.path, 'fake_failed', 'miniaudio_player.dll'),
                 },
               },
             ],
@@ -242,7 +245,8 @@ void main() {
               {
                 'encoding': {
                   'id': 'package:other/other',
-                  'file': p.join(tmp.path, 'fake_other', 'miniaudio_player.dll'),
+                  'file':
+                      p.join(tmp.path, 'fake_other', 'miniaudio_player.dll'),
                 },
               },
             ],
@@ -307,7 +311,9 @@ void main() {
   });
 
   group('Hook Triple Mapping, Archive Naming & Deployment Target', () {
-    test('resolveRustTriple maps all 15 supported targets including ia32 and windows-arm64', () {
+    test(
+        'resolveRustTriple maps all 15 supported targets including ia32 and windows-arm64',
+        () {
       expect(
         resolveRustTriple(OS.android, Architecture.arm64, null),
         'aarch64-linux-android',
@@ -415,7 +421,9 @@ void main() {
       );
     });
 
-    test('formatAppleDeploymentTarget and resolveAppleDeploymentTarget handle all schema versions', () {
+    test(
+        'formatAppleDeploymentTarget and resolveAppleDeploymentTarget handle all schema versions',
+        () {
       expect(formatAppleDeploymentTarget(major: 12), '12.0');
       expect(
         formatAppleDeploymentTarget(major: 15, minor: 2, patch: 1),
@@ -448,20 +456,30 @@ void main() {
   });
 
   group('Binary Header Validators (ELF / PE / Mach-O)', () {
-    test('validates matching ELF headers and rejects cross-arch mismatches', () {
+    test('validates matching ELF headers and rejects cross-arch mismatches',
+        () {
       final linuxX64 = _makeElfHeader(eiClass: 2, eMachine: 0x003e);
       final linuxArm64 = _makeElfHeader(eiClass: 2, eMachine: 0x00b7);
       final androidArmV7 = _makeElfHeader(eiClass: 1, eMachine: 0x0028);
       final linuxIa32 = _makeElfHeader(eiClass: 1, eMachine: 0x0003);
 
-      expect(validateBinaryHeaderBytes(linuxX64, OS.linux, Architecture.x64), isNull);
-      expect(validateBinaryHeaderBytes(linuxArm64, OS.linux, Architecture.arm64), isNull);
-      expect(validateBinaryHeaderBytes(androidArmV7, OS.android, Architecture.arm), isNull);
-      expect(validateBinaryHeaderBytes(linuxIa32, OS.linux, Architecture.ia32), isNull);
+      expect(validateBinaryHeaderBytes(linuxX64, OS.linux, Architecture.x64),
+          isNull);
+      expect(
+          validateBinaryHeaderBytes(linuxArm64, OS.linux, Architecture.arm64),
+          isNull);
+      expect(
+          validateBinaryHeaderBytes(androidArmV7, OS.android, Architecture.arm),
+          isNull);
+      expect(validateBinaryHeaderBytes(linuxIa32, OS.linux, Architecture.ia32),
+          isNull);
 
-      expect(validateBinaryHeaderBytes(linuxX64, OS.linux, Architecture.arm64), isNotNull);
-      expect(validateBinaryHeaderBytes(linuxArm64, OS.linux, Architecture.x64), isNotNull);
-      expect(validateBinaryHeaderBytes(linuxIa32, OS.android, Architecture.x64), isNotNull);
+      expect(validateBinaryHeaderBytes(linuxX64, OS.linux, Architecture.arm64),
+          isNotNull);
+      expect(validateBinaryHeaderBytes(linuxArm64, OS.linux, Architecture.x64),
+          isNotNull);
+      expect(validateBinaryHeaderBytes(linuxIa32, OS.android, Architecture.x64),
+          isNotNull);
     });
 
     test('validates matching PE headers and rejects cross-arch mismatches', () {
@@ -469,14 +487,21 @@ void main() {
       final winArm64 = _makePeHeader(machine: 0xaa64);
       final winIa32 = _makePeHeader(machine: 0x014c);
 
-      expect(validateBinaryHeaderBytes(winX64, OS.windows, Architecture.x64), isNull);
-      expect(validateBinaryHeaderBytes(winArm64, OS.windows, Architecture.arm64), isNull);
-      expect(validateBinaryHeaderBytes(winIa32, OS.windows, Architecture.ia32), isNull);
-
-      expect(validateBinaryHeaderBytes(winX64, OS.windows, Architecture.arm64), isNotNull);
-      expect(validateBinaryHeaderBytes(winArm64, OS.windows, Architecture.ia32), isNotNull);
+      expect(validateBinaryHeaderBytes(winX64, OS.windows, Architecture.x64),
+          isNull);
       expect(
-        validateBinaryHeaderBytes(Uint8List.fromList([1, 2, 3, 4]), OS.windows, Architecture.x64),
+          validateBinaryHeaderBytes(winArm64, OS.windows, Architecture.arm64),
+          isNull);
+      expect(validateBinaryHeaderBytes(winIa32, OS.windows, Architecture.ia32),
+          isNull);
+
+      expect(validateBinaryHeaderBytes(winX64, OS.windows, Architecture.arm64),
+          isNotNull);
+      expect(validateBinaryHeaderBytes(winArm64, OS.windows, Architecture.ia32),
+          isNotNull);
+      expect(
+        validateBinaryHeaderBytes(
+            Uint8List.fromList([1, 2, 3, 4]), OS.windows, Architecture.x64),
         isNotNull,
       );
     });
@@ -487,22 +512,31 @@ void main() {
       final universal = _makeFatMachOHeader([0x01000007, 0x0100000c]);
       final x64OnlyFat = _makeFatMachOHeader([0x01000007]);
 
-      expect(validateBinaryHeaderBytes(macX64, OS.macOS, Architecture.x64), isNull);
-      expect(validateBinaryHeaderBytes(macArm64, OS.iOS, Architecture.arm64), isNull);
-      expect(validateBinaryHeaderBytes(universal, OS.macOS, Architecture.arm64), isNull);
-      expect(validateBinaryHeaderBytes(universal, OS.macOS, Architecture.x64), isNull);
+      expect(validateBinaryHeaderBytes(macX64, OS.macOS, Architecture.x64),
+          isNull);
+      expect(validateBinaryHeaderBytes(macArm64, OS.iOS, Architecture.arm64),
+          isNull);
+      expect(validateBinaryHeaderBytes(universal, OS.macOS, Architecture.arm64),
+          isNull);
+      expect(validateBinaryHeaderBytes(universal, OS.macOS, Architecture.x64),
+          isNull);
 
-      expect(validateBinaryHeaderBytes(macX64, OS.macOS, Architecture.arm64), isNotNull);
-      expect(validateBinaryHeaderBytes(x64OnlyFat, OS.iOS, Architecture.arm64), isNotNull);
+      expect(validateBinaryHeaderBytes(macX64, OS.macOS, Architecture.arm64),
+          isNotNull);
+      expect(validateBinaryHeaderBytes(x64OnlyFat, OS.iOS, Architecture.arm64),
+          isNotNull);
     });
   });
 
   group('Gzip Extraction, Depfile Parsing & Packaging Hygiene', () {
-    test('decompressGzipFile extracts payload via dart:io and fails cleanly on corrupt input', () async {
+    test(
+        'decompressGzipFile extracts payload via dart:io and fails cleanly on corrupt input',
+        () async {
       final tmp = await Directory.systemTemp.createTemp('miniaudio_gzip_test_');
       addTearDown(() => tmp.delete(recursive: true));
 
-      final payload = utf8.encode('ELF\x7f miniaudio_player test binary stream' * 64);
+      final payload =
+          utf8.encode('ELF\x7f miniaudio_player test binary stream' * 64);
       final gzFile = File('${tmp.path}/libtest.so.gz');
       final outFile = File('${tmp.path}/sub/libtest.so');
       await gzFile.writeAsBytes(gzip.encode(payload));
@@ -520,7 +554,8 @@ void main() {
       expect(failedOut.existsSync(), isFalse);
     });
 
-    test('splitMakeDeps preserves backslash-escaped spaces in source paths', () {
+    test('splitMakeDeps preserves backslash-escaped spaces in source paths',
+        () {
       const line =
           r'/Users/John\ Doe/miniaudio_player/rust/src/lib.rs  /opt/a\ b/c.rs C:\My\ Path\x.c';
       expect(
@@ -642,7 +677,8 @@ void main() {
       },
     );
 
-    test('Web assets are clean in assets/web/ without web/pkg provisioning', () {
+    test('Web assets are clean in assets/web/ without web/pkg provisioning',
+        () {
       expect(File('assets/web/miniaudio_player.js').existsSync(), isTrue);
       expect(File('assets/web/miniaudio_player_bg.wasm').existsSync(), isTrue);
       expect(Directory('assets/web').listSync().length, 2);
@@ -658,7 +694,8 @@ void main() {
     test(
       'hook/build.dart downloads, verifies SHA-256, extracts .gz and validates headers for all 15 targets',
       () async {
-        final tmp = await Directory.systemTemp.createTemp('miniaudio_hook_e2e_');
+        final tmp =
+            await Directory.systemTemp.createTemp('miniaudio_hook_e2e_');
         addTearDown(() => tmp.delete(recursive: true));
 
         final dartExe = _resolveDartExecutable();
@@ -681,27 +718,103 @@ void main() {
           IOSSdk? iosSdk,
           Uint8List rawBinary,
         })>[
-          (os: OS.android, arch: Architecture.arm64, iosSdk: null, rawBinary: _makeElfHeader(eiClass: 2, eMachine: 0x00b7)),
-          (os: OS.android, arch: Architecture.arm, iosSdk: null, rawBinary: _makeElfHeader(eiClass: 1, eMachine: 0x0028)),
-          (os: OS.android, arch: Architecture.x64, iosSdk: null, rawBinary: _makeElfHeader(eiClass: 2, eMachine: 0x003e)),
-          (os: OS.android, arch: Architecture.ia32, iosSdk: null, rawBinary: _makeElfHeader(eiClass: 1, eMachine: 0x0003)),
-          (os: OS.linux, arch: Architecture.x64, iosSdk: null, rawBinary: _makeElfHeader(eiClass: 2, eMachine: 0x003e)),
-          (os: OS.linux, arch: Architecture.arm64, iosSdk: null, rawBinary: _makeElfHeader(eiClass: 2, eMachine: 0x00b7)),
-          (os: OS.linux, arch: Architecture.ia32, iosSdk: null, rawBinary: _makeElfHeader(eiClass: 1, eMachine: 0x0003)),
-          (os: OS.windows, arch: Architecture.x64, iosSdk: null, rawBinary: _makePeHeader(machine: 0x8664)),
-          (os: OS.windows, arch: Architecture.arm64, iosSdk: null, rawBinary: _makePeHeader(machine: 0xaa64)),
-          (os: OS.windows, arch: Architecture.ia32, iosSdk: null, rawBinary: _makePeHeader(machine: 0x014c)),
-          (os: OS.macOS, arch: Architecture.arm64, iosSdk: null, rawBinary: _makeThinMachOHeader(cpuType: 0x0100000c)),
-          (os: OS.macOS, arch: Architecture.x64, iosSdk: null, rawBinary: _makeThinMachOHeader(cpuType: 0x01000007)),
-          (os: OS.iOS, arch: Architecture.arm64, iosSdk: IOSSdk.iPhoneOS, rawBinary: _makeThinMachOHeader(cpuType: 0x0100000c)),
-          (os: OS.iOS, arch: Architecture.arm64, iosSdk: IOSSdk.iPhoneSimulator, rawBinary: _makeThinMachOHeader(cpuType: 0x0100000c)),
-          (os: OS.iOS, arch: Architecture.x64, iosSdk: IOSSdk.iPhoneSimulator, rawBinary: _makeThinMachOHeader(cpuType: 0x01000007)),
+          (
+            os: OS.android,
+            arch: Architecture.arm64,
+            iosSdk: null,
+            rawBinary: _makeElfHeader(eiClass: 2, eMachine: 0x00b7)
+          ),
+          (
+            os: OS.android,
+            arch: Architecture.arm,
+            iosSdk: null,
+            rawBinary: _makeElfHeader(eiClass: 1, eMachine: 0x0028)
+          ),
+          (
+            os: OS.android,
+            arch: Architecture.x64,
+            iosSdk: null,
+            rawBinary: _makeElfHeader(eiClass: 2, eMachine: 0x003e)
+          ),
+          (
+            os: OS.android,
+            arch: Architecture.ia32,
+            iosSdk: null,
+            rawBinary: _makeElfHeader(eiClass: 1, eMachine: 0x0003)
+          ),
+          (
+            os: OS.linux,
+            arch: Architecture.x64,
+            iosSdk: null,
+            rawBinary: _makeElfHeader(eiClass: 2, eMachine: 0x003e)
+          ),
+          (
+            os: OS.linux,
+            arch: Architecture.arm64,
+            iosSdk: null,
+            rawBinary: _makeElfHeader(eiClass: 2, eMachine: 0x00b7)
+          ),
+          (
+            os: OS.linux,
+            arch: Architecture.ia32,
+            iosSdk: null,
+            rawBinary: _makeElfHeader(eiClass: 1, eMachine: 0x0003)
+          ),
+          (
+            os: OS.windows,
+            arch: Architecture.x64,
+            iosSdk: null,
+            rawBinary: _makePeHeader(machine: 0x8664)
+          ),
+          (
+            os: OS.windows,
+            arch: Architecture.arm64,
+            iosSdk: null,
+            rawBinary: _makePeHeader(machine: 0xaa64)
+          ),
+          (
+            os: OS.windows,
+            arch: Architecture.ia32,
+            iosSdk: null,
+            rawBinary: _makePeHeader(machine: 0x014c)
+          ),
+          (
+            os: OS.macOS,
+            arch: Architecture.arm64,
+            iosSdk: null,
+            rawBinary: _makeThinMachOHeader(cpuType: 0x0100000c)
+          ),
+          (
+            os: OS.macOS,
+            arch: Architecture.x64,
+            iosSdk: null,
+            rawBinary: _makeThinMachOHeader(cpuType: 0x01000007)
+          ),
+          (
+            os: OS.iOS,
+            arch: Architecture.arm64,
+            iosSdk: IOSSdk.iPhoneOS,
+            rawBinary: _makeThinMachOHeader(cpuType: 0x0100000c)
+          ),
+          (
+            os: OS.iOS,
+            arch: Architecture.arm64,
+            iosSdk: IOSSdk.iPhoneSimulator,
+            rawBinary: _makeThinMachOHeader(cpuType: 0x0100000c)
+          ),
+          (
+            os: OS.iOS,
+            arch: Architecture.x64,
+            iosSdk: IOSSdk.iPhoneSimulator,
+            rawBinary: _makeThinMachOHeader(cpuType: 0x01000007)
+          ),
         ];
 
         final artifacts = <String, List<int>>{};
         final checksumLines = StringBuffer();
         for (final target in targets) {
-          final triple = resolveRustTriple(target.os, target.arch, target.iosSdk);
+          final triple =
+              resolveRustTriple(target.os, target.arch, target.iosSdk);
           final libName = target.os.dylibFileName('miniaudio_player');
           final archive = prebuiltArchiveName(
             packageName: 'miniaudio_player',
@@ -715,10 +828,14 @@ void main() {
         }
 
         // Also prepare a validly-hashed WRONG-arch binary (x64 served for arm64) and a hash mismatch.
-        const wrongArchName = 'miniaudio_player-v0.0.0-test-aarch64-unknown-linux-gnu.so.gz';
-        final wrongElfGz = gzip.encode(_makeElfHeader(eiClass: 2, eMachine: 0x003e));
-        const badHashName = 'miniaudio_player-v0.0.0-test-x86_64-unknown-linux-gnu.so.gz';
-        final tamperedGz = gzip.encode(_makeElfHeader(eiClass: 2, eMachine: 0x003e));
+        const wrongArchName =
+            'miniaudio_player-v0.0.0-test-aarch64-unknown-linux-gnu.so.gz';
+        final wrongElfGz =
+            gzip.encode(_makeElfHeader(eiClass: 2, eMachine: 0x003e));
+        const badHashName =
+            'miniaudio_player-v0.0.0-test-x86_64-unknown-linux-gnu.so.gz';
+        final tamperedGz =
+            gzip.encode(_makeElfHeader(eiClass: 2, eMachine: 0x003e));
 
         final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
         addTearDown(() => server.close(force: true));
@@ -802,7 +919,9 @@ void main() {
                 targetOS: os,
                 targetArchitecture: arch,
                 linkModePreference: LinkModePreference.dynamic,
-                android: os == OS.android ? AndroidCodeConfig(targetNdkApi: 24) : null,
+                android: os == OS.android
+                    ? AndroidCodeConfig(targetNdkApi: 24)
+                    : null,
                 iOS: os == OS.iOS
                     ? IOSCodeConfig(
                         targetSdk: iosSdk!,
@@ -874,7 +993,8 @@ void main() {
     test(
       'tool/update_release_hashes.dart updates _embeddedReleaseHashes standalone and idempotently',
       () async {
-        final tmp = await Directory.systemTemp.createTemp('miniaudio_hash_tool_');
+        final tmp =
+            await Directory.systemTemp.createTemp('miniaudio_hash_tool_');
         addTearDown(() => tmp.deleteSync(recursive: true));
 
         final dartExe = _resolveDartExecutable();
@@ -910,7 +1030,8 @@ void main() {
         checksumsFile.writeAsStringSync(checksumBuf.toString());
 
         // Run directly from tmp dir so standalone script is proven independent of pub/packages.
-        final scriptPath = File('tool/update_release_hashes.dart').absolute.path;
+        final scriptPath =
+            File('tool/update_release_hashes.dart').absolute.path;
         final run1 = await Process.run(
           dartExe,
           [scriptPath, checksumsFile.path, tmpHook.path],
@@ -924,7 +1045,8 @@ void main() {
         for (final name in sortedNames) {
           final entry = "'$name':\n      '${expectedHashes[name]}',";
           final idx = afterFirst.indexOf(entry);
-          expect(idx, greaterThan(prevIndex), reason: 'Missing/unsorted entry for $name');
+          expect(idx, greaterThan(prevIndex),
+              reason: 'Missing/unsorted entry for $name');
           prevIndex = idx;
         }
 
@@ -1000,7 +1122,8 @@ String _resolveDartExecutable() {
     final flutterRoot = Platform.environment['FLUTTER_ROOT'];
     if (flutterRoot != null && flutterRoot.trim().isNotEmpty) {
       final sdkDart = File(
-        p.join(flutterRoot.trim(), 'bin', 'cache', 'dart-sdk', 'bin', 'dart.exe'),
+        p.join(
+            flutterRoot.trim(), 'bin', 'cache', 'dart-sdk', 'bin', 'dart.exe'),
       );
       if (sdkDart.existsSync()) return sdkDart.path;
     }
@@ -1020,7 +1143,8 @@ String _resolveDartExecutable() {
     for (final candidate in [
       p.join(resolvedDir.path, 'dart.exe'),
       p.normalize(
-        p.join(resolvedDir.path, '..', '..', '..', 'dart-sdk', 'bin', 'dart.exe'),
+        p.join(
+            resolvedDir.path, '..', '..', '..', 'dart-sdk', 'bin', 'dart.exe'),
       ),
     ]) {
       if (File(candidate).existsSync()) return candidate;

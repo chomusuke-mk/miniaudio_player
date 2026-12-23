@@ -256,7 +256,9 @@ List<String> resolveNativeAssetsManifestPaths(
 
       final linkType = assetEntry[0];
       final rawLocation = assetEntry[1];
-      if (linkType is! String || rawLocation is! String || rawLocation.isEmpty) {
+      if (linkType is! String ||
+          rawLocation is! String ||
+          rawLocation.isEmpty) {
         continue;
       }
 
@@ -339,8 +341,7 @@ List<String> resolveHooksRunnerLibraryPaths(
           for (final item in assets) {
             if (item is! Map<String, dynamic>) continue;
             final encoding = item['encoding'];
-            final assetMap =
-                encoding is Map<String, dynamic> ? encoding : item;
+            final assetMap = encoding is Map<String, dynamic> ? encoding : item;
 
             final id = assetMap['id'];
             if (id is String && id != _nativeAssetId) continue;

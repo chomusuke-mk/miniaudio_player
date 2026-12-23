@@ -49,13 +49,15 @@ class CliGlobalOptions {
       max: 65536,
     );
     final rawOutputs = global.multiOption('output');
-    final outputs =
-        rawOutputs.isEmpty ? null : rawOutputs.map(parseAudioOutputSpec).toSet();
+    final outputs = rawOutputs.isEmpty
+        ? null
+        : rawOutputs.map(parseAudioOutputSpec).toSet();
     final noColor = global.flag('no-color');
     final verbose = global.flag('verbose');
     return CliGlobalOptions(
-      libraryPath:
-          (libPath != null && libPath.trim().isNotEmpty) ? libPath.trim() : null,
+      libraryPath: (libPath != null && libPath.trim().isNotEmpty)
+          ? libPath.trim()
+          : null,
       logLevel: verbose ? MiniaudioLogLevel.debug : logLevel,
       sampleRate: sampleRate,
       channels: channels,

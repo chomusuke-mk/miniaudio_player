@@ -112,22 +112,10 @@ class AnalyzerMetadataSection extends StatelessWidget {
                   ? '${metadata!.trackNumber}/${metadata!.trackTotal ?? "-"}'
                   : '--'),
       ),
-      (
-        'RG Track Gain',
-        _resolveText(metadata?.replayGainTrackGain, isLoading),
-      ),
-      (
-        'RG Track Peak',
-        _resolveText(metadata?.replayGainTrackPeak, isLoading),
-      ),
-      (
-        'RG Album Gain',
-        _resolveText(metadata?.replayGainAlbumGain, isLoading),
-      ),
-      (
-        'RG Album Peak',
-        _resolveText(metadata?.replayGainAlbumPeak, isLoading),
-      ),
+      ('RG Track Gain', _resolveText(metadata?.replayGainTrackGain, isLoading)),
+      ('RG Track Peak', _resolveText(metadata?.replayGainTrackPeak, isLoading)),
+      ('RG Album Gain', _resolveText(metadata?.replayGainAlbumGain, isLoading)),
+      ('RG Album Peak', _resolveText(metadata?.replayGainAlbumPeak, isLoading)),
       (
         'BPM',
         isLoading
@@ -167,8 +155,7 @@ class AnalyzerMetadataSection extends StatelessWidget {
             icon: Icons.library_music_outlined,
             accentColor: StudioColors.accentPurple,
             title: 'METADATA',
-            subtitle:
-                'Embedded tags, album credits, multi-image artwork thumbnails, and extended studio credits.',
+            subtitle: 'Embedded tags, album credits, multi-image artwork thumbnails, and extended studio credits.',
           ),
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 4),

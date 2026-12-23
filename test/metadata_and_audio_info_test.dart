@@ -351,7 +351,8 @@ void main() {
         'parses all 17 core tags, front/back cover pictures, extended tags, chapters, and custom tags from ID3v2 MP3',
         () async {
       final rawMp3 =
-          resolveAsset('example/assets/music/03_Before_The_Dawn_cbr_noxing.mp3').readAsBytesSync();
+          resolveAsset('example/assets/music/03_Before_The_Dawn_cbr_noxing.mp3')
+              .readAsBytesSync();
       // Strip any existing ID3v2 tag on the fixture so our synthetic ID3v2 tag is the sole header tag
       final int existingId3Len = (rawMp3.length >= 10 &&
               rawMp3[0] == 0x49 &&
@@ -592,7 +593,8 @@ void main() {
         'player emits full AudioInfo always and full AudioMetadata when setMetadataEnabled(true) is toggled',
         () async {
       final baseMp3 =
-          resolveAsset('example/assets/music/03_Before_The_Dawn_cbr_noxing.mp3').readAsBytesSync();
+          resolveAsset('example/assets/music/03_Before_The_Dawn_cbr_noxing.mp3')
+              .readAsBytesSync();
       final id3 = _buildId3v23Tag([
         _id3TextFrame('TIT2', 'Live Deck Track'),
         _id3TextFrame('TPE1', 'Deck Artist'),

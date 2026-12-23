@@ -16,9 +16,8 @@ void registerSourceDependencies({
 
   var parsedDepFile = false;
   if (depFile.existsSync()) {
-    final normalizedContent = depFile
-        .readAsStringSync()
-        .replaceAll(RegExp(r'\\\r?\n'), ' ');
+    final normalizedContent =
+        depFile.readAsStringSync().replaceAll(RegExp(r'\\\r?\n'), ' ');
     for (final line in normalizedContent.split(RegExp(r'\r?\n'))) {
       final trimmed = line.trim();
       if (trimmed.isEmpty) continue;
@@ -26,10 +25,7 @@ void registerSourceDependencies({
       // Split on the FIRST ": " (with space) to preserve Windows C:\ drive letters.
       final sepIdx = trimmed.indexOf(': ');
       if (sepIdx == -1) continue;
-      final target = trimmed
-          .substring(0, sepIdx)
-          .trim()
-          .replaceAll(r'\ ', ' ');
+      final target = trimmed.substring(0, sepIdx).trim().replaceAll(r'\ ', ' ');
       final normTarget = p.normalize(target);
       final normBuiltLib = p.normalize(builtLibPath);
       final matchesTarget = p.equals(normTarget, normBuiltLib) ||

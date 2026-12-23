@@ -82,7 +82,8 @@ class SfxCommand extends Command<int> {
       ..addFlag(
         'orbit',
         negatable: false,
-        help: 'Loop the voice and sweep a 3D circular Doppler emitter orbit around the listener.',
+        help:
+            'Loop the voice and sweep a 3D circular Doppler emitter orbit around the listener.',
       )
       ..addOption(
         'orbit-radius',
@@ -135,9 +136,12 @@ class SfxCommand extends Command<int> {
       min: 1,
       max: 256,
     );
-    final volume = parseDoubleArg(results.option('volume') ?? '1.0', 'volume', min: 0.0);
-    final pitch = parseDoubleArg(results.option('pitch') ?? '1.0', 'pitch', min: 0.05);
-    final rate = parseDoubleArg(results.option('rate') ?? '1.0', 'rate', min: 0.05);
+    final volume =
+        parseDoubleArg(results.option('volume') ?? '1.0', 'volume', min: 0.0);
+    final pitch =
+        parseDoubleArg(results.option('pitch') ?? '1.0', 'pitch', min: 0.05);
+    final rate =
+        parseDoubleArg(results.option('rate') ?? '1.0', 'rate', min: 0.05);
     final balance = parseDoubleArg(
       results.option('balance') ?? '0.0',
       'balance',
@@ -161,7 +165,8 @@ class SfxCommand extends Command<int> {
       'orbit-radius',
       min: 0.2,
     );
-    final orbitDuration = parseDurationSpec(results.option('orbit-seconds') ?? '4s');
+    final orbitDuration =
+        parseDurationSpec(results.option('orbit-seconds') ?? '4s');
     final dopplerFactor = parseDoubleArg(
       results.option('doppler') ?? '1.0',
       'doppler',

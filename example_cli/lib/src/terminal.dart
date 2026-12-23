@@ -404,9 +404,11 @@ String renderProgressBar(
     ).join();
     return '[$chars]';
   }
-  final ratio = (position.inMilliseconds / duration.inMilliseconds).clamp(0.0, 1.0);
+  final ratio =
+      (position.inMilliseconds / duration.inMilliseconds).clamp(0.0, 1.0);
   final filled = (ratio * width).round().clamp(0, width);
-  final bufPos = (bufferedRatio.clamp(0.0, 1.0) * width).round().clamp(0, width);
+  final bufPos =
+      (bufferedRatio.clamp(0.0, 1.0) * width).round().clamp(0, width);
   final sb = StringBuffer('[');
   for (var i = 0; i < width; i++) {
     if (i < filled - 1) {

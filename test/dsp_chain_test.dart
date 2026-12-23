@@ -187,10 +187,16 @@ void main() {
     test(
         'setReplayGain updates targeted AudioSource by id, position and current track',
         () async {
-      final track1 = AudioSource('example/assets/music/17_Running_To_Meet_The_Sun.wav',
-          id: 101, replayGainDb: -2.0, replayPeak: 0.9);
-      final track2 = AudioSource('example/assets/music/17_Running_To_Meet_The_Sun.wav',
-          id: 102, replayGainDb: -4.0, replayPeak: 0.8);
+      final track1 = AudioSource(
+          'example/assets/music/17_Running_To_Meet_The_Sun.wav',
+          id: 101,
+          replayGainDb: -2.0,
+          replayPeak: 0.9);
+      final track2 = AudioSource(
+          'example/assets/music/17_Running_To_Meet_The_Sun.wav',
+          id: 102,
+          replayGainDb: -4.0,
+          replayPeak: 0.8);
       await player.action.setQueue([track1, track2]);
       await player.action.play();
 
@@ -514,7 +520,8 @@ void main() {
       expect(player.state.spatialPanner.enabled, isTrue);
       expect(player.state.spatialPanner.x, closeTo(0.6, 1e-3));
       expect(player.state.spatialPanner.y, closeTo(-0.8, 1e-3));
-      expect(player.state.spatialPanner.distance, lessThanOrEqualTo(1.0 + 1e-4));
+      expect(
+          player.state.spatialPanner.distance, lessThanOrEqualTo(1.0 + 1e-4));
 
       // Master volume and balance MUST remain completely untouched
       expect(player.state.volume, closeTo(1.0, 1e-4));

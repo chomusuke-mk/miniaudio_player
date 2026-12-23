@@ -140,7 +140,8 @@ class InputCapturePanel extends StatelessWidget {
                                 stream: micRmsStream,
                                 initialData: initialMicRmsLevel,
                                 builder: (context, rmsSnap) {
-                                  final rms = rmsSnap.data ?? initialMicRmsLevel;
+                                  final rms =
+                                      rmsSnap.data ?? initialMicRmsLevel;
                                   return Text(
                                     'Active Capture • Level: ${rms.toStringAsFixed(1)} dBFS',
                                     style: const TextStyle(

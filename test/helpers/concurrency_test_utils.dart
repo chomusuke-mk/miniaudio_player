@@ -156,7 +156,8 @@ void assertPlayerInvariants<T>(MiniaudioPlayer<T> player) {
 
   if (idx != null) {
     expect(idx, inInclusiveRange(0, queue.length - 1),
-        reason: 'currentIndex ($idx) out of bounds for queue length ${queue.length}');
+        reason:
+            'currentIndex ($idx) out of bounds for queue length ${queue.length}');
     expect(state.currentItem, isNotNull,
         reason: 'currentItem must be non-null when currentIndex ($idx) is set');
     expect(state.currentItem!.id, equals(queue[idx].id),

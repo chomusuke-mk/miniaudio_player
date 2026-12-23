@@ -356,7 +356,9 @@ class AcoustIdLookupBody extends StatelessWidget {
             decoration: const BoxDecoration(
               color: Color(0xFF131D33),
               borderRadius: BorderRadius.vertical(top: Radius.circular(7)),
-              border: Border(bottom: BorderSide(color: StudioColors.cardBorder)),
+              border: Border(
+                bottom: BorderSide(color: StudioColors.cardBorder),
+              ),
             ),
             child: Row(
               children: [

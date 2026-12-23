@@ -15,7 +15,7 @@ use crate::core::control_coordinator::ControlCoordinator;
 use crate::core::dual_source::STATE_PLAYING;
 use crate::core::engine_actor::EngineActorHandle;
 use crate::core::input_manager::InputManager;
-use crate::core::output_manager::OutputManager;
+use crate::core::output_manager::{OutputActivityGuard, OutputManager, OutputStandbyControl};
 use crate::core::recording::{LiveRecorder, RecordingEncoding};
 use crate::map_log;
 use crate::sync::{lock_unpoisoned, ReaperHandle};
@@ -78,6 +78,8 @@ pub struct HardwareDeviceSupervisor {
     reaper: ReaperHandle,
     /// Shared condvar trigger notified when output devices change or are attached.
     device_trigger: Arc<(Mutex<bool>, Condvar)>,
+    /// Lock-free idle hardware output standby coordination state.
+    standby: Arc<OutputStandbyControl>,
     /// Mutex serializing hardware output/input and recording lifecycle transactions.
     tx_guard: Arc<Mutex<()>>,
 }
@@ -89,11 +91,116 @@ impl HardwareDeviceSupervisor {
         reaper: ReaperHandle,
         device_trigger: Arc<(Mutex<bool>, Condvar)>,
     ) -> Self {
+        let standby = engine.output_standby().clone();
         Self {
             engine,
             reaper,
             device_trigger,
+            standby,
             tx_guard: Arc::new(Mutex::new(())),
+        }
+    }
+
+    /// Marks an output-activating call as in flight so idle standby cannot suspend outputs mid-call.
+    #[inline]
+    pub fn begin_output_activity(&self) -> OutputActivityGuard {
+        OutputActivityGuard::enter(self.standby.clone())
+    }
+
+    /// Returns whether declarative outputs are currently suspended in idle standby.
+    #[inline]
+    pub fn is_outputs_standby(&self) -> bool {
+        self.standby.is_in_standby()
+    }
+
+    /// Wakes suspended physical output devices off-clock before audio playback starts.
+    pub fn ensure_outputs_awake(&self) -> Result<(), String> {
+        if !self.standby.is_in_standby() {
+            return Ok(());
+        }
+        let _guard = lock_unpoisoned(&self.tx_guard);
+        if !self.standby.is_in_standby() {
+            return Ok(());
+        }
+        let (sr, ch, period, desired, existing) = self.engine.exec(|ply| {
+            (
+                ply.output_manager.sample_rate,
+                ply.output_manager.channels,
+                ply.output_manager.period_size,
+                ply.output_manager.outputs.clone(),
+                ply.output_manager.current_device_keys(),
+            )
+        })?;
+        if desired.is_empty() {
+            self.standby.in_standby.store(false, Ordering::Release);
+            self.standby.wake_requested.store(false, Ordering::Release);
+            return Ok(());
+        }
+        map_log!(
+            3,
+            "[HW_SUP] Waking {} output endpoint(s) from idle standby",
+            desired.len()
+        );
+        let batch = OutputManager::prepare_outputs_off_rt(
+            sr,
+            ch,
+            period,
+            Some(self.device_trigger.clone()),
+            &existing,
+            desired,
+            None,
+        );
+        let standby = self.standby.clone();
+        let snap = self.engine.snapshots().clone();
+        let evicted = self.engine.exec(move |ply| {
+            standby.in_standby.store(false, Ordering::Release);
+            standby.wake_requested.store(false, Ordering::Release);
+            standby.standby_requested.store(false, Ordering::Release);
+            let evicted = ply.output_manager.apply_prepared_outputs(batch);
+            snap.set_outputs_snapshot(ply.output_manager.outputs.clone());
+            evicted
+        })?;
+        self.reaper.reap_value(evicted);
+        Ok(())
+    }
+
+    /// Processes pending wake or idle-standby requests posted by `map-engine-clock`.
+    pub fn process_standby_requests(&self) {
+        if self.standby.wake_requested.swap(false, Ordering::AcqRel) {
+            if let Err(e) = self.ensure_outputs_awake() {
+                map_log!(1, "[HW_SUP] Failed to wake outputs from standby: {}", e);
+            }
+        }
+        if !self.standby.standby_requested.swap(false, Ordering::AcqRel) {
+            return;
+        }
+        let _guard = lock_unpoisoned(&self.tx_guard);
+        let expected_epoch = self.standby.standby_requested_epoch.load(Ordering::Acquire);
+        let standby = self.standby.clone();
+        let Ok(evicted) = self.engine.exec(move |ply| {
+            if !standby.is_auto_standby_enabled()
+                || standby.is_in_standby()
+                || standby.activity_epoch.load(Ordering::Acquire) != expected_epoch
+                || standby.active_ops.load(Ordering::Acquire) > 0
+                || ply.is_output_audio_active()
+                || ply.output_manager.active_devices.is_empty()
+            {
+                return Vec::new();
+            }
+            standby
+                .in_standby
+                .store(!ply.output_manager.outputs.is_empty(), Ordering::Release);
+            std::mem::take(&mut ply.output_manager.active_devices)
+        }) else {
+            return;
+        };
+        if !evicted.is_empty() {
+            map_log!(
+                3,
+                "[HW_SUP] Output hardware entered idle standby (released {} device(s))",
+                evicted.len()
+            );
+            self.reaper.reap_value(evicted);
         }
     }
 
@@ -110,15 +217,44 @@ impl HardwareDeviceSupervisor {
             desired.len(),
             resolved_auto
         );
-        let (sr, ch, period, existing) = self.engine.exec(|ply| {
+        let desired_has_voice_only = desired
+            .iter()
+            .any(|o| AudioOutputSource::from(o.source) == AudioOutputSource::VoiceOnly);
+        let desired_for_standby = desired.clone();
+        let standby = self.standby.clone();
+        let snap = self.engine.snapshots().clone();
+        let (sr, ch, period, existing, stayed_standby) = self.engine.exec(move |ply| {
+            let can_stay_standby = standby.is_auto_standby_enabled()
+                && standby.is_in_standby()
+                && !ply.is_output_audio_active()
+                && !(desired_has_voice_only && !ply.input_manager.active_inputs.is_empty());
+            if can_stay_standby {
+                standby
+                    .in_standby
+                    .store(!desired_for_standby.is_empty(), Ordering::Release);
+                ply.output_manager.outputs = desired_for_standby;
+                snap.set_outputs_snapshot(ply.output_manager.outputs.clone());
+                return (
+                    ply.output_manager.sample_rate,
+                    ply.output_manager.channels,
+                    ply.output_manager.period_size,
+                    Vec::new(),
+                    true,
+                );
+            }
             (
                 ply.output_manager.sample_rate,
                 ply.output_manager.channels,
                 ply.output_manager.period_size,
                 ply.output_manager.current_device_keys(),
+                false,
             )
         })?;
+        if stayed_standby {
+            return Ok(());
+        }
 
+        let desired_empty = desired.is_empty();
         let batch = OutputManager::prepare_outputs_off_rt(
             sr,
             ch,
@@ -129,8 +265,13 @@ impl HardwareDeviceSupervisor {
             resolved_auto,
         );
 
+        let standby_apply = self.standby.clone();
         let snap = self.engine.snapshots().clone();
         let evicted = self.engine.exec(move |ply| {
+            if desired_empty || !batch.new_devices.is_empty() || !ply.output_manager.active_devices.is_empty() {
+                standby_apply.in_standby.store(false, Ordering::Release);
+                standby_apply.wake_requested.store(false, Ordering::Release);
+            }
             let evicted = ply.output_manager.apply_prepared_outputs(batch);
             snap.set_outputs_snapshot(ply.output_manager.outputs.clone());
             evicted
@@ -203,45 +344,67 @@ impl HardwareDeviceSupervisor {
         initial_or_dormant_attach: bool,
     ) -> (bool, Option<Vec<RustAudioOutput>>) {
         let _guard = lock_unpoisoned(&self.tx_guard);
-        let Ok((cur_outputs, cur_reconcile, should_pause)) = self.engine.exec(move |ply| {
-            let mut cur_outputs = ply.output_manager.outputs.clone();
-            let mut cur_mutated = false;
-            let mut cur_disconnected = false;
-            if let Some(ref prev_devs) = prev_devs_opt {
-                cur_outputs.retain(|out| {
-                    if out.device_id != "AUTO" {
-                        let was_in_prev = prev_devs
-                            .iter()
-                            .any(|d| device_id_matches(d, &out.device_id));
-                        let is_in_cur = out_devs
-                            .iter()
-                            .any(|d| device_id_matches(d, &out.device_id));
-                        if was_in_prev && !is_in_cur {
-                            cur_disconnected = true;
-                            cur_mutated = true;
-                            return false;
+        let standby = self.standby.clone();
+        let snap = self.engine.snapshots().clone();
+        let Ok((cur_outputs, cur_reconcile, should_pause, handled_in_standby)) =
+            self.engine.exec(move |ply| {
+                let mut cur_outputs = ply.output_manager.outputs.clone();
+                let mut cur_mutated = false;
+                let mut cur_disconnected = false;
+                if let Some(ref prev_devs) = prev_devs_opt {
+                    cur_outputs.retain(|out| {
+                        if out.device_id != "AUTO" {
+                            let was_in_prev = prev_devs
+                                .iter()
+                                .any(|d| device_id_matches(d, &out.device_id));
+                            let is_in_cur = out_devs
+                                .iter()
+                                .any(|d| device_id_matches(d, &out.device_id));
+                            if was_in_prev && !is_in_cur {
+                                cur_disconnected = true;
+                                cur_mutated = true;
+                                return false;
+                            }
                         }
+                        true
+                    });
+                }
+                if standby.is_in_standby() {
+                    if cur_mutated {
+                        standby
+                            .in_standby
+                            .store(!cur_outputs.is_empty(), Ordering::Release);
+                        ply.output_manager.outputs = cur_outputs.clone();
+                        snap.set_outputs_snapshot(cur_outputs.clone());
                     }
-                    true
-                });
-            }
-            let cur_has_auto = cur_outputs.iter().any(|o| o.device_id == "AUTO");
-            let has_stopped = ply.output_manager.has_stopped_device();
-            let cur_should_pause = cur_disconnected || (cur_has_auto && default_out_changed);
-            let pause_active = cur_should_pause
-                && ply
-                    .output_manager
-                    .pause_on_device_change
-                    .load(Ordering::Relaxed)
-                && ply.music_manager.active_deck_ref().state.load(Ordering::Relaxed)
-                    == STATE_PLAYING;
-            let cur_reconcile = cur_mutated
-                || has_stopped
-                || (cur_has_auto && (default_out_changed || initial_or_dormant_attach));
-            (cur_outputs, cur_reconcile, pause_active)
-        }) else {
+                    return (cur_outputs, cur_mutated, false, true);
+                }
+                let cur_has_auto = cur_outputs.iter().any(|o| o.device_id == "AUTO");
+                let has_stopped = ply.output_manager.has_stopped_device();
+                let cur_should_pause = cur_disconnected || (cur_has_auto && default_out_changed);
+                let pause_active = cur_should_pause
+                    && ply
+                        .output_manager
+                        .pause_on_device_change
+                        .load(Ordering::Relaxed)
+                    && ply.music_manager.active_deck_ref().state.load(Ordering::Relaxed)
+                        == STATE_PLAYING;
+                let cur_reconcile = cur_mutated
+                    || has_stopped
+                    || (cur_has_auto && (default_out_changed || initial_or_dormant_attach));
+                (cur_outputs, cur_reconcile, pause_active, false)
+            })
+        else {
             return (false, None);
         };
+        if handled_in_standby {
+            let emitted = if cur_reconcile {
+                Some(cur_outputs)
+            } else {
+                None
+            };
+            return (false, emitted);
+        }
 
         let mut paused_now = false;
         if should_pause {

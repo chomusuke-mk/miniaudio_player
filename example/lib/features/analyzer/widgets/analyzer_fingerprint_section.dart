@@ -69,8 +69,7 @@ class AnalyzerFingerprintSection extends StatelessWidget {
             title: 'CHROMAPRINT / ACOUSTID FINGERPRINT',
             subtitleSpans: [
               const TextSpan(
-                text:
-                    'Digital acoustic fingerprint generated via Chromaprint for automated AcoustID track identification and MusicBrainz metadata cross-referencing. ',
+                text: 'Digital acoustic fingerprint generated via Chromaprint for automated AcoustID track identification and MusicBrainz metadata cross-referencing. ',
               ),
               TextSpan(
                 text: algoText,

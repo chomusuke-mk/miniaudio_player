@@ -127,9 +127,7 @@ class SpectrumPainter extends CustomPainter {
 
     final magnitudes = dataListenable.value.bands;
     final barGradient = StudioColors.spectrumGradient;
-    final freqPainters = isActive
-        ? _activeFreqPainters
-        : _inactiveFreqPainters;
+    final freqPainters = isActive ? _activeFreqPainters : _inactiveFreqPainters;
 
     for (int i = 0; i < bandCount; i++) {
       final mag = (i < magnitudes.length && isActive)

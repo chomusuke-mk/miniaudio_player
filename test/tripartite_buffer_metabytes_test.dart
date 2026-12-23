@@ -43,7 +43,8 @@ void main() {
   setUpAll(() async {
     await MiniaudioPlayer.ensureInitialized();
     // Generate fixtures if not present
-    final fixtureCheck = File('example/assets/music/tripartite/giant_cover.mp3');
+    final fixtureCheck =
+        File('example/assets/music/tripartite/giant_cover.mp3');
     if (!fixtureCheck.existsSync()) {
       final genResult = await Process.run(
           'python3', ['test/helpers/generate_tripartite_fixtures.py']);

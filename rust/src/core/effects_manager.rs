@@ -592,6 +592,12 @@ impl EffectsManager {
         &mut self.effects_work_buffer[..sample_count]
     }
 
+    /// Returns whether any voice slot is currently active or a voice command is queued.
+    #[inline]
+    pub fn has_active_or_pending_voices(&self) -> bool {
+        self.rt_pool.has_active_or_pending_voices()
+    }
+
     /// Returns the number of currently active non-stopping voices (wait-free).
     #[inline]
     pub fn active_voices_count(&self) -> u32 {

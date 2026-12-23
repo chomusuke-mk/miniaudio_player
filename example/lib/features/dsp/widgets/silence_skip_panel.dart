@@ -48,7 +48,8 @@ class SilenceSkipPanel extends StatelessWidget {
   static String _formatDuration(Duration duration) {
     final seconds = duration.inSeconds;
     final tenths = duration.inMilliseconds.remainder(1000) ~/ 100;
-    return '$seconds.$tenths' 's';
+    return '$seconds.$tenths'
+        's';
   }
 
   /// Resolves an active dropdown [SilenceSkipMode], falling back to

@@ -229,11 +229,7 @@ class ReverbPanel extends StatelessWidget {
 void _noopReverbPreset(String _) {}
 
 /// Preview rendering [ReverbPanel] with the Studio reverb preset active.
-@StudioPreview(
-  name: 'Algorithmic Reverb',
-  group: 'DSP',
-  size: Size(340, 280),
-)
+@StudioPreview(name: 'Algorithmic Reverb', group: 'DSP', size: Size(340, 280))
 Widget reverbPanelPreview() {
   return ReverbPanel(
     enabled: true,

@@ -119,9 +119,11 @@ void main() {
   setUpAll(() async {
     MiniaudioPlayer.globalConfig.logLevel = MiniaudioLogLevel.none;
     await MiniaudioPlayer.ensureInitialized();
-    wavBytes = await File('example/assets/music/17_Running_To_Meet_The_Sun.wav').readAsBytes();
+    wavBytes = await File('example/assets/music/17_Running_To_Meet_The_Sun.wav')
+        .readAsBytes();
     smallWavBytes =
-        await File('example/assets/music/tripartite/trailing_chunks.wav').readAsBytes();
+        await File('example/assets/music/tripartite/trailing_chunks.wav')
+            .readAsBytes();
   });
 
   group('Tri-Plane Dart <-> Rust Isolation & Multi-Lane Stress Tests', () {
@@ -189,7 +191,8 @@ void main() {
         expect(
           rtSw.elapsedMilliseconds,
           lessThan(150),
-          reason: 'Immediate RT controls must complete < 150ms even while HTTP tarpit is hung',
+          reason:
+              'Immediate RT controls must complete < 150ms even while HTTP tarpit is hung',
         );
 
         // Stalled open waiter must wake cleanly from Rust cancellation and free Queue lane.
@@ -220,11 +223,14 @@ void main() {
         // Dispatch FIFO mutations without external awaits between them.
         await Future.wait([
           player.action.setQueue([
-            AudioSource('example/assets/music/17_Running_To_Meet_The_Sun.wav', data: 'Track 0'),
+            AudioSource('example/assets/music/17_Running_To_Meet_The_Sun.wav',
+                data: 'Track 0'),
           ]),
           player.action.append([
-            AudioSource('example/assets/music/17_Running_To_Meet_The_Sun.wav', data: 'Track 1'),
-            AudioSource('example/assets/music/17_Running_To_Meet_The_Sun.wav', data: 'Track 2'),
+            AudioSource('example/assets/music/17_Running_To_Meet_The_Sun.wav',
+                data: 'Track 1'),
+            AudioSource('example/assets/music/17_Running_To_Meet_The_Sun.wav',
+                data: 'Track 2'),
           ]),
           player.action.removeAt(1),
           player.action.play(position: 1),
@@ -289,25 +295,25 @@ void main() {
         );
 
         // Start stalled custom source open, then abort cleanly via setQueue to fast custom source.
-        final customPlay = player.action
-            .play(position: 0)
-            .catchError((_) {}); // Expect clean abort / failure on setQueue override
+        final customPlay = player.action.play(position: 0).catchError(
+            (_) {}); // Expect clean abort / failure on setQueue override
         await stalledProvider.readArrived.future.timeout(
           const Duration(seconds: 2),
-          onTimeout: () => throw TimeoutException('Test3: stalledProvider.readArrived'),
+          onTimeout: () =>
+              throw TimeoutException('Test3: stalledProvider.readArrived'),
         );
 
         final abortSw = Stopwatch()..start();
         await player.action.stop().timeout(
-          const Duration(seconds: 3),
-          onTimeout: () => throw TimeoutException('Test3: action.stop'),
-        );
-        await player.action
-            .setQueue([AudioSource(fastProvider, data: 'FastCustomOnly')])
-            .timeout(
               const Duration(seconds: 3),
-              onTimeout: () => throw TimeoutException('Test3: action.setQueue(fast)'),
+              onTimeout: () => throw TimeoutException('Test3: action.stop'),
             );
+        await player.action.setQueue(
+            [AudioSource(fastProvider, data: 'FastCustomOnly')]).timeout(
+          const Duration(seconds: 3),
+          onTimeout: () =>
+              throw TimeoutException('Test3: action.setQueue(fast)'),
+        );
         abortSw.stop();
         await customPlay.timeout(
           const Duration(seconds: 3),
@@ -317,22 +323,25 @@ void main() {
         expect(
           abortSw.elapsedMilliseconds,
           lessThan(500),
-          reason: 'CustomByteProvider must abort immediately rather than waiting 6s provider delay',
+          reason:
+              'CustomByteProvider must abort immediately rather than waiting 6s provider delay',
         );
 
         await player.action.play(position: 0).timeout(
-          const Duration(seconds: 5),
-          onTimeout: () => throw TimeoutException('Test3: action.play(fast)'),
-        );
+              const Duration(seconds: 5),
+              onTimeout: () =>
+                  throw TimeoutException('Test3: action.play(fast)'),
+            );
         await waitForRecordingProgress(
           player,
           minRecorded: const Duration(milliseconds: 80),
         );
 
         final recResult = await player.action.stopRecording().timeout(
-          const Duration(seconds: 5),
-          onTimeout: () => throw TimeoutException('Test3: action.stopRecording'),
-        );
+              const Duration(seconds: 5),
+              onTimeout: () =>
+                  throw TimeoutException('Test3: action.stopRecording'),
+            );
         expect(recResult.bytesWritten, greaterThan(44));
         expect(recFile.existsSync(), isTrue);
         final diskBytes = await recFile.readAsBytes();

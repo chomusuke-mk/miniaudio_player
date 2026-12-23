@@ -131,7 +131,8 @@ Duration parseDurationSpec(String raw) {
   }
   final secs = double.tryParse(trimmed);
   if (secs == null || secs.isNaN || secs.isInfinite || secs < 0) {
-    throw FormatException('Invalid duration "$raw". Expected seconds, ms, or mm:ss.');
+    throw FormatException(
+        'Invalid duration "$raw". Expected seconds, ms, or mm:ss.');
   }
   return Duration(milliseconds: (secs * 1000).round());
 }
@@ -143,7 +144,8 @@ Duration parseSeekTarget(String raw, Duration currentPosition) {
   if (trimmed.startsWith('+') || trimmed.startsWith('-')) {
     final sign = trimmed.startsWith('-') ? -1 : 1;
     final delta = parseDurationSpec(trimmed.substring(1));
-    final targetMs = currentPosition.inMilliseconds + sign * delta.inMilliseconds;
+    final targetMs =
+        currentPosition.inMilliseconds + sign * delta.inMilliseconds;
     return Duration(milliseconds: targetMs < 0 ? 0 : targetMs);
   }
   return parseDurationSpec(trimmed);
@@ -463,7 +465,8 @@ String? findDemoMusicDirectory() {
     p.join(cwd, 'example', 'assets', 'music'),
     p.join(cwd, '..', 'example', 'assets', 'music'),
     p.join(cwd, 'assets', 'music'),
-    p.join(p.dirname(Platform.script.toFilePath()), '..', '..', 'example', 'assets', 'music'),
+    p.join(p.dirname(Platform.script.toFilePath()), '..', '..', 'example',
+        'assets', 'music'),
   ];
   for (final candidate in candidates) {
     final dir = Directory(p.normalize(candidate));
@@ -508,7 +511,8 @@ List<AudioSource<String>> resolveInputSources(
     final trimmed = raw.trim();
     if (trimmed.isEmpty) continue;
     if (_isUrlLike(trimmed)) {
-      sources.add(AudioSource<String>(trimmed, headers: headers, data: trimmed));
+      sources
+          .add(AudioSource<String>(trimmed, headers: headers, data: trimmed));
       continue;
     }
 

@@ -5,7 +5,7 @@
 
 use std::ffi::CString;
 use std::os::raw::c_void;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 use crate::sync::MonotonicInstant as Instant;
@@ -24,6 +24,101 @@ use crate::sync::seqlock::CachePaddedSeqlock;
 
 /// Short smoothstep micro-fade (~2.6 ms at 48 kHz) applied around hardware ring underruns.
 const OUTPUT_ANTI_POP_FADE_FRAMES: usize = 128;
+
+/// Platform default for releasing idle hardware output streams when no audio is active.
+///
+/// Enabled on Android so an idle `AAudio` stream (`PLAYER_TYPE_AAUDIO`, listed in AOSP's
+/// `UNDUCKABLE_PLAYER_TYPES`) does not stay in `PLAYER_STATE_STARTED` and force Android's
+/// `PlaybackActivityMonitor` to reject framework ducking and dispatch
+/// `AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK` when notifications arrive.
+pub const DEFAULT_AUTO_STANDBY_OUTPUTS: bool = cfg!(target_os = "android");
+
+/// Silence/inactivity grace period before idle physical output streams enter standby.
+///
+/// Covers Android's 64-200 ms AAudio ring cushion plus anti-pop fade-out so short sounds
+/// drain completely without truncation or clicks.
+pub const OUTPUT_IDLE_STANDBY_DELAY: Duration = Duration::from_millis(450);
+
+/// Lock-free coordination state for off-RT idle hardware output standby and wake transitions.
+pub struct OutputStandbyControl {
+    /// Whether idle output streams automatically enter standby after [`OUTPUT_IDLE_STANDBY_DELAY`].
+    pub auto_standby_enabled: AtomicBool,
+    /// Whether declarative outputs are intentionally suspended with zero open OS hardware handles.
+    pub in_standby: AtomicBool,
+    /// Edge flag raised by `map-engine-clock` asking `HardwareDeviceSupervisor` to suspend idle outputs.
+    pub standby_requested: AtomicBool,
+    /// Safety-net edge flag raised when audio becomes active while outputs are still in standby.
+    pub wake_requested: AtomicBool,
+    /// `activity_epoch` captured when `standby_requested` was raised to reject stale requests.
+    pub standby_requested_epoch: AtomicU64,
+    /// Monotonic epoch bumped whenever output-activating operations begin.
+    pub activity_epoch: AtomicU64,
+    /// Count of in-flight output-activating operations (e.g. `play`, `play_effect`).
+    pub active_ops: AtomicUsize,
+}
+
+impl OutputStandbyControl {
+    /// Creates a new standby controller initialized with `auto_standby_enabled`.
+    pub fn new(auto_standby_enabled: bool) -> Self {
+        Self {
+            auto_standby_enabled: AtomicBool::new(auto_standby_enabled),
+            in_standby: AtomicBool::new(false),
+            standby_requested: AtomicBool::new(false),
+            wake_requested: AtomicBool::new(false),
+            standby_requested_epoch: AtomicU64::new(0),
+            activity_epoch: AtomicU64::new(0),
+            active_ops: AtomicUsize::new(0),
+        }
+    }
+
+    /// Returns whether automatic idle output standby is enabled.
+    #[inline]
+    pub fn is_auto_standby_enabled(&self) -> bool {
+        self.auto_standby_enabled.load(Ordering::Acquire)
+    }
+
+    /// Enables or disables automatic idle output standby.
+    #[inline]
+    pub fn set_auto_standby_enabled(&self, enabled: bool) {
+        self.auto_standby_enabled.store(enabled, Ordering::Release);
+        if !enabled {
+            self.standby_requested.store(false, Ordering::Release);
+        }
+    }
+
+    /// Returns whether outputs are currently in intentional idle standby.
+    #[inline]
+    pub fn is_in_standby(&self) -> bool {
+        self.in_standby.load(Ordering::Acquire)
+    }
+
+    /// Records new output activity and cancels any pending standby request.
+    #[inline]
+    pub fn bump_activity(&self) {
+        self.activity_epoch.fetch_add(1, Ordering::AcqRel);
+        self.standby_requested.store(false, Ordering::Release);
+    }
+}
+
+/// RAII guard preventing idle output standby while an audio-activating call is in flight.
+pub struct OutputActivityGuard {
+    ctrl: Arc<OutputStandbyControl>,
+}
+
+impl OutputActivityGuard {
+    /// Marks an output-activating operation as in flight until the returned guard is dropped.
+    pub fn enter(ctrl: Arc<OutputStandbyControl>) -> Self {
+        ctrl.active_ops.fetch_add(1, Ordering::AcqRel);
+        ctrl.bump_activity();
+        Self { ctrl }
+    }
+}
+
+impl Drop for OutputActivityGuard {
+    fn drop(&mut self) {
+        self.ctrl.active_ops.fetch_sub(1, Ordering::AcqRel);
+    }
+}
 
 /// Returns the target steady-state hardware output ring cushion (in PCM frames) for
 /// `sample_rate` (Hz) and `period_frames`.
@@ -402,6 +497,8 @@ pub struct OutputManager {
 
     /// Whether playback automatically pauses when the OS default audio output device changes.
     pub pause_on_device_change: Arc<AtomicBool>,
+    /// Lock-free state coordinating off-RT idle hardware output standby and wake transitions.
+    pub standby_ctrl: Arc<OutputStandbyControl>,
     /// Master engine sample rate in Hz.
     pub sample_rate: u32,
     /// Master engine channel count.
@@ -454,6 +551,7 @@ impl OutputManager {
             tap_rt,
             tap_registry,
             pause_on_device_change: Arc::new(AtomicBool::new(false)),
+            standby_ctrl: Arc::new(OutputStandbyControl::new(DEFAULT_AUTO_STANDBY_OUTPUTS)),
             sample_rate,
             channels,
             period_size: effective_period,
@@ -526,9 +624,27 @@ impl OutputManager {
                 )))
     }
 
+    /// Stores initial declarative `outputs` without opening physical hardware devices.
+    pub fn set_outputs_standby_initial(&mut self, outputs: Vec<RustAudioOutput>) {
+        let has_outputs = !outputs.is_empty();
+        self.outputs = outputs;
+        self.active_devices.clear();
+        self.standby_ctrl
+            .in_standby
+            .store(has_outputs, Ordering::Release);
+        map_log!(
+            3,
+            "[OUTPUT_MGR] Initialized {} declarative output(s) in idle standby (no OS stream opened)",
+            self.outputs.len()
+        );
+    }
+
     /// Returns whether any active physical output device has transitioned out of the started state.
     #[inline]
     pub fn has_stopped_device(&self) -> bool {
+        if self.standby_ctrl.is_in_standby() {
+            return false;
+        }
         self.active_devices.iter().any(|dev| !dev.is_running())
     }
 

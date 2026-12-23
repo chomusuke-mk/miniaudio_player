@@ -379,7 +379,9 @@ class AudioEngineController extends ChangeNotifier {
 
   /// Sets the master preamp gain to [db] decibels.
   Future<void> setPreamp(double db) {
-    MapLogger.debug('[DSP:PREAMP] Preamp gain set to ${db.toStringAsFixed(1)} dB');
+    MapLogger.debug(
+      '[DSP:PREAMP] Preamp gain set to ${db.toStringAsFixed(1)} dB',
+    );
     return _setOptimisticScalar(
       rpcKey: 'preamp',
       domain: _preampNotifier,
@@ -855,8 +857,7 @@ class AudioEngineController extends ChangeNotifier {
           e.errorCode == MapResult.errorUnsupported &&
           kIsWeb &&
           _useWebOpfs) {
-        _lastRecordingError =
-            'OPFS is not supported in this browser/context. Disable "Use OPFS" to record into memory instead.';
+        _lastRecordingError = 'OPFS is not supported in this browser/context. Disable "Use OPFS" to record into memory instead.';
       } else {
         _lastRecordingError = e.toString();
       }
@@ -1466,7 +1467,7 @@ class AudioEngineController extends ChangeNotifier {
         final msg = status.isPermanentlyDenied
             ? 'Microphone permission permanently denied. Enable it in system Settings.'
             : 'Microphone permission denied (${status.name}). Grant microphone '
-                'access to activate input capture.';
+                  'access to activate input capture.';
         throw MiniaudioPlayerException(
           msg,
           errorCode: MapResult.errorAccessDenied,
@@ -1526,9 +1527,7 @@ class AudioEngineController extends ChangeNotifier {
 
   /// Enables or disables the equalizer DSP stage according to [enabled].
   Future<void> setEqualizerEnabled(bool enabled) async {
-    MapLogger.info(
-      '[DSP:EQ] Equalizer ${enabled ? "ENABLED" : "DISABLED"}',
-    );
+    MapLogger.info('[DSP:EQ] Equalizer ${enabled ? "ENABLED" : "DISABLED"}');
     await _applyEqualizer(currentEqualizer.copyWith(enabled: enabled));
   }
 
@@ -1619,9 +1618,7 @@ class AudioEngineController extends ChangeNotifier {
 
   /// Enables or disables the reverb DSP stage according to [enabled].
   Future<void> toggleReverb(bool enabled) async {
-    MapLogger.info(
-      '[DSP:REVERB] Reverb ${enabled ? "ENABLED" : "DISABLED"}',
-    );
+    MapLogger.info('[DSP:REVERB] Reverb ${enabled ? "ENABLED" : "DISABLED"}');
     await _applyReverb(currentReverb.copyWith(enabled: enabled));
   }
 
@@ -1840,9 +1837,8 @@ class AudioEngineController extends ChangeNotifier {
   Future<void> nextTrack() {
     MapLogger.debug('[TRACK:NEXT] Skipping to next track');
     final st = engine.state;
-    final canStep = st.queue.isEmpty ||
-        st.loopMode != LoopMode.off ||
-        st.hasNext;
+    final canStep =
+        st.queue.isEmpty || st.loopMode != LoopMode.off || st.hasNext;
     return _stepTrack(engine.action.next, '[TRACK:NEXT]', canStep: canStep);
   }
 
@@ -1850,14 +1846,9 @@ class AudioEngineController extends ChangeNotifier {
   Future<void> previousTrack() {
     MapLogger.debug('[TRACK:PREV] Skipping to previous track');
     final st = engine.state;
-    final canStep = st.queue.isEmpty ||
-        st.loopMode != LoopMode.off ||
-        st.hasPrevious;
-    return _stepTrack(
-      engine.action.previous,
-      '[TRACK:PREV]',
-      canStep: canStep,
-    );
+    final canStep =
+        st.queue.isEmpty || st.loopMode != LoopMode.off || st.hasPrevious;
+    return _stepTrack(engine.action.previous, '[TRACK:PREV]', canStep: canStep);
   }
 
   /// Optimistically applies [target] as the active [CrossfadeConfig] and sends
@@ -1995,7 +1986,8 @@ class AudioEngineController extends ChangeNotifier {
         _spatialPannerOverride = clamped;
         _lastNotifiedSpatialPanner = clamped;
       },
-      send: () => engine.action.setSpatialPanner(_spatialPannerOverride ?? clamped),
+      send: () =>
+          engine.action.setSpatialPanner(_spatialPannerOverride ?? clamped),
       onSettled: () {
         final ov = _spatialPannerOverride;
         if (ov == null) return;
@@ -2394,9 +2386,7 @@ class AudioEngineController extends ChangeNotifier {
 
   /// Sets the pitch shift multiplier to [val].
   Future<void> setPitch(double val) {
-    MapLogger.debug(
-      '[TRANSPORT:PITCH] Pitch set to ${val.toStringAsFixed(2)}',
-    );
+    MapLogger.debug('[TRANSPORT:PITCH] Pitch set to ${val.toStringAsFixed(2)}');
     return _setOptimisticScalar(
       rpcKey: 'pitch',
       domain: _transportControlsNotifier,

@@ -391,7 +391,13 @@ void main() {
           ),
         );
         expect(sharedWrap, findsOneWidget);
-        for (final item in [autoPill, manualPill, addBtn, tracksBadge, invertBtn]) {
+        for (final item in [
+          autoPill,
+          manualPill,
+          addBtn,
+          tracksBadge,
+          invertBtn,
+        ]) {
           expect(
             find.descendant(of: sharedWrap, matching: item),
             findsOneWidget,

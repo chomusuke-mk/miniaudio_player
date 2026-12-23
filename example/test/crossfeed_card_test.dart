@@ -62,10 +62,8 @@ void main() {
       expect(tester.takeException(), isNull);
     }
 
-    Finder subCardFor(String title) => find.ancestor(
-      of: find.text(title),
-      matching: find.byType(DspSubCard),
-    );
+    Finder subCardFor(String title) =>
+        find.ancestor(of: find.text(title), matching: find.byType(DspSubCard));
 
     Finder subCardBoxFor(String title) => find
         .ancestor(of: find.text(title), matching: find.byType(Container))
@@ -104,12 +102,18 @@ void main() {
         expect(spatialPannerSubCard, findsOneWidget);
         expect(eqSubCard, findsOneWidget);
 
-        final silenceBox = tester.getRect(subCardBoxFor('Smart Silence Skipping'));
-        final crossfeedBox = tester.getRect(subCardBoxFor('Bauer BS2B Crossfeed'));
+        final silenceBox = tester.getRect(
+          subCardBoxFor('Smart Silence Skipping'),
+        );
+        final crossfeedBox = tester.getRect(
+          subCardBoxFor('Bauer BS2B Crossfeed'),
+        );
         final widenerBox = tester.getRect(subCardBoxFor('Stereo Widener'));
         final reverbBox = tester.getRect(subCardBoxFor('Algorithmic Reverb'));
         final spBox = tester.getRect(subCardBoxFor('Spatial Panner'));
-        final eqBox = tester.getRect(subCardBoxFor('ISO 266 10-Band Equalizer'));
+        final eqBox = tester.getRect(
+          subCardBoxFor('ISO 266 10-Band Equalizer'),
+        );
         // All 4 top subcards sit in the same Row, each occupying ~1/4 width with matched height
         expect(crossfeedBox.top, closeTo(silenceBox.top, 0.5));
         expect(widenerBox.top, closeTo(silenceBox.top, 0.5));
@@ -220,7 +224,10 @@ void main() {
         );
         final roomSizePill = find.descendant(
           of: reverbSubCard,
-          matching: find.widgetWithText(CompactSliderControl, 'Room Size: 0.50'),
+          matching: find.widgetWithText(
+            CompactSliderControl,
+            'Room Size: 0.50',
+          ),
         );
         final dampingPill = find.descendant(
           of: reverbSubCard,
@@ -556,7 +563,10 @@ void main() {
         final reverbSubCard = subCardFor('Algorithmic Reverb');
         final roomSizePill = find.descendant(
           of: reverbSubCard,
-          matching: find.widgetWithText(CompactSliderControl, 'Room Size: 0.50'),
+          matching: find.widgetWithText(
+            CompactSliderControl,
+            'Room Size: 0.50',
+          ),
         );
         final reverbSwitch = find.descendant(
           of: reverbSubCard,
@@ -606,7 +616,10 @@ void main() {
 
         final concertRoomPill = find.descendant(
           of: reverbSubCard,
-          matching: find.widgetWithText(CompactSliderControl, 'Room Size: 0.80'),
+          matching: find.widgetWithText(
+            CompactSliderControl,
+            'Room Size: 0.80',
+          ),
         );
         await tester.tap(concertRoomPill);
         await tester.pump();
@@ -676,14 +689,8 @@ void main() {
           greaterThanOrEqualTo(thirdSilenceRect.bottom),
         );
         expect(droppedReverbRect.top, closeTo(thirdWidenerRect.top, 0.5));
-        expect(
-          droppedReverbRect.width,
-          closeTo(thirdWidenerRect.width, 1.5),
-        );
-        expect(
-          thirdSpRect.top,
-          greaterThanOrEqualTo(thirdWidenerRect.bottom),
-        );
+        expect(droppedReverbRect.width, closeTo(thirdWidenerRect.width, 1.5));
+        expect(thirdSpRect.top, greaterThanOrEqualTo(thirdWidenerRect.bottom));
         expect(thirdSpRect.left, closeTo(thirdSilenceRect.left, 0.5));
         expect(thirdEqRect.top, closeTo(thirdSpRect.top, 0.5));
         expect(thirdEqRect.left, greaterThan(thirdSpRect.right));
@@ -698,9 +705,7 @@ void main() {
         final halfCrossfeedRect = tester.getRect(
           subCardBoxFor('Bauer BS2B Crossfeed'),
         );
-        final halfWidenerRect = tester.getRect(
-          subCardBoxFor('Stereo Widener'),
-        );
+        final halfWidenerRect = tester.getRect(subCardBoxFor('Stereo Widener'));
         final halfReverbRect = tester.getRect(
           subCardBoxFor('Algorithmic Reverb'),
         );
@@ -870,7 +875,10 @@ void main() {
         final resetRect = tester.getRect(spReset);
         final orbitRect = tester.getRect(spOrbit);
         expect(orbitRect.left, greaterThanOrEqualTo(resetRect.right));
-        expect((orbitRect.center.dy - resetRect.center.dy).abs(), lessThan(6.0));
+        expect(
+          (orbitRect.center.dy - resetRect.center.dy).abs(),
+          lessThan(6.0),
+        );
 
         Future<void> flushFfi() async {
           await tester.runAsync(
@@ -986,15 +994,14 @@ void main() {
           ),
         );
         final switchRect = tester.getRect(
-          find.descendant(
-            of: subCardBox,
-            matching: find.byType(Switch),
-          ),
+          find.descendant(of: subCardBox, matching: find.byType(Switch)),
         );
         final subtitleRect = tester.getRect(
           find.descendant(
             of: subCardBox,
-            matching: find.text('Inactive: standard Mid/Side spatializer field'),
+            matching: find.text(
+              'Inactive: standard Mid/Side spatializer field',
+            ),
           ),
         );
 
@@ -1019,15 +1026,18 @@ void main() {
           ),
           (
             title: 'Mono Downmix',
-            subtitle:
-                controller.monoDownmix ? 'L+R downmixed' : 'Stereo discrete',
+            subtitle: controller.monoDownmix
+                ? 'L+R downmixed'
+                : 'Stereo discrete',
             icon: Icons.call_merge,
           ),
         ]) {
-          final tileBox = find.ancestor(
-            of: find.text(entry.title),
-            matching: find.byType(Container),
-          ).first;
+          final tileBox = find
+              .ancestor(
+                of: find.text(entry.title),
+                matching: find.byType(Container),
+              )
+              .first;
           final tileIconRect = tester.getRect(
             find.descendant(of: tileBox, matching: find.byIcon(entry.icon)),
           );
@@ -1043,7 +1053,10 @@ void main() {
           expect(tileSubRect.top, greaterThanOrEqualTo(tileTitleRect.bottom));
           expect(tileSubRect.left, closeTo(tileTitleRect.left, 0.5));
           expect(tileSubRect.left, greaterThanOrEqualTo(tileIconRect.right));
-          expect(tileSubRect.right, lessThanOrEqualTo(tileSwitchRect.left + 1.0));
+          expect(
+            tileSubRect.right,
+            lessThanOrEqualTo(tileSwitchRect.left + 1.0),
+          );
         }
       },
     );
@@ -1083,7 +1096,10 @@ void main() {
         );
         expect(initialValFinder, findsOneWidget);
         final initialValRect = tester.getRect(initialValFinder);
-        expect(initialValRect.left, greaterThanOrEqualTo(sliderRect.right - 2.0));
+        expect(
+          initialValRect.left,
+          greaterThanOrEqualTo(sliderRect.right - 2.0),
+        );
         expect(
           (initialValRect.center.dy - sliderRect.center.dy).abs(),
           lessThan(8.0),
@@ -1093,14 +1109,18 @@ void main() {
         await tester.pump();
 
         expect(controller.spatializerWidth, greaterThan(1.0));
-        final expectedValText = '${controller.spatializerWidth.toStringAsFixed(2)}x';
+        final expectedValText =
+            '${controller.spatializerWidth.toStringAsFixed(2)}x';
         final updatedValRect = tester.getRect(
           find.descendant(
             of: overlayRowFinder,
             matching: find.text(expectedValText),
           ),
         );
-        expect(updatedValRect.left, greaterThanOrEqualTo(sliderRect.right - 2.0));
+        expect(
+          updatedValRect.left,
+          greaterThanOrEqualTo(sliderRect.right - 2.0),
+        );
       },
     );
 
@@ -1179,8 +1199,7 @@ void main() {
                     child: StudioCard(
                       icon: Icons.tune,
                       title: 'ISO 266 10-BAND PARAMETRIC EQUALIZER',
-                      subtitle:
-                          'Direct Form II Transposed (DF2T) SIMD • 0.00 dB Analytical Error',
+                      subtitle: 'Direct Form II Transposed (DF2T) SIMD • 0.00 dB Analytical Error',
                       child: EqualizerSubCard(controller: controller),
                     ),
                   ),
@@ -1402,7 +1421,9 @@ void main() {
 
         // 960px host (904px inner width: 884..1106 -> 4 cols, not cramped 5): 4 on row 1, 3 on row 2
         await pumpDspCard(tester, size: const Size(960, 900));
-        final fourRg = tester.getRect(headerTileFor('ReplayGain Normalization'));
+        final fourRg = tester.getRect(
+          headerTileFor('ReplayGain Normalization'),
+        );
         final fourPreamp = tester.getRect(headerTileFor('Preamp Gain'));
         final fourBalance = tester.getRect(headerTileFor('Stereo Balance'));
         final fourMetadata = tester.getRect(
@@ -1415,11 +1436,15 @@ void main() {
 
         // 800px host (744px inner width: 661..883 -> 3 columns): 3 on row 1, 3 on row 2, 1 on row 3
         await pumpDspCard(tester, size: const Size(800, 900));
-        final threeRg = tester.getRect(headerTileFor('ReplayGain Normalization'));
+        final threeRg = tester.getRect(
+          headerTileFor('ReplayGain Normalization'),
+        );
         final threeLimiter = tester.getRect(headerTileFor('True-Peak Limiter'));
         final threeMono = tester.getRect(headerTileFor('Mono Downmix'));
         final threePreamp = tester.getRect(headerTileFor('Preamp Gain'));
-        final threePause = tester.getRect(headerTileFor('Pause on Device Change'));
+        final threePause = tester.getRect(
+          headerTileFor('Pause on Device Change'),
+        );
         final threeMetadata = tester.getRect(
           headerTileFor('Dynamic Metadata Event Stream'),
         );
@@ -1475,7 +1500,10 @@ void main() {
         expect(rgSubRect.top, greaterThanOrEqualTo(rgTitleRect.bottom));
         expect(rgSubRect.left, closeTo(rgTitleRect.left, 0.5));
         expect(rgSubRect.left, greaterThanOrEqualTo(rgIconRect.right));
-        expect(rgDropdownRect.left, greaterThanOrEqualTo(rgTitleRect.right - 1.0));
+        expect(
+          rgDropdownRect.left,
+          greaterThanOrEqualTo(rgTitleRect.right - 1.0),
+        );
 
         // Select FORCED mode via styled dropdown
         await tester.tap(rgDropdown);
@@ -1499,7 +1527,9 @@ void main() {
 
         // 480px host (424px inner width < 438 -> 1 column rather than squeezing below 215px) & 390px mobile
         await pumpDspCard(tester, size: const Size(480, 1000));
-        final narrowLimiter = tester.getRect(headerTileFor('True-Peak Limiter'));
+        final narrowLimiter = tester.getRect(
+          headerTileFor('True-Peak Limiter'),
+        );
         final narrowRg = tester.getRect(
           headerTileFor('ReplayGain Normalization'),
         );

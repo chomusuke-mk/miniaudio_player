@@ -1305,6 +1305,68 @@ fn tick_music_lifecycle(
     }
 }
 
+/// Attempts to wake `device_trigger` without blocking `map-engine-clock`.
+#[cfg(not(target_arch = "wasm32"))]
+#[inline]
+fn try_notify_device_trigger(trigger: &Option<Arc<(Mutex<bool>, Condvar)>>) -> bool {
+    let Some(trig) = trigger.as_ref() else {
+        return false;
+    };
+    let (lock, cvar) = &**trig;
+    if let Ok(mut flag) = lock.try_lock() {
+        *flag = true;
+        cvar.notify_one();
+        true
+    } else {
+        false
+    }
+}
+
+/// Evaluates whether physical outputs should request idle standby or an emergency wake off-RT.
+#[cfg(not(target_arch = "wasm32"))]
+fn evaluate_output_standby(
+    ply: &MiniaudioPlayer,
+    now: Instant,
+    output_idle_since: &mut Option<Instant>,
+    standby_signaled: &mut bool,
+) {
+    let ctrl = &ply.output_manager.standby_ctrl;
+    if !ctrl.is_auto_standby_enabled() {
+        *output_idle_since = None;
+        *standby_signaled = false;
+        return;
+    }
+
+    if ply.is_output_audio_active() {
+        *output_idle_since = None;
+        *standby_signaled = false;
+        ctrl.standby_requested.store(false, Ordering::Release);
+        if ctrl.is_in_standby() && !ply.output_manager.outputs.is_empty() {
+            ctrl.wake_requested.store(true, Ordering::Release);
+            let _ = try_notify_device_trigger(&ply.output_manager.device_trigger);
+        }
+    } else if !ply.output_manager.active_devices.is_empty() && !ctrl.is_in_standby() {
+        let since = *output_idle_since.get_or_insert(now);
+        if now.saturating_duration_since(since)
+            >= crate::core::output_manager::OUTPUT_IDLE_STANDBY_DELAY
+        {
+            if !*standby_signaled {
+                let ep = ctrl.activity_epoch.load(Ordering::Acquire);
+                ctrl.standby_requested_epoch.store(ep, Ordering::Release);
+                ctrl.standby_requested.store(true, Ordering::Release);
+                if try_notify_device_trigger(&ply.output_manager.device_trigger) {
+                    *standby_signaled = true;
+                }
+            }
+        } else {
+            *standby_signaled = false;
+        }
+    } else {
+        *output_idle_since = None;
+        *standby_signaled = false;
+    }
+}
+
 /// Handle to the single-owner `map-engine-clock` audio actor, SFX controller, and wait-free snapshots.
 #[derive(Clone)]
 pub struct EngineActorHandle {
@@ -1318,6 +1380,8 @@ pub struct EngineActorHandle {
     reaper: ReaperHandle,
     /// Lock-free multi-bus audio tap registry shared with callers and output sinks.
     tap_registry: Arc<crate::core::tap::TapBusRegistry>,
+    /// Lock-free idle hardware output standby coordination handle.
+    output_standby: Arc<crate::core::output_manager::OutputStandbyControl>,
     /// Flag indicating whether [`EngineActorHandle::shutdown`] has been called.
     disposed: Arc<AtomicBool>,
     /// Join handle for the `map-engine-clock` thread.
@@ -1373,7 +1437,13 @@ impl EngineActorHandle {
         player
             .output_manager
             .set_visualizer_source(crate::api::types::AudioOutputSource::from(visualizer_source));
-        if let Err(e) = player.output_manager.set_outputs(initial_outputs) {
+        if player.output_manager.standby_ctrl.is_auto_standby_enabled()
+            && !initial_outputs.is_empty()
+        {
+            player
+                .output_manager
+                .set_outputs_standby_initial(initial_outputs);
+        } else if let Err(e) = player.output_manager.set_outputs(initial_outputs) {
             crate::map_log!(
                 2,
                 "[ENGINE_ACTOR] Failed to apply initial outputs during spawn: {}",
@@ -1386,6 +1456,7 @@ impl EngineActorHandle {
 
         let effects = player.effects_manager.control();
         let tap_registry = player.output_manager.tap_registry.clone();
+        let output_standby = player.output_manager.standby_ctrl.clone();
         let snapshots = Arc::new(EngineUiSnapshots::from_player(&player));
         let cmd_queue = Arc::new(WakeQueue::<RtActorMsg>::new());
         let cmd_queue_worker = cmd_queue.clone();
@@ -1427,6 +1498,10 @@ impl EngineActorHandle {
                         );
                     #[cfg(not(target_arch = "wasm32"))]
                     let native_chunk_frames = period_frames.clamp(64, 512);
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let mut output_idle_since: Option<Instant> = None;
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let mut standby_signaled = false;
 
                     let handle_msg = |msg: RtActorMsg,
                                       ply: &mut MiniaudioPlayer,
@@ -1621,6 +1696,12 @@ impl EngineActorHandle {
                                 if rendered_any {
                                     flush_updates(&player, &mut pub_cache, &mut pending_notices);
                                 }
+                                evaluate_output_standby(
+                                    &player,
+                                    Instant::now(),
+                                    &mut output_idle_since,
+                                    &mut standby_signaled,
+                                );
                                 next_tick = Instant::now() + period_duration;
 
                                 let wait_dur = if queued_frames < effective_target {
@@ -1655,12 +1736,24 @@ impl EngineActorHandle {
                                     &mut hint_state,
                                 );
                                 flush_updates(&player, &mut pub_cache, &mut pending_notices);
+                                evaluate_output_standby(
+                                    &player,
+                                    Instant::now(),
+                                    &mut output_idle_since,
+                                    &mut standby_signaled,
+                                );
                                 next_tick += period_duration;
                                 let after = Instant::now();
                                 if next_tick + period_duration < after {
                                     next_tick = after;
                                 }
                             } else {
+                                evaluate_output_standby(
+                                    &player,
+                                    now,
+                                    &mut output_idle_since,
+                                    &mut standby_signaled,
+                                );
                                 match cmd_queue_worker.wait_pop_timeout(next_tick - now) {
                                     Ok(msg) => {
                                         if !handle_msg(msg, &mut player, &mut pub_cache) {
@@ -1692,6 +1785,7 @@ impl EngineActorHandle {
                 effects,
                 reaper,
                 tap_registry,
+                output_standby,
                 disposed: Arc::new(AtomicBool::new(false)),
                 clock_thread: Arc::new(Mutex::new(clock_jh)),
             },
@@ -1722,6 +1816,12 @@ impl EngineActorHandle {
     #[inline]
     pub fn tap_registry(&self) -> &Arc<crate::core::tap::TapBusRegistry> {
         &self.tap_registry
+    }
+
+    /// Returns the lock-free idle hardware output standby coordination handle.
+    #[inline]
+    pub fn output_standby(&self) -> &Arc<crate::core::output_manager::OutputStandbyControl> {
+        &self.output_standby
     }
 
     /// Executes closure `f` synchronously against the single-owner engine actor, waking the clock

@@ -54,9 +54,9 @@ class StudioAppBar extends StatelessWidget implements PreferredSizeWidget {
                             fit: BoxFit.scaleDown,
                             alignment: Alignment.centerLeft,
                             child: ShaderMask(
-                              shaderCallback: (bounds) =>
-                                  StudioColors.titleGradient
-                                      .createShader(bounds),
+                              shaderCallback: (bounds) => StudioColors
+                                  .titleGradient
+                                  .createShader(bounds),
                               child: const Text(
                                 'miniaudio_player',
                                 style: TextStyle(
@@ -126,9 +126,5 @@ class StudioAppBar extends StatelessWidget implements PreferredSizeWidget {
 }
 
 /// Preview rendering [StudioAppBar] at desktop width.
-@StudioPreview(
-  name: 'Studio App Bar',
-  group: 'App Shell',
-  size: Size(920, 92),
-)
+@StudioPreview(name: 'Studio App Bar', group: 'App Shell', size: Size(920, 92))
 Widget studioAppBarPreview() => const StudioAppBar();

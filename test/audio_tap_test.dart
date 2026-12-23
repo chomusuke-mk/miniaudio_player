@@ -38,7 +38,8 @@ Uint8List _generateWavSine({
   bd.setUint32(40, dataBytes, Endian.little);
 
   for (var f = 0; f < frameCount; f++) {
-    final s = math.sin(2.0 * math.pi * frequencyHz * (f / sampleRate)) * amplitude;
+    final s =
+        math.sin(2.0 * math.pi * frequencyHz * (f / sampleRate)) * amplitude;
     final sample = (s.clamp(-1.0, 1.0) * 32767.0).round();
     for (var ch = 0; ch < channels; ch++) {
       bd.setInt16(44 + (f * channels + ch) * 2, sample, Endian.little);
@@ -55,7 +56,8 @@ void main() {
   });
 
   group('Phase 1 Multi-Bus Audio Tap (Push & Zero-Alloc Pull)', () {
-    test('Idle player has activeTapBusMask == 0 and rejects invalid frameDuration / capacity',
+    test(
+        'Idle player has activeTapBusMask == 0 and rejects invalid frameDuration / capacity',
         () async {
       final player = MiniaudioPlayer(
         outputs: const {},
@@ -65,11 +67,13 @@ void main() {
 
       expect(player.activeTapBusMask, equals(0));
       expect(
-        () => player.watchAudioBus(frameDuration: const Duration(milliseconds: 2)),
+        () => player.watchAudioBus(
+            frameDuration: const Duration(milliseconds: 2)),
         throwsRangeError,
       );
       expect(
-        () => player.watchAudioBus(frameDuration: const Duration(milliseconds: 250)),
+        () => player.watchAudioBus(
+            frameDuration: const Duration(milliseconds: 250)),
         throwsRangeError,
       );
       expect(
@@ -79,9 +83,11 @@ void main() {
       expect(player.activeTapBusMask, equals(0));
     });
 
-    test('Push broadcast shares VoiceOnly x3 + independent MusicMix with unmodifiable chunks',
+    test(
+        'Push broadcast shares VoiceOnly x3 + independent MusicMix with unmodifiable chunks',
         () async {
-      final wavBytes = _generateWavSine(sampleRate: 48000, channels: 2, frequencyHz: 440.0);
+      final wavBytes =
+          _generateWavSine(sampleRate: 48000, channels: 2, frequencyHz: 440.0);
       final sfxBytes = _generateWavSine(
         sampleRate: 48000,
         channels: 2,
@@ -171,9 +177,11 @@ void main() {
       expect(player.activeTapBusMask, equals(0));
     });
 
-    test('Zero-alloc Pull AudioTapBuffer captures Float32 & Pcm16 without per-poll allocs',
+    test(
+        'Zero-alloc Pull AudioTapBuffer captures Float32 & Pcm16 without per-poll allocs',
         () async {
-      final wavBytes = _generateWavSine(sampleRate: 48000, channels: 2, frequencyHz: 660.0);
+      final wavBytes =
+          _generateWavSine(sampleRate: 48000, channels: 2, frequencyHz: 660.0);
       final player = MiniaudioPlayer(
         queue: [AudioSource(wavBytes, data: 'sine660')],
         outputs: const {},

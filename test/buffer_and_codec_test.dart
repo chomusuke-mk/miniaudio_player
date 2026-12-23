@@ -18,8 +18,9 @@ void main() {
     late Directory tempDir;
 
     setUp(() async {
-      player = MiniaudioPlayer(
-          queue: [AudioSource('example/assets/music/tripartite/eof_chirp.mp3')]);
+      player = MiniaudioPlayer(queue: [
+        AudioSource('example/assets/music/tripartite/eof_chirp.mp3')
+      ]);
       tempDir = Directory.systemTemp.createTempSync('miniaudio_codec_test_');
     });
 
@@ -81,8 +82,9 @@ void main() {
     late MiniaudioPlayer player;
 
     setUp(() {
-      player = MiniaudioPlayer(
-          queue: [AudioSource('example/assets/music/tripartite/eof_chirp.mp3')]);
+      player = MiniaudioPlayer(queue: [
+        AudioSource('example/assets/music/tripartite/eof_chirp.mp3')
+      ]);
     });
 
     tearDown(() async {

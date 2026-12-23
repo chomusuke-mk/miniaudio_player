@@ -217,11 +217,7 @@ class VuMeterPainter extends CustomPainter {
 }
 
 /// Preview rendering [VuMeterPainter] with active stereo meter bars.
-@StudioPreview(
-  name: 'Stereo VU Meter',
-  group: 'Painters',
-  size: Size(180, 190),
-)
+@StudioPreview(name: 'Stereo VU Meter', group: 'Painters', size: Size(180, 190))
 Widget vuMeterPainterPreview() {
   final listenable = ValueNotifier<VisualizerData>(
     StudioPreviewData.sampleVisualizerData,

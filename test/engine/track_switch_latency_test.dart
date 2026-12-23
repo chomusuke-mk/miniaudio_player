@@ -53,21 +53,71 @@ class _MixedFormatSpec {
 }
 
 const List<_MixedFormatSpec> _mixedWebCatalog15 = [
-  _MixedFormatSpec(route: '01_mp3_vbr.mp3', relFile: '01_Apex_Momentum.mp3', formatLabel: 'MP3_VBR'),
-  _MixedFormatSpec(route: '02_opus.opus', relFile: '02_Bailando_con_tu_recuerdo.opus', formatLabel: 'OPUS', extraOpenDelayMs: 600),
-  _MixedFormatSpec(route: '03_mp3_cbr.mp3', relFile: '03_Before_The_Dawn_cbr_noxing.mp3', formatLabel: 'MP3_CBR'),
-  _MixedFormatSpec(route: '04_flac.flac', relFile: '04_Belaya_Tishina.flac', formatLabel: 'FLAC', extraOpenDelayMs: 700),
-  _MixedFormatSpec(route: '05_ogg.ogg', relFile: '05_Burning_in_the_Electric_Light.ogg', formatLabel: 'OGG_VORBIS'),
-  _MixedFormatSpec(route: '06_aac.m4a', relFile: '06_Calculated_Motion_aac.m4a', formatLabel: 'M4A_AAC'),
-  _MixedFormatSpec(route: '07_alac.m4a', relFile: '07_Fevered_Strings_alac.m4a', formatLabel: 'M4A_ALAC', extraOpenDelayMs: 700),
-  _MixedFormatSpec(route: '09_wv.wv', relFile: '09_Flesh_and_Chrome.wv', formatLabel: 'WAVPACK'),
-  _MixedFormatSpec(route: '10_adts.aac', relFile: '10_La_cicatriz_del_andén.aac', formatLabel: 'AAC_ADTS'),
-  _MixedFormatSpec(route: '11_mka.mka', relFile: '11_Mar_de_cristal.mka', formatLabel: 'MKA_FLAC', extraOpenDelayMs: 700),
-  _MixedFormatSpec(route: '13_webm.webm', relFile: '13_Overture_for_the_Floor.webm', formatLabel: 'WEBM_OPUS'),
-  _MixedFormatSpec(route: '14_mkv.mkv', relFile: '14_Painting_the_Sky.mkv', formatLabel: 'MKV_OPUS'),
-  _MixedFormatSpec(route: '15_mp2.mp2', relFile: '15_Resting_At_Your_Feet.mp2', formatLabel: 'MP2'),
-  _MixedFormatSpec(route: '16_oga.oga', relFile: '16_Ribbons_on_Anchors.oga', formatLabel: 'OGA_VORBIS'),
-  _MixedFormatSpec(route: '17_wav.wav', relFile: '17_Running_To_Meet_The_Sun.wav', formatLabel: 'WAV_16B', extraOpenDelayMs: 650),
+  _MixedFormatSpec(
+      route: '01_mp3_vbr.mp3',
+      relFile: '01_Apex_Momentum.mp3',
+      formatLabel: 'MP3_VBR'),
+  _MixedFormatSpec(
+      route: '02_opus.opus',
+      relFile: '02_Bailando_con_tu_recuerdo.opus',
+      formatLabel: 'OPUS',
+      extraOpenDelayMs: 600),
+  _MixedFormatSpec(
+      route: '03_mp3_cbr.mp3',
+      relFile: '03_Before_The_Dawn_cbr_noxing.mp3',
+      formatLabel: 'MP3_CBR'),
+  _MixedFormatSpec(
+      route: '04_flac.flac',
+      relFile: '04_Belaya_Tishina.flac',
+      formatLabel: 'FLAC',
+      extraOpenDelayMs: 700),
+  _MixedFormatSpec(
+      route: '05_ogg.ogg',
+      relFile: '05_Burning_in_the_Electric_Light.ogg',
+      formatLabel: 'OGG_VORBIS'),
+  _MixedFormatSpec(
+      route: '06_aac.m4a',
+      relFile: '06_Calculated_Motion_aac.m4a',
+      formatLabel: 'M4A_AAC'),
+  _MixedFormatSpec(
+      route: '07_alac.m4a',
+      relFile: '07_Fevered_Strings_alac.m4a',
+      formatLabel: 'M4A_ALAC',
+      extraOpenDelayMs: 700),
+  _MixedFormatSpec(
+      route: '09_wv.wv',
+      relFile: '09_Flesh_and_Chrome.wv',
+      formatLabel: 'WAVPACK'),
+  _MixedFormatSpec(
+      route: '10_adts.aac',
+      relFile: '10_La_cicatriz_del_andén.aac',
+      formatLabel: 'AAC_ADTS'),
+  _MixedFormatSpec(
+      route: '11_mka.mka',
+      relFile: '11_Mar_de_cristal.mka',
+      formatLabel: 'MKA_FLAC',
+      extraOpenDelayMs: 700),
+  _MixedFormatSpec(
+      route: '13_webm.webm',
+      relFile: '13_Overture_for_the_Floor.webm',
+      formatLabel: 'WEBM_OPUS'),
+  _MixedFormatSpec(
+      route: '14_mkv.mkv',
+      relFile: '14_Painting_the_Sky.mkv',
+      formatLabel: 'MKV_OPUS'),
+  _MixedFormatSpec(
+      route: '15_mp2.mp2',
+      relFile: '15_Resting_At_Your_Feet.mp2',
+      formatLabel: 'MP2'),
+  _MixedFormatSpec(
+      route: '16_oga.oga',
+      relFile: '16_Ribbons_on_Anchors.oga',
+      formatLabel: 'OGA_VORBIS'),
+  _MixedFormatSpec(
+      route: '17_wav.wav',
+      relFile: '17_Running_To_Meet_The_Sun.wav',
+      formatLabel: 'WAV_16B',
+      extraOpenDelayMs: 650),
 ];
 
 class _ThrottledRangeHttpServer {
@@ -96,7 +146,8 @@ class _ThrottledRangeHttpServer {
     final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
     final diskRoutes = <String, ({File file, int length})>{};
     for (final entry in diskFiles.entries) {
-      diskRoutes[entry.key] = (file: entry.value, length: await entry.value.length());
+      diskRoutes[entry.key] =
+          (file: entry.value, length: await entry.value.length());
     }
     return _ThrottledRangeHttpServer._(server, files, diskRoutes);
   }
@@ -142,7 +193,9 @@ class _ThrottledRangeHttpServer {
       return;
     }
     _activeSockets.add(socket);
-    socket.done.catchError((_) {}).whenComplete(() => _activeSockets.remove(socket));
+    socket.done
+        .catchError((_) {})
+        .whenComplete(() => _activeSockets.remove(socket));
 
     final reqBuf = <int>[];
     late StreamSubscription<Uint8List> sub;
@@ -181,9 +234,8 @@ class _ThrottledRangeHttpServer {
       }
     }
 
-    final isOpenProbe = method == 'HEAD' ||
-        rangeVal == null ||
-        rangeVal.startsWith('bytes=0-');
+    final isOpenProbe =
+        method == 'HEAD' || rangeVal == null || rangeVal.startsWith('bytes=0-');
     final extraPathDelay = perPathExtraOpenDelayMs[rawPath] ?? 0;
     final totalDelayMs =
         rttMs + (isOpenProbe ? (openDelayMs + extraPathDelay) : 0);
@@ -549,7 +601,8 @@ void main() {
             await _waitAudioReady(engine, 0);
 
             final dur = engine.state.duration!;
-            final target95 = Duration(milliseconds: (dur.inMilliseconds * 95) ~/ 100);
+            final target95 =
+                Duration(milliseconds: (dur.inMilliseconds * 95) ~/ 100);
             await engine.action.seek(target95);
             await awaitStateOrStream<Duration>(
               stream: engine.stream.position,
@@ -688,7 +741,8 @@ void main() {
             config: const PlayerConfig(crossfade: CrossfadeConfig.off()),
           );
           try {
-            await engine.action.setQueue(buildQueue(_NetProfile.remoteUltraSlow));
+            await engine.action
+                .setQueue(buildQueue(_NetProfile.remoteUltraSlow));
             await engine.action.play(position: 0);
             await _waitAudioReady(engine, 0);
 
@@ -726,7 +780,8 @@ void main() {
             await _waitAudioReady(engine, 3);
             final c2Audio = sw2.elapsedMilliseconds;
             expect(c2Mark, lessThan(dartBudgetMs),
-                reason: 'S5b click 2 play(Track 3) blocked behind click 1 HTTP open');
+                reason:
+                    'S5b click 2 play(Track 3) blocked behind click 1 HTTP open');
             rows.add(_LatencyRow(
               profile: 'Remoto Ultra Lento',
               scenario: 'S5b: clic 2 play(Track 3) tras 50ms',
@@ -742,7 +797,8 @@ void main() {
         // ignore: avoid_print
         print('\n=== DART E2E TRACK-SWITCH LATENCY SUMMARY ===');
         // ignore: avoid_print
-        print('${'Perfil'.padRight(26)} | ${'Escenario'.padRight(38)} | t_mark(ms) | t_audio(ms)');
+        print(
+            '${'Perfil'.padRight(26)} | ${'Escenario'.padRight(38)} | t_mark(ms) | t_audio(ms)');
         // ignore: avoid_print
         print('-' * 92);
         for (final r in rows) {
@@ -812,8 +868,16 @@ void main() {
 
           // Reorder executes cleanly inside Rust (_rust.reorder)
           await engine.action.reorder(1, 4);
-          expect(engine.state.queue.map((e) => e.data).toList(),
-              equals(['MP3_VBR', 'OPUS', 'MP3_CBR', 'FLAC', 'OGG_VORBIS', 'M4A_AAC']));
+          expect(
+              engine.state.queue.map((e) => e.data).toList(),
+              equals([
+                'MP3_VBR',
+                'OPUS',
+                'MP3_CBR',
+                'FLAC',
+                'OGG_VORBIS',
+                'M4A_AAC'
+              ]));
           expect(engine.state.currentIndex, equals(0));
 
           // Switch to index 1 (OPUS +600ms delay) then removeAt(1):
@@ -843,7 +907,8 @@ void main() {
           await qSub.cancel();
           await remFuture.timeout(const Duration(seconds: 20));
           expect(remMarkMs, lessThan(dartBudgetMs),
-              reason: 'removeAt(currentIndex) Queue+Index emit took $remMarkMs ms');
+              reason:
+                  'removeAt(currentIndex) Queue+Index emit took $remMarkMs ms');
 
           // reorderByIds via Rust
           final reversedIds =
@@ -915,12 +980,14 @@ void main() {
                   await _waitAudioReady(engine, curIdx);
                 }
                 final targetIdx = switch (step.op) {
-                  _MixedOp.next => (max(0, curIdx) + 1) % _mixedWebCatalog15.length,
+                  _MixedOp.next =>
+                    (max(0, curIdx) + 1) % _mixedWebCatalog15.length,
                   _ => step.target!,
                 };
                 expect(targetIdx, isNot(equals(curIdx)));
-                final fromFmt =
-                    curIdx >= 0 ? _mixedWebCatalog15[curIdx].formatLabel : 'STOPPED';
+                final fromFmt = curIdx >= 0
+                    ? _mixedWebCatalog15[curIdx].formatLabel
+                    : 'STOPPED';
                 final stepDone = Completer<DateTime>();
                 late StreamSubscription<int?> idxSub;
                 idxSub = engine.stream.currentIndex.listen((idx) {
@@ -932,7 +999,8 @@ void main() {
                 final sw = Stopwatch()..start();
                 final Future<void> fut = switch (step.op) {
                   _MixedOp.playPos => engine.action.play(position: targetIdx),
-                  _MixedOp.playId => engine.action.play(id: queueIds[targetIdx]),
+                  _MixedOp.playId =>
+                    engine.action.play(id: queueIds[targetIdx]),
                   _MixedOp.next => engine.action.next(),
                   _ => Future.value(),
                 };
@@ -982,7 +1050,8 @@ void main() {
                 final fromFmt = _mixedWebCatalog15[curIdx].formatLabel;
                 final seekTailMs = max(
                   0,
-                  min((dur.inMilliseconds * 99) ~/ 100, dur.inMilliseconds - 1800),
+                  min((dur.inMilliseconds * 99) ~/ 100,
+                      dur.inMilliseconds - 1800),
                 );
                 final targetTail = Duration(milliseconds: seekTailMs);
                 await engine.action.seek(targetTail);
@@ -1016,7 +1085,8 @@ void main() {
                   }
                 });
 
-                if (engine.state.currentIndex == targetIdx && !eofDone.isCompleted) {
+                if (engine.state.currentIndex == targetIdx &&
+                    !eofDone.isCompleted) {
                   markAt = DateTime.now();
                   eofDone.complete();
                 }
@@ -1031,7 +1101,8 @@ void main() {
                 await idxSub.cancel();
 
                 final refAt = eofAt ?? lastTailPosAt ?? markAt!;
-                final elapsedUs = max(0, markAt!.difference(refAt).inMicroseconds);
+                final elapsedUs =
+                    max(0, markAt!.difference(refAt).inMicroseconds);
                 final elapsedMs = elapsedUs / 1000.0;
                 expect(
                   elapsedMs,
@@ -1053,12 +1124,14 @@ void main() {
             }
           }
 
-          await Future.wait(inFlightActions).timeout(const Duration(seconds: 25));
+          await Future.wait(inFlightActions)
+              .timeout(const Duration(seconds: 25));
 
           final allUs = records.map((r) => r.latencyUs).toList()..sort();
           final stats = _summarizeDartUs(allUs);
           // ignore: avoid_print
-          print('\n=== DART >=100-STEP MIXED THROTTLED WEB SUCCESSION BENCHMARK (N=${records.length}) ===');
+          print(
+              '\n=== DART >=100-STEP MIXED THROTTLED WEB SUCCESSION BENCHMARK (N=${records.length}) ===');
           // ignore: avoid_print
           print(
             'Global: min=${stats.minMs.toStringAsFixed(3)} ms | avg(promedio)=${stats.avgMs.toStringAsFixed(3)} ms | p50=${stats.p50Ms.toStringAsFixed(3)} ms | p95=${stats.p95Ms.toStringAsFixed(3)} ms | p99=${stats.p99Ms.toStringAsFixed(3)} ms | max=${stats.maxMs.toStringAsFixed(3)} ms',
@@ -1099,7 +1172,8 @@ void main() {
           expect(
             stats.avgMs,
             lessThan(15.0),
-            reason: 'Dart 108-step average latency too high: ${stats.avgMs.toStringAsFixed(3)} ms',
+            reason:
+                'Dart 108-step average latency too high: ${stats.avgMs.toStringAsFixed(3)} ms',
           );
         } finally {
           await engine.dispose();
@@ -1161,15 +1235,22 @@ List<_MixedStepSpec> _buildMixed108Schedule(int queueLen) {
           cur = (cur + 1) % queueLen;
           steps.add(_MixedStepSpec(_MixedOp.next, settleFirst: settle));
         case 1:
-          var target = (cur + jumpOffsets[(round + i) % jumpOffsets.length]) % queueLen;
+          var target =
+              (cur + jumpOffsets[(round + i) % jumpOffsets.length]) % queueLen;
           if (target == cur) target = (cur + 1) % queueLen;
           cur = target;
-          steps.add(_MixedStepSpec(_MixedOp.playPos, target: target, settleFirst: settle));
+          steps.add(_MixedStepSpec(_MixedOp.playPos,
+              target: target, settleFirst: settle));
         default:
-          var target = (cur + queueLen - (jumpOffsets[(round * 2 + i) % jumpOffsets.length] % queueLen)) % queueLen;
+          var target = (cur +
+                  queueLen -
+                  (jumpOffsets[(round * 2 + i) % jumpOffsets.length] %
+                      queueLen)) %
+              queueLen;
           if (target == cur) target = (cur + 2) % queueLen;
           cur = target;
-          steps.add(_MixedStepSpec(_MixedOp.playId, target: target, settleFirst: settle));
+          steps.add(_MixedStepSpec(_MixedOp.playId,
+              target: target, settleFirst: settle));
       }
     }
 
@@ -1213,8 +1294,14 @@ List<_MixedStepSpec> _buildMixed108Schedule(int queueLen) {
   return steps;
 }
 
-({double minMs, double avgMs, double p50Ms, double p95Ms, double p99Ms, double maxMs})
-    _summarizeDartUs(List<int> sortedUs) {
+({
+  double minMs,
+  double avgMs,
+  double p50Ms,
+  double p95Ms,
+  double p99Ms,
+  double maxMs
+}) _summarizeDartUs(List<int> sortedUs) {
   if (sortedUs.isEmpty) {
     return (minMs: 0, avgMs: 0, p50Ms: 0, p95Ms: 0, p99Ms: 0, maxMs: 0);
   }

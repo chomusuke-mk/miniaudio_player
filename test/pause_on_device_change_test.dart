@@ -76,7 +76,8 @@ void main() {
       await player.dispose();
     });
 
-    final dummySource = AudioSource('example/assets/music/tripartite/eof_chirp.mp3');
+    final dummySource =
+        AudioSource('example/assets/music/tripartite/eof_chirp.mp3');
 
     test('pauseOnDeviceChange defaults to false', () {
       player = MiniaudioPlayer(queue: [dummySource]);
@@ -143,8 +144,8 @@ void main() {
 
     test('pauseOnDeviceChange constructor option propagates to child decks',
         () {
-      engine =
-          MiniaudioPlayer(config: const PlayerConfig(pauseOnDeviceChange: true));
+      engine = MiniaudioPlayer(
+          config: const PlayerConfig(pauseOnDeviceChange: true));
       expect(engine.state.pauseOnDeviceChange, isTrue);
     });
 

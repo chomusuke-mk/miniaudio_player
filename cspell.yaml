@@ -21,6 +21,7 @@ words:
   - androideabi
   - androidx
   - Antho
+  - AOSP's
   - APETAGEX
   - APIC
   - archiver
@@ -38,6 +39,7 @@ words:
   - audinowho
   - audioadapter
   - audioBitrate
+  - AUDIOFOCUS
   - autoadd
   - AUTOCONVERTPCM
   - autocorr
@@ -192,6 +194,7 @@ words:
   - DJGPP
   - DMINIAUDIO
   - documention
+  - DONT
   - doppler
   - DOPUS
   - Dougall
@@ -472,6 +475,7 @@ words:
   - MJPEG
   - mkvpropedit
   - mkvtoolnix
+  - mmap
   - MMAP
   - MMCSS
   - mmdevapi
@@ -498,6 +502,7 @@ words:
   - Multiplatform
   - multistream
   - mults
+  - munmap
   - Muratori
   - Musix
   - muxed
@@ -796,6 +801,7 @@ words:
   - unawaited
   - unclipped
   - undecoded
+  - UNDUCKABLE
   - unicode
   - uninitialization
   - Uninitializes

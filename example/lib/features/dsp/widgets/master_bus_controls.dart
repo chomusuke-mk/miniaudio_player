@@ -413,11 +413,7 @@ class MasterBusControls extends StatelessWidget {
 void _noopReplayGainMode(ReplayGainMode _) {}
 
 /// Preview rendering [MasterBusControls] across a 3-column desktop width.
-@StudioPreview(
-  name: 'Master Bus Controls',
-  group: 'DSP',
-  size: Size(720, 240),
-)
+@StudioPreview(name: 'Master Bus Controls', group: 'DSP', size: Size(720, 240))
 Widget masterBusControlsPreview() {
   return const MasterBusControls(
     replayGainMode: ReplayGainMode.track,

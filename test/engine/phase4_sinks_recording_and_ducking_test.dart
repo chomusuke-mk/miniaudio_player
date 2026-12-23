@@ -292,7 +292,8 @@ void main() {
         predicate: (s) => s == AudioOutputSource.voiceOnly,
       );
 
-      expect(engine.state.visualizerSource, equals(AudioOutputSource.voiceOnly));
+      expect(
+          engine.state.visualizerSource, equals(AudioOutputSource.voiceOnly));
       expect(emittedSource, equals(AudioOutputSource.voiceOnly));
 
       await performAndAwaitStream<void, AudioOutputSource>(
@@ -511,7 +512,8 @@ void main() {
         );
 
         // Ensure looping music tone is playing for both All & MusicMix checks.
-        await engine.action.setQueue([AudioSource(toneFile.path, data: 'Tone')]);
+        await engine.action
+            .setQueue([AudioSource(toneFile.path, data: 'Tone')]);
         await engine.action.setLoopMode(LoopMode.one);
         await engine.action.play();
         await waitForAudioProgress(

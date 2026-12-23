@@ -6,7 +6,8 @@ import 'package:test/test.dart';
 
 String _fixturePath() {
   final candidates = [
-    p.normalize(p.join('..', 'example', 'assets', 'music', '01_Apex_Momentum.mp3')),
+    p.normalize(
+        p.join('..', 'example', 'assets', 'music', '01_Apex_Momentum.mp3')),
     p.normalize(p.join('example', 'assets', 'music', '01_Apex_Momentum.mp3')),
   ];
   for (final c in candidates) {
@@ -40,9 +41,8 @@ void main() {
       );
     }
     final invokeDirectly = Platform.isWindows;
-    final startArgs = invokeDirectly
-        ? ['bin/miniaudio_cli.dart', ...cliArgs]
-        : fullArgs;
+    final startArgs =
+        invokeDirectly ? ['bin/miniaudio_cli.dart', ...cliArgs] : fullArgs;
     final proc = await Process.start(
       dartExe,
       startArgs,
@@ -84,7 +84,8 @@ void main() {
     expect((parsed['outputs'] as List).isNotEmpty, isTrue);
   });
 
-  test('analyze --json returns full audioInfo, replayGain, waveform, metadata', () async {
+  test('analyze --json returns full audioInfo, replayGain, waveform, metadata',
+      () async {
     final res = await runCliProcess(['analyze', fixture, '--json']);
     expect(res.exitCode, 0, reason: 'stderr: ${res.stderr}');
     final parsed = jsonDecode(res.stdout as String) as Map<String, dynamic>;
@@ -92,10 +93,12 @@ void main() {
     expect(info['sampleRate'], greaterThan(0));
     expect(info['channels'], greaterThan(0));
     expect((parsed['replayGain'] as Map<String, dynamic>)['lufs'], isA<num>());
-    expect((parsed['waveform'] as Map<String, dynamic>)['length'], greaterThan(0));
+    expect(
+        (parsed['waveform'] as Map<String, dynamic>)['length'], greaterThan(0));
   });
 
-  test('play runs real playback with DSP and visualizer and exits cleanly', () async {
+  test('play runs real playback with DSP and visualizer and exits cleanly',
+      () async {
     final res = await runCliProcess([
       'play',
       fixture,
@@ -116,7 +119,8 @@ void main() {
     expect(res.stdout as String, contains('Reverb=studio'));
   });
 
-  test('record writes valid WAV from playback bus and --verify passes', () async {
+  test('record writes valid WAV from playback bus and --verify passes',
+      () async {
     final tmpDir = await Directory.systemTemp.createTemp('map_cli_rec_');
     try {
       final outWav = p.join(tmpDir.path, 'cli_rec_test.wav');
@@ -204,7 +208,8 @@ quit
     expect(out, contains('Rate 1.15x'));
   });
 
-  test('shell --demo --play loads demo queue, plays, and exits cleanly', () async {
+  test('shell --demo --play loads demo queue, plays, and exits cleanly',
+      () async {
     final res = await runCliProcess(
       ['shell', '--demo', '--play'],
       stdinInput: 'queue\nstatus\nstop\nquit\n',

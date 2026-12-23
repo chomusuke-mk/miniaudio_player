@@ -131,10 +131,7 @@ class StudioCard extends StatelessWidget {
                   const SizedBox(height: 8),
                   Align(alignment: Alignment.centerLeft, child: trailing!),
                 ],
-                if (showChild) ...[
-                  const SizedBox(height: 14),
-                  child,
-                ],
+                if (showChild) ...[const SizedBox(height: 14), child],
               ],
             );
           },

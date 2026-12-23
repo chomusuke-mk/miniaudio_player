@@ -32,14 +32,16 @@ class RecordCommand extends Command<int> {
         'format',
         abbr: 'f',
         defaultsTo: 'wav',
-        help: 'Output format: wav, wavFloat32, rf64, rf64Float32, w64, w64Float32, '
+        help:
+            'Output format: wav, wavFloat32, rf64, rf64Float32, w64, w64Float32, '
             'aiff, caf, cafFloat32, wavPack, wavPackFloat32.',
       )
       ..addOption(
         'source',
         abbr: 's',
         defaultsTo: 'all',
-        help: 'Bus source to record: all, musicMix, activeTrack, standbyTrack, voiceOnly.',
+        help:
+            'Bus source to record: all, musicMix, activeTrack, standbyTrack, voiceOnly.',
       )
       ..addOption(
         'duration',
@@ -50,7 +52,8 @@ class RecordCommand extends Command<int> {
       ..addFlag(
         'memory',
         negatable: false,
-        help: 'Record into an in-memory MemoryRecordingBuffer (saves to output_file if provided).',
+        help:
+            'Record into an in-memory MemoryRecordingBuffer (saves to output_file if provided).',
       )
       ..addFlag(
         'mic',
@@ -95,7 +98,8 @@ class RecordCommand extends Command<int> {
       ..addFlag(
         'verify',
         negatable: false,
-        help: 'Run MiniaudioPlayer.analyzeAudio() on the recorded output afterward.',
+        help:
+            'Run MiniaudioPlayer.analyzeAudio() on the recorded output afterward.',
       )
       ..addFlag(
         'json',
@@ -120,7 +124,8 @@ class RecordCommand extends Command<int> {
     final format = parseAudioFileFormat(results.option('format') ?? 'wav');
     final busSource = parseOutputSource(results.option('source') ?? 'all');
     final duration = parseDurationSpec(results.option('duration') ?? '5s');
-    final enableMic = results.flag('mic') || busSource == AudioOutputSource.voiceOnly;
+    final enableMic =
+        results.flag('mic') || busSource == AudioOutputSource.voiceOnly;
     final micDeviceId = results.option('mic-device') ?? 'AUTO';
     final micVolume = parseDoubleArg(
       results.option('mic-volume') ?? '1.0',

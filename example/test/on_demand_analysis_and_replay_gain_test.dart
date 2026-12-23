@@ -131,168 +131,159 @@ void main() {
       expect(controller.isReplayGainActiveForTrack(track1, null), isFalse);
     });
 
-    test(
-      'Switching selected track during in-flight analysis never leaves isAnalyzing stuck true',
-      () async {
-        final completer4 = Completer<AudioAnalysisResult?>();
-        final customController = AudioAnalyzerController(
-          analysisRunner: (_) => completer4.future,
-        );
-        addTearDown(customController.dispose);
+    test('Switching selected track during in-flight analysis never leaves isAnalyzing stuck true', () async {
+      final completer4 = Completer<AudioAnalysisResult?>();
+      final customController = AudioAnalyzerController(
+        analysisRunner: (_) => completer4.future,
+      );
+      addTearDown(customController.dispose);
 
-        final track4 = AudioTrack(
-          id: 'track-4',
-          title: 'Track 4',
-          source: AudioSource('assets/music/08_Firelight_Promise_24bit_mono.wav'),
-        );
-        final track5 = AudioTrack(
-          id: 'track-5',
-          title: 'Track 5',
-          source: AudioSource('assets/music/03_Before_The_Dawn_cbr_noxing.mp3'),
-        );
+      final track4 = AudioTrack(
+        id: 'track-4',
+        title: 'Track 4',
+        source: AudioSource('assets/music/08_Firelight_Promise_24bit_mono.wav'),
+      );
+      final track5 = AudioTrack(
+        id: 'track-5',
+        title: 'Track 5',
+        source: AudioSource('assets/music/03_Before_The_Dawn_cbr_noxing.mp3'),
+      );
 
-        final future4 = customController.analyze(track4);
-        expect(customController.currentTrackId, equals(track4.id));
-        expect(customController.isAnalyzing, isTrue);
-        expect(customController.isAnalyzingTrack(track4), isTrue);
-        expect(customController.hasAnyAnalysisInFlight, isTrue);
+      final future4 = customController.analyze(track4);
+      expect(customController.currentTrackId, equals(track4.id));
+      expect(customController.isAnalyzing, isTrue);
+      expect(customController.isAnalyzingTrack(track4), isTrue);
+      expect(customController.hasAnyAnalysisInFlight, isTrue);
 
-        // User switches away before track 4 finishes analyzing.
-        customController.selectTrack(track5);
-        expect(customController.currentTrackId, equals(track5.id));
-        expect(customController.isAnalyzing, isFalse);
-        expect(customController.isAnalyzingTrack(track5), isFalse);
-        expect(customController.isAnalyzingTrack(track4), isTrue);
-        expect(customController.hasAnyAnalysisInFlight, isTrue);
+      // User switches away before track 4 finishes analyzing.
+      customController.selectTrack(track5);
+      expect(customController.currentTrackId, equals(track5.id));
+      expect(customController.isAnalyzing, isFalse);
+      expect(customController.isAnalyzingTrack(track5), isFalse);
+      expect(customController.isAnalyzingTrack(track4), isTrue);
+      expect(customController.hasAnyAnalysisInFlight, isTrue);
 
-        completer4.complete(_makeTestAnalysis(gainDb: -4.2));
-        final result4 = await future4;
-        expect(result4?.replayGain?.gainDb, closeTo(-4.2, 0.001));
+      completer4.complete(_makeTestAnalysis(gainDb: -4.2));
+      final result4 = await future4;
+      expect(result4?.replayGain?.gainDb, closeTo(-4.2, 0.001));
 
-        expect(customController.isAnalyzing, isFalse);
-        expect(customController.isAnalyzingTrack(track4), isFalse);
-        expect(customController.hasAnyAnalysisInFlight, isFalse);
-        expect(customController.hasResultForTrack(track4), isTrue);
+      expect(customController.isAnalyzing, isFalse);
+      expect(customController.isAnalyzingTrack(track4), isFalse);
+      expect(customController.hasAnyAnalysisInFlight, isFalse);
+      expect(customController.hasResultForTrack(track4), isTrue);
 
-        customController.selectTrack(track4);
-        expect(customController.isAnalyzing, isFalse);
-        expect(customController.result, equals(result4));
-      },
-    );
+      customController.selectTrack(track4);
+      expect(customController.isAnalyzing, isFalse);
+      expect(customController.result, equals(result4));
+    });
 
-    test(
-      'Rapid track switches coalesce queued analysis onto latest track and finish cleanly',
-      () async {
-        final startedIds = <String>[];
-        final completers = <String, Completer<AudioAnalysisResult?>>{
-          'track-4': Completer<AudioAnalysisResult?>(),
-          'track-5': Completer<AudioAnalysisResult?>(),
-          'track-6': Completer<AudioAnalysisResult?>(),
-        };
-        final customController = AudioAnalyzerController(
-          analysisRunner: (track) {
-            startedIds.add(track.id);
-            return completers[track.id]!.future;
-          },
-        );
-        addTearDown(customController.dispose);
+    test('Rapid track switches coalesce queued analysis onto latest track and finish cleanly', () async {
+      final startedIds = <String>[];
+      final completers = <String, Completer<AudioAnalysisResult?>>{
+        'track-4': Completer<AudioAnalysisResult?>(),
+        'track-5': Completer<AudioAnalysisResult?>(),
+        'track-6': Completer<AudioAnalysisResult?>(),
+      };
+      final customController = AudioAnalyzerController(
+        analysisRunner: (track) {
+          startedIds.add(track.id);
+          return completers[track.id]!.future;
+        },
+      );
+      addTearDown(customController.dispose);
 
-        final track4 = AudioTrack(
-          id: 'track-4',
-          title: 'Track 4',
-          source: AudioSource('assets/music/08_Firelight_Promise_24bit_mono.wav'),
-        );
-        final track5 = AudioTrack(
-          id: 'track-5',
-          title: 'Track 5',
-          source: AudioSource('assets/music/03_Before_The_Dawn_cbr_noxing.mp3'),
-        );
-        final track6 = AudioTrack(
-          id: 'track-6',
-          title: 'Track 6',
-          source: AudioSource('assets/music/18_Running_With_Daylight.aif'),
-        );
+      final track4 = AudioTrack(
+        id: 'track-4',
+        title: 'Track 4',
+        source: AudioSource('assets/music/08_Firelight_Promise_24bit_mono.wav'),
+      );
+      final track5 = AudioTrack(
+        id: 'track-5',
+        title: 'Track 5',
+        source: AudioSource('assets/music/03_Before_The_Dawn_cbr_noxing.mp3'),
+      );
+      final track6 = AudioTrack(
+        id: 'track-6',
+        title: 'Track 6',
+        source: AudioSource('assets/music/18_Running_With_Daylight.aif'),
+      );
 
-        final future4 = customController.analyze(track4);
-        final future6 = customController.analyze(track6);
-        expect(startedIds, equals(['track-4']));
-        expect(customController.isAnalyzingTrack(track6), isTrue);
+      final future4 = customController.analyze(track4);
+      final future6 = customController.analyze(track6);
+      expect(startedIds, equals(['track-4']));
+      expect(customController.isAnalyzingTrack(track6), isTrue);
 
-        // Rapidly switch past track 6 onto track 5 before track 4 finishes.
-        final future5 = customController.analyze(track5);
-        expect(await future6, isNull);
-        expect(customController.isAnalyzingTrack(track6), isFalse);
-        expect(customController.isAnalyzingTrack(track5), isTrue);
-        expect(customController.isAnalyzing, isTrue);
+      // Rapidly switch past track 6 onto track 5 before track 4 finishes.
+      final future5 = customController.analyze(track5);
+      expect(await future6, isNull);
+      expect(customController.isAnalyzingTrack(track6), isFalse);
+      expect(customController.isAnalyzingTrack(track5), isTrue);
+      expect(customController.isAnalyzing, isTrue);
 
-        // Complete track 4 -> queued track 5 automatically starts; track 6 is skipped.
-        completers['track-4']!.complete(_makeTestAnalysis(gainDb: -4.0));
-        final result4 = await future4;
-        await Future<void>.delayed(Duration.zero);
+      // Complete track 4 -> queued track 5 automatically starts; track 6 is skipped.
+      completers['track-4']!.complete(_makeTestAnalysis(gainDb: -4.0));
+      final result4 = await future4;
+      await Future<void>.delayed(Duration.zero);
 
-        expect(result4?.replayGain?.gainDb, closeTo(-4.0, 0.001));
-        expect(startedIds, equals(['track-4', 'track-5']));
-        expect(customController.hasResultForTrack(track4), isTrue);
-        expect(customController.isAnalyzingTrack(track4), isFalse);
-        expect(customController.isAnalyzingTrack(track5), isTrue);
+      expect(result4?.replayGain?.gainDb, closeTo(-4.0, 0.001));
+      expect(startedIds, equals(['track-4', 'track-5']));
+      expect(customController.hasResultForTrack(track4), isTrue);
+      expect(customController.isAnalyzingTrack(track4), isFalse);
+      expect(customController.isAnalyzingTrack(track5), isTrue);
 
-        // Selecting cached track 4 while track 5 decodes should NOT display loading on track 4.
-        customController.selectTrack(track4);
-        expect(customController.isAnalyzing, isFalse);
-        expect(customController.hasAnyAnalysisInFlight, isTrue);
+      // Selecting cached track 4 while track 5 decodes should NOT display loading on track 4.
+      customController.selectTrack(track4);
+      expect(customController.isAnalyzing, isFalse);
+      expect(customController.hasAnyAnalysisInFlight, isTrue);
 
-        completers['track-5']!.complete(_makeTestAnalysis(gainDb: -6.0));
-        final result5 = await future5;
-        expect(result5?.replayGain?.gainDb, closeTo(-6.0, 0.001));
-        expect(customController.hasResultForTrack(track5), isTrue);
-        expect(customController.hasAnyAnalysisInFlight, isFalse);
-        expect(customController.isAnalyzing, isFalse);
+      completers['track-5']!.complete(_makeTestAnalysis(gainDb: -6.0));
+      final result5 = await future5;
+      expect(result5?.replayGain?.gainDb, closeTo(-6.0, 0.001));
+      expect(customController.hasResultForTrack(track5), isTrue);
+      expect(customController.hasAnyAnalysisInFlight, isFalse);
+      expect(customController.isAnalyzing, isFalse);
 
-        // Cached revisit returns immediately without invoking runner again.
-        final cached5 = await customController.analyze(track5);
-        expect(cached5, equals(result5));
-        expect(startedIds, equals(['track-4', 'track-5']));
-      },
-    );
+      // Cached revisit returns immediately without invoking runner again.
+      final cached5 = await customController.analyze(track5);
+      expect(cached5, equals(result5));
+      expect(startedIds, equals(['track-4', 'track-5']));
+    });
 
-    test(
-      'Failed analysis clears loading state, records per-track error, and retries with force',
-      () async {
-        var attempts = 0;
-        final customController = AudioAnalyzerController(
-          analysisRunner: (_) async {
-            attempts++;
-            if (attempts == 1) {
-              throw StateError('Simulated decode failure');
-            }
-            return _makeTestAnalysis(gainDb: -5.0);
-          },
-        );
-        addTearDown(customController.dispose);
+    test('Failed analysis clears loading state, records per-track error, and retries with force', () async {
+      var attempts = 0;
+      final customController = AudioAnalyzerController(
+        analysisRunner: (_) async {
+          attempts++;
+          if (attempts == 1) {
+            throw StateError('Simulated decode failure');
+          }
+          return _makeTestAnalysis(gainDb: -5.0);
+        },
+      );
+      addTearDown(customController.dispose);
 
-        final track = AudioTrack(
-          id: 'track-err',
-          title: 'Track Err',
-          source: AudioSource('assets/music/08_Firelight_Promise_24bit_mono.wav'),
-        );
+      final track = AudioTrack(
+        id: 'track-err',
+        title: 'Track Err',
+        source: AudioSource('assets/music/08_Firelight_Promise_24bit_mono.wav'),
+      );
 
-        final first = await customController.analyze(track);
-        expect(first, isNull);
-        expect(customController.isAnalyzing, isFalse);
-        expect(customController.hasAnyAnalysisInFlight, isFalse);
-        expect(customController.hasErrorForTrack(track), isTrue);
-        expect(customController.error, contains('Simulated decode failure'));
-        expect(customController.hasResultForTrack(track), isFalse);
+      final first = await customController.analyze(track);
+      expect(first, isNull);
+      expect(customController.isAnalyzing, isFalse);
+      expect(customController.hasAnyAnalysisInFlight, isFalse);
+      expect(customController.hasErrorForTrack(track), isTrue);
+      expect(customController.error, contains('Simulated decode failure'));
+      expect(customController.hasResultForTrack(track), isFalse);
 
-        final retry = await customController.analyze(track, force: true);
-        expect(retry?.replayGain?.gainDb, closeTo(-5.0, 0.001));
-        expect(attempts, equals(2));
-        expect(customController.hasErrorForTrack(track), isFalse);
-        expect(customController.error, isNull);
-        expect(customController.hasResultForTrack(track), isTrue);
-        expect(customController.isAnalyzing, isFalse);
-      },
-    );
+      final retry = await customController.analyze(track, force: true);
+      expect(retry?.replayGain?.gainDb, closeTo(-5.0, 0.001));
+      expect(attempts, equals(2));
+      expect(customController.hasErrorForTrack(track), isFalse);
+      expect(customController.error, isNull);
+      expect(customController.hasResultForTrack(track), isTrue);
+      expect(customController.isAnalyzing, isFalse);
+    });
   });
 
   group('ReplayGain Operating Mode UI & Metadata Toggle Suite', () {
@@ -484,7 +475,10 @@ void main() {
         await tester.pump(const Duration(milliseconds: 100));
 
         expect(find.text('UNIFIED AUDIO ANALYZER'), findsOneWidget);
-        expect(find.text('ANALYSIS PIPELINE & SESSION TELEMETRY'), findsOneWidget);
+        expect(
+          find.text('ANALYSIS PIPELINE & SESSION TELEMETRY'),
+          findsOneWidget,
+        );
         expect(tester.takeException(), isNull);
       },
     );
@@ -595,7 +589,9 @@ void main() {
         final track4 = AudioTrack(
           id: 'track-4',
           title: 'Track 4',
-          source: AudioSource('assets/music/08_Firelight_Promise_24bit_mono.wav'),
+          source: AudioSource(
+            'assets/music/08_Firelight_Promise_24bit_mono.wav',
+          ),
         );
         final track5 = AudioTrack(
           id: 'track-5',
@@ -873,10 +869,7 @@ void main() {
         expect(find.text('REPLAY GAIN (BS.1770-4 / EBU R128)'), findsOneWidget);
         expect(find.text('AUDIO INFO'), findsOneWidget);
         expect(find.text('METADATA'), findsOneWidget);
-        expect(
-          find.text('CHROMAPRINT / ACOUSTID FINGERPRINT'),
-          findsOneWidget,
-        );
+        expect(find.text('CHROMAPRINT / ACOUSTID FINGERPRINT'), findsOneWidget);
 
         // Click "v": hides entire analyzer body and shows "^" button
         await tester.tap(collapseIcon);
@@ -900,10 +893,7 @@ void main() {
         expect(find.text('REPLAY GAIN (BS.1770-4 / EBU R128)'), findsOneWidget);
         expect(find.text('AUDIO INFO'), findsOneWidget);
         expect(find.text('METADATA'), findsOneWidget);
-        expect(
-          find.text('CHROMAPRINT / ACOUSTID FINGERPRINT'),
-          findsOneWidget,
-        );
+        expect(find.text('CHROMAPRINT / ACOUSTID FINGERPRINT'), findsOneWidget);
       },
     );
 
@@ -920,7 +910,9 @@ void main() {
         final track = AudioTrack(
           id: 'inspect-rg',
           title: 'Inspect Track',
-          source: AudioSource('assets/music/08_Firelight_Promise_24bit_mono.wav'),
+          source: AudioSource(
+            'assets/music/08_Firelight_Promise_24bit_mono.wav',
+          ),
         );
 
         await tester.pumpWidget(
@@ -935,9 +927,7 @@ void main() {
                   replayGainAlbumGain: '-7.10 dB',
                   replayGainAlbumPeak: '0.995000',
                 ),
-                dynamicMetadata: AudioMetadata(
-                  title: 'Dynamic Song',
-                ),
+                dynamicMetadata: AudioMetadata(title: 'Dynamic Song'),
               ),
             ),
           ),

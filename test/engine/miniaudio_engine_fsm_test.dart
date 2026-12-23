@@ -18,11 +18,14 @@ void main() {
   setUpAll(() async {
     await MiniaudioPlayer.ensureInitialized();
     // Use 10.0-second fixture files for reproducible FSM testing
-    track1File = File('example/assets/music/12_Mi_más_bonita_coincidencia_24bit_stereo.wav');
+    track1File = File(
+        'example/assets/music/12_Mi_más_bonita_coincidencia_24bit_stereo.wav');
     track2File = File('example/assets/music/03_Before_The_Dawn_cbr_noxing.mp3');
-    track3File = File('example/assets/music/12_Mi_más_bonita_coincidencia_24bit_stereo.wav');
+    track3File = File(
+        'example/assets/music/12_Mi_más_bonita_coincidencia_24bit_stereo.wav');
     track4File = File('example/assets/music/03_Before_The_Dawn_cbr_noxing.mp3');
-    track5File = File('example/assets/music/12_Mi_más_bonita_coincidencia_24bit_stereo.wav');
+    track5File = File(
+        'example/assets/music/12_Mi_más_bonita_coincidencia_24bit_stereo.wav');
     track6File = File('example/assets/music/03_Before_The_Dawn_cbr_noxing.mp3');
   });
 
@@ -153,8 +156,8 @@ void main() {
         );
 
         // Seek Track 1 near the end to enter the auto-crossfade window (crossfade is 2.0s -> 1.5s before EOF)
-        await engine.action.seek(
-            engine.state.duration! - const Duration(milliseconds: 1500));
+        await engine.action
+            .seek(engine.state.duration! - const Duration(milliseconds: 1500));
         await awaitStateOrStream<bool>(
           stream: engine.stream.isCrossfading,
           current: () => engine.state.isCrossfading,
@@ -198,8 +201,8 @@ void main() {
           predicate: (d) => d != null && d > Duration.zero,
         );
         // Seek into auto-crossfade window (crossfade is 2.0s -> 1.5s before EOF)
-        await engine.action.seek(
-            engine.state.duration! - const Duration(milliseconds: 1500));
+        await engine.action
+            .seek(engine.state.duration! - const Duration(milliseconds: 1500));
         await awaitStateOrStream<bool>(
           stream: engine.stream.isCrossfading,
           current: () => engine.state.isCrossfading,

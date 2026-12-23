@@ -103,7 +103,9 @@ void main() {
       };
 
       final player = MiniaudioPlayer(
-        queue: [AudioSource('example/assets/music/17_Running_To_Meet_The_Sun.wav')],
+        queue: [
+          AudioSource('example/assets/music/17_Running_To_Meet_The_Sun.wav')
+        ],
       );
 
       expect(

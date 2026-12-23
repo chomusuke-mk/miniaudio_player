@@ -13,10 +13,7 @@ class ResponsiveColumnGroup {
   final List<Widget> children;
 
   /// Creates a [ResponsiveColumnGroup] with relative [flex] and [children].
-  const ResponsiveColumnGroup({
-    required this.flex,
-    required this.children,
-  });
+  const ResponsiveColumnGroup({required this.flex, required this.children});
 }
 
 /// Adaptive grid displaying multi-column flex rows above [breakpoint] and

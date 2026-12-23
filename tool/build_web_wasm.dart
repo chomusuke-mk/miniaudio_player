@@ -114,7 +114,8 @@ publishes only `miniaudio_player.js` and `miniaudio_player_bg.wasm` to
   for (final name in _distAssetNames) {
     final src = File(p.join(stagingDir, name));
     if (!src.existsSync() || src.lengthSync() == 0) {
-      stderr.writeln('Error: Expected WASM artifact missing or empty: ${src.path}');
+      stderr.writeln(
+          'Error: Expected WASM artifact missing or empty: ${src.path}');
       exit(70);
     }
     final dst = File(p.join(assetsWebDir, name));

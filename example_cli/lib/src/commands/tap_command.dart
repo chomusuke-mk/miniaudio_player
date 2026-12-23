@@ -33,13 +33,15 @@ class TapCommand extends Command<int> {
         abbr: 'm',
         defaultsTo: 'push',
         allowed: ['push', 'pull'],
-        help: 'Tap mode: push (broadcast stream) or pull (zero-alloc ring buffer).',
+        help:
+            'Tap mode: push (broadcast stream) or pull (zero-alloc ring buffer).',
       )
       ..addOption(
         'source',
         abbr: 's',
         defaultsTo: 'all',
-        help: 'Bus source: all, musicMix, activeTrack, standbyTrack, voiceOnly.',
+        help:
+            'Bus source: all, musicMix, activeTrack, standbyTrack, voiceOnly.',
       )
       ..addOption(
         'format',
@@ -67,7 +69,8 @@ class TapCommand extends Command<int> {
       ..addFlag(
         'demo',
         negatable: false,
-        help: 'Play the first demo track from example/assets/music during tap inspection.',
+        help:
+            'Play the first demo track from example/assets/music during tap inspection.',
       )
       ..addMultiOption(
         'header',
@@ -109,7 +112,8 @@ class TapCommand extends Command<int> {
     final asJson = results.flag('json');
 
     if (results.rest.isEmpty && !demo) {
-      usageException('Provide an audio source or --demo to inspect audio bus PCM.');
+      usageException(
+          'Provide an audio source or --demo to inspect audio bus PCM.');
     }
 
     var sources = resolveInputSources(

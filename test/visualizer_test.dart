@@ -53,7 +53,8 @@ void main() {
       expect(empty.peak, equals(0.0));
     });
 
-    final dummySource = AudioSource('example/assets/music/tripartite/eof_chirp.mp3');
+    final dummySource =
+        AudioSource('example/assets/music/tripartite/eof_chirp.mp3');
 
     test(
         'Visualizer is inactive by default and can be manually enabled/disabled',
@@ -119,7 +120,8 @@ void main() {
         current: () => player.state.visualizer,
         predicate: (d) => d.rms > 0.001,
         timeout: const Duration(seconds: 3),
-        reason: 'Visualizer failed to emit non-zero RMS metrics during playback',
+        reason:
+            'Visualizer failed to emit non-zero RMS metrics during playback',
       );
 
       expect(player.state.isPlaying, isTrue);

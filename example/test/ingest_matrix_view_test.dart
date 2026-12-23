@@ -52,9 +52,18 @@ void main() {
             FlutterError.onError = originalOnError;
           }
 
-          expect(find.text('BYTESOURCE ROUTING & IO WORKER POOL'), findsOneWidget);
-          expect(find.text('3-PLANE STREAMSESSION & DEMUX BRIDGE'), findsOneWidget);
-          expect(find.text('3-PHASE SLIDING-WINDOW COALESCING'), findsOneWidget);
+          expect(
+            find.text('BYTESOURCE ROUTING & IO WORKER POOL'),
+            findsOneWidget,
+          );
+          expect(
+            find.text('3-PLANE STREAMSESSION & DEMUX BRIDGE'),
+            findsOneWidget,
+          );
+          expect(
+            find.text('3-PHASE SLIDING-WINDOW COALESCING'),
+            findsOneWidget,
+          );
           expect(
             find.text('DOWNSTREAM DECODE -> DSP -> 5-BUS SPSC MATRIX'),
             findsOneWidget,

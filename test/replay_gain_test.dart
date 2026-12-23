@@ -52,12 +52,12 @@ void main() {
           rg.peak,
           closeTo(1.05,
               0.05)); // True unclipped peak for 01_Apex_Momentum.mp3 (matches ffmpeg track_peak 1.054404)
-      expect(rg.lufs,
-          closeTo(-12.2, 0.5)); // Expected ~ -12.2 LUFS (matches ffmpeg ebur128)
       expect(
-          rg.gainDb,
+          rg.lufs,
           closeTo(
-              -5.75, 0.5)); // Matches ffmpeg replaygain track_gain -5.75 dB
+              -12.2, 0.5)); // Expected ~ -12.2 LUFS (matches ffmpeg ebur128)
+      expect(rg.gainDb,
+          closeTo(-5.75, 0.5)); // Matches ffmpeg replaygain track_gain -5.75 dB
 
       // Check recommended volume
       final volWithClippingDefense =
@@ -456,10 +456,9 @@ void main() {
       final twoPiFOverSr = 2.0 * math.pi * freqHz / sampleRate;
       int pos = 44;
       for (int f = 0; f < frames; f++) {
-        final sample =
-            (amplitude * math.sin(twoPiFOverSr * f) * 32767.0)
-                .round()
-                .clamp(-32768, 32767);
+        final sample = (amplitude * math.sin(twoPiFOverSr * f) * 32767.0)
+            .round()
+            .clamp(-32768, 32767);
         bytes.setInt16(pos, sample, Endian.little);
         bytes.setInt16(pos + 2, sample, Endian.little);
         pos += 4;
@@ -594,7 +593,8 @@ void main() {
         await player.action.stopRecording();
 
         final soloWav = parseWavPcm16(await recSoloFile.readAsBytes());
-        final soloWin = soloWav.sampleRate ~/ 20; // 50ms -> exact integer cycles of 400 & 3200 Hz
+        final soloWin = soloWav.sampleRate ~/
+            20; // 50ms -> exact integer cycles of 400 & 3200 Hz
         final soloTotalFrames = soloWav.pcm.length ~/ soloWav.channels;
         expect(soloTotalFrames, greaterThanOrEqualTo(soloWin * 2));
         final soloAmpX = measureToneAmplitudeCh0(
@@ -642,7 +642,9 @@ void main() {
         final winFrames = cfWav.sampleRate ~/ 20;
         final totalFrames = cfWav.pcm.length ~/ cfWav.channels;
         int overlappingWindows = 0;
-        for (int start = 0; start + winFrames <= totalFrames; start += winFrames) {
+        for (int start = 0;
+            start + winFrames <= totalFrames;
+            start += winFrames) {
           final ax = measureToneAmplitudeCh0(
             cfWav.pcm,
             cfWav.sampleRate,
@@ -670,7 +672,8 @@ void main() {
         expect(
           overlappingWindows,
           greaterThanOrEqualTo(2),
-          reason: 'Expected multiple overlapping crossfade windows in recorded mix',
+          reason:
+              'Expected multiple overlapping crossfade windows in recorded mix',
         );
       } finally {
         if (player.state.isRecording) {
@@ -729,7 +732,8 @@ void main() {
 
       try {
         await player.action.setLimiter(false);
-        final sourceX = AudioSource(wavX.path, replayGainDb: 0.0, replayPeak: 1.0);
+        final sourceX =
+            AudioSource(wavX.path, replayGainDb: 0.0, replayPeak: 1.0);
         final sourceY =
             AudioSource(wavY.path, replayGainDb: gainYDb, replayPeak: 1.0);
         await player.action.setQueue([sourceX, sourceY]);
@@ -771,7 +775,8 @@ void main() {
           current: () => player.state.replayGain,
           predicate: (rg) => (rg.gainDb - gainYDb).abs() < 1e-4,
           timeout: const Duration(seconds: 3),
-          reason: 'Expected foreground ReplayGain to switch to -18 dB after auto crossfade',
+          reason:
+              'Expected foreground ReplayGain to switch to -18 dB after auto crossfade',
         );
         expect(player.state.currentItem?.id, equals(sourceY.id));
 
@@ -779,7 +784,9 @@ void main() {
         final winFrames = cfWav.sampleRate ~/ 20;
         final totalFrames = cfWav.pcm.length ~/ cfWav.channels;
         int overlappingWindows = 0;
-        for (int start = 0; start + winFrames <= totalFrames; start += winFrames) {
+        for (int start = 0;
+            start + winFrames <= totalFrames;
+            start += winFrames) {
           final ax = measureToneAmplitudeCh0(
             cfWav.pcm,
             cfWav.sampleRate,

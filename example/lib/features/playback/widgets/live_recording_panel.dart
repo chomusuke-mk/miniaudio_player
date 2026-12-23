@@ -326,8 +326,7 @@ class LiveRecordingPanel extends StatelessWidget {
                 ),
               if (isWebUi && !isRec)
                 Tooltip(
-                  message:
-                      'Most recommended for large files, though not available in all browsers.',
+                  message: 'Most recommended for large files, though not available in all browsers.',
                   child: Material(
                     color: Colors.transparent,
                     child: InkWell(

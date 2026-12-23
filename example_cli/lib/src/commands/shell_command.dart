@@ -123,7 +123,8 @@ class ShellCommand extends Command<int> {
             ),
           );
           if (initialSources.isNotEmpty) {
-            term.writeln('Loaded ${initialSources.length} source(s) into queue.');
+            term.writeln(
+                'Loaded ${initialSources.length} source(s) into queue.');
           }
         }
         await session.runLoop();
@@ -167,7 +168,7 @@ class _StudioShellSession {
   Future<void> runLoop() async {
     while (!_shouldExit && !term.pipeBroken) {
       if (term.hasInputTerminal) {
-        term.write('${term.cyan('map>') } ');
+        term.write('${term.cyan('map>')} ');
       }
       final line = await input.readLine();
       if (line == null) {
@@ -197,12 +198,14 @@ class _StudioShellSession {
 
   Future<void> cleanup() async {
     if (player.state.isRecording) {
-      await player.action.stopRecording().catchError((_) => const RecordingResult(
-            path: '',
-            duration: Duration.zero,
-            bytesWritten: 0,
-            sampleCount: 0,
-          ));
+      await player.action
+          .stopRecording()
+          .catchError((_) => const RecordingResult(
+                path: '',
+                duration: Duration.zero,
+                bytesWritten: 0,
+                sampleCount: 0,
+              ));
     }
     await player.action.stopAllEffects().catchError((_) {});
   }
@@ -295,7 +298,8 @@ class _StudioShellSession {
         final srcs = resolveInputSources(args);
         _library.addAll(srcs);
         await player.action.append(srcs);
-        term.writeln('Appended ${srcs.length} track(s). Queue size=${player.state.queue.length}');
+        term.writeln(
+            'Appended ${srcs.length} track(s). Queue size=${player.state.queue.length}');
 
       case 'insert':
       case 'next-insert':
@@ -320,7 +324,8 @@ class _StudioShellSession {
         }
         for (var i = 0; i < q.length; i++) {
           final marker = i == curIdx ? term.green('->') : '  ';
-          term.writeln('$marker [$i] id=${q[i].id ?? '-'} ${q[i].uri ?? q[i].sourceKey}');
+          term.writeln(
+              '$marker [$i] id=${q[i].id ?? '-'} ${q[i].uri ?? q[i].sourceKey}');
         }
 
       case 'remove':
@@ -331,7 +336,8 @@ class _StudioShellSession {
         }
         final idx = parseIntArg(args.first, 'index', min: 0);
         await player.action.removeAt(idx);
-        term.writeln('Removed index $idx. Queue size=${player.state.queue.length}');
+        term.writeln(
+            'Removed index $idx. Queue size=${player.state.queue.length}');
 
       case 'move':
       case 'reorder':
@@ -345,7 +351,8 @@ class _StudioShellSession {
         term.writeln('Moved $fromIdx -> $toIdx');
 
       case 'clear':
-        final keepCurrent = args.contains('--keep-current') || args.contains('keep');
+        final keepCurrent =
+            args.contains('--keep-current') || args.contains('keep');
         await player.action.clearQueue(keepCurrent: keepCurrent);
         term.writeln('Queue cleared (keepCurrent=$keepCurrent).');
 
@@ -391,9 +398,11 @@ class _StudioShellSession {
         term.writeln('Stopped.');
 
       case 'next':
-        final xfadeMs = args.isNotEmpty ? parseIntArg(args.first, 'xfadeMs', min: 0) : null;
+        final xfadeMs =
+            args.isNotEmpty ? parseIntArg(args.first, 'xfadeMs', min: 0) : null;
         await player.action.next(
-          crossfadeDuration: xfadeMs != null ? Duration(milliseconds: xfadeMs) : null,
+          crossfadeDuration:
+              xfadeMs != null ? Duration(milliseconds: xfadeMs) : null,
         );
         term.writeln('Skipped next -> index=${player.state.currentIndex}');
 
@@ -438,8 +447,10 @@ class _StudioShellSession {
           term.writeln('Crossfade disabled.');
         } else {
           final curve = parseCrossfadeCurve(args[0]);
-          final autoMs = args.length > 1 ? parseIntArg(args[1], 'autoMs', min: 0) : 5000;
-          final manualMs = args.length > 2 ? parseIntArg(args[2], 'manualMs', min: 0) : 500;
+          final autoMs =
+              args.length > 1 ? parseIntArg(args[1], 'autoMs', min: 0) : 5000;
+          final manualMs =
+              args.length > 2 ? parseIntArg(args[2], 'manualMs', min: 0) : 500;
           final cfg = CrossfadeConfig(
             autoDuration: Duration(milliseconds: autoMs),
             manualDuration: Duration(milliseconds: manualMs),
@@ -467,7 +478,8 @@ class _StudioShellSession {
                   : (count) async {
                       final batch = <AudioSource<String>>[];
                       for (var i = 0; i < count; i++) {
-                        batch.add(pool[cursor % pool.length].copyWith(id: null));
+                        batch
+                            .add(pool[cursor % pool.length].copyWith(id: null));
                         cursor++;
                       }
                       return batch;
@@ -533,7 +545,8 @@ class _StudioShellSession {
         if (args.isEmpty) {
           term.writeln('preamp=${player.state.preamp} dB');
         } else {
-          final db = parseDoubleArg(args.first, 'preamp', min: -30.0, max: 30.0);
+          final db =
+              parseDoubleArg(args.first, 'preamp', min: -30.0, max: 30.0);
           await player.action.setPreamp(db);
           term.writeln('preamp=$db dB');
         }
@@ -568,7 +581,8 @@ class _StudioShellSession {
             min: Equalizer.minGainDb,
             max: Equalizer.maxGainDb,
           );
-          final nextEq = player.state.equalizer.copyWith(enabled: true).withBand(band, db);
+          final nextEq =
+              player.state.equalizer.copyWith(enabled: true).withBand(band, db);
           await player.action.setEqualizer(nextEq);
           term.writeln('EQ band $band -> $db dB');
         } else {
@@ -585,7 +599,8 @@ class _StudioShellSession {
           final damp = parseDoubleArg(args[1], 'damping', min: 0.0, max: 1.0);
           final wet = parseDoubleArg(args[2], 'wet', min: 0.0, max: 2.0);
           final dry = parseDoubleArg(args[3], 'dry', min: 0.0, max: 2.0);
-          final rev = Reverb(enabled: true, roomSize: room, damping: damp, wet: wet, dry: dry);
+          final rev = Reverb(
+              enabled: true, roomSize: room, damping: damp, wet: wet, dry: dry);
           await player.action.setReverb(rev);
           term.writeln('$rev');
         } else {
@@ -598,7 +613,8 @@ class _StudioShellSession {
         if (args.isEmpty) {
           term.writeln('${player.state.crossfeed}');
         } else if (args.length >= 2 && double.tryParse(args.first) != null) {
-          final hz = parseDoubleArg(args[0], 'cutoffHz', min: 300.0, max: 2000.0);
+          final hz =
+              parseDoubleArg(args[0], 'cutoffHz', min: 300.0, max: 2000.0);
           final db = parseDoubleArg(args[1], 'feedDb', min: 1.0, max: 15.0);
           final cf = Crossfeed(enabled: true, cutoffHz: hz, feedDb: db);
           await player.action.setCrossfeed(cf);
@@ -672,7 +688,8 @@ class _StudioShellSession {
         final x = parseDoubleArg(args[0], 'x');
         final y = parseDoubleArg(args[1], 'y');
         final z = parseDoubleArg(args[2], 'z');
-        await player.action.setListener(SpatialListener(position: Vector3(x, y, z)));
+        await player.action
+            .setListener(SpatialListener(position: Vector3(x, y, z)));
         term.writeln('Listener position -> ($x, $y, $z)');
 
       case 'doppler':
@@ -684,7 +701,8 @@ class _StudioShellSession {
         final speed = args.length > 1
             ? parseDoubleArg(args[1], 'speedOfSound', min: 1.0)
             : 343.3;
-        await player.action.setDopplerParameters(factor: factor, speedOfSound: speed);
+        await player.action
+            .setDopplerParameters(factor: factor, speedOfSound: speed);
         term.writeln('Doppler factor=$factor speedOfSound=$speed m/s');
 
       case 'viz':
@@ -694,7 +712,8 @@ class _StudioShellSession {
             await player.action.setVisualizerEnabled(true);
             await Future<void>.delayed(const Duration(milliseconds: 120));
           }
-          for (final l in renderSpectrumBlock(player.state.visualizer, terminal: term)) {
+          for (final l
+              in renderSpectrumBlock(player.state.visualizer, terminal: term)) {
             term.writeln(l);
           }
         } else {
@@ -711,16 +730,20 @@ class _StudioShellSession {
             return;
           }
           final res = await MiniaudioPlayer.analyzeAudio(cur, metadata: true);
-          printAnalysisText(term, sourceLabel: cur.uri ?? cur.sourceKey, elapsedMs: 0, result: res);
+          printAnalysisText(term,
+              sourceLabel: cur.uri ?? cur.sourceKey, elapsedMs: 0, result: res);
         } else {
           final srcs = resolveInputSources([args.first]);
-          final res = await MiniaudioPlayer.analyzeAudio(srcs.first, metadata: true);
-          printAnalysisText(term, sourceLabel: srcs.first.uri ?? '', elapsedMs: 0, result: res);
+          final res =
+              await MiniaudioPlayer.analyzeAudio(srcs.first, metadata: true);
+          printAnalysisText(term,
+              sourceLabel: srcs.first.uri ?? '', elapsedMs: 0, result: res);
         }
 
       case 'log':
         if (args.isEmpty) {
-          term.writeln('logLevel=${MiniaudioPlayer.globalConfig.logLevel.name}');
+          term.writeln(
+              'logLevel=${MiniaudioPlayer.globalConfig.logLevel.name}');
         } else {
           final level = parseLogLevel(args.first);
           MiniaudioPlayer.config(logLevel: level);
@@ -728,7 +751,8 @@ class _StudioShellSession {
         }
 
       default:
-        term.errWriteln('Unknown command "$cmd". Type "help" for available commands.');
+        term.errWriteln(
+            'Unknown command "$cmd". Type "help" for available commands.');
     }
   }
 
@@ -809,7 +833,8 @@ class _StudioShellSession {
         await player.action.setInputs(const {});
         term.writeln('Mic OFF');
       default:
-        term.errWriteln('Usage: mic <list|on [deviceId] [--monitor] [--ducking] [--vol N]|off>');
+        term.errWriteln(
+            'Usage: mic <list|on [deviceId] [--monitor] [--ducking] [--vol N]|off>');
     }
   }
 
@@ -828,8 +853,12 @@ class _StudioShellSession {
           return;
         }
         final target = args[1];
-        final format = args.length > 2 ? parseAudioFileFormat(args[2]) : AudioFileFormat.wav;
-        final src = args.length > 3 ? parseOutputSource(args[3]) : AudioOutputSource.all;
+        final format = args.length > 2
+            ? parseAudioFileFormat(args[2])
+            : AudioFileFormat.wav;
+        final src = args.length > 3
+            ? parseOutputSource(args[3])
+            : AudioOutputSource.all;
         if (target.toLowerCase() == 'memory') {
           await player.action.startRecordingToBuffer(
             MemoryRecordingBuffer(),
@@ -843,7 +872,8 @@ class _StudioShellSession {
             source: src,
           );
         }
-        term.writeln('Recording started -> $target (${format.shortLabel}, bus=${src.name})');
+        term.writeln(
+            'Recording started -> $target (${format.shortLabel}, bus=${src.name})');
       case 'stop':
         final res = await player.action.stopRecording();
         term.writeln(
@@ -880,29 +910,37 @@ class _StudioShellSession {
           pinned: true,
         );
         await player.action.setEffects(_registeredEffects.values.toList());
-        term.writeln('Registered SFX "$id" (RAM=${formatBytes(player.state.allocatedRamBytes)})');
+        term.writeln(
+            'Registered SFX "$id" (RAM=${formatBytes(player.state.allocatedRamBytes)})');
       case 'play':
         if (args.length < 2) {
           term.errWriteln('Usage: sfx play <id> [volume] [pitch] [balance]');
           return;
         }
         final id = args[1];
-        final vol = args.length > 2 ? parseDoubleArg(args[2], 'volume', min: 0.0) : 1.0;
-        final pitch = args.length > 3 ? parseDoubleArg(args[3], 'pitch', min: 0.1) : 1.0;
-        final bal = args.length > 4 ? parseDoubleArg(args[4], 'balance', min: -1.0, max: 1.0) : 0.0;
+        final vol =
+            args.length > 2 ? parseDoubleArg(args[2], 'volume', min: 0.0) : 1.0;
+        final pitch =
+            args.length > 3 ? parseDoubleArg(args[3], 'pitch', min: 0.1) : 1.0;
+        final bal = args.length > 4
+            ? parseDoubleArg(args[4], 'balance', min: -1.0, max: 1.0)
+            : 0.0;
         final voice = await player.action.playEffect(
           id,
           config: EffectConfig(volume: vol, pitch: pitch, balance: bal),
         );
         _activeVoices['${voice.id}'] = voice;
-        term.writeln('Playing SFX "$id" -> $voice active=${player.state.activeVoicesCount}');
+        term.writeln(
+            'Playing SFX "$id" -> $voice active=${player.state.activeVoicesCount}');
       case 'orbit':
         if (args.length < 2) {
           term.errWriteln('Usage: sfx orbit <id> [seconds]');
           return;
         }
         final id = args[1];
-        final secs = args.length > 2 ? parseDoubleArg(args[2], 'seconds', min: 0.2, max: 30.0) : 3.0;
+        final secs = args.length > 2
+            ? parseDoubleArg(args[2], 'seconds', min: 0.2, max: 30.0)
+            : 3.0;
         final voice = await player.action.playEffect(
           id,
           config: const EffectConfig(
@@ -972,7 +1010,8 @@ Commands:
       case 'no':
         return false;
       default:
-        throw FormatException('Invalid boolean "$raw". Expected on/off or true/false.');
+        throw FormatException(
+            'Invalid boolean "$raw". Expected on/off or true/false.');
     }
   }
 }

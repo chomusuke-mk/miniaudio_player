@@ -57,7 +57,9 @@ class QueueTrackTile extends StatelessWidget {
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(6),
           side: BorderSide(
-            color: isPlaying ? StudioColors.accentCyan : StudioColors.cardBorder,
+            color: isPlaying
+                ? StudioColors.accentCyan
+                : StudioColors.cardBorder,
             width: isPlaying ? 1.2 : 0.8,
           ),
         ),
@@ -78,10 +80,7 @@ class QueueTrackTile extends StatelessWidget {
                   child: const MouseRegion(
                     cursor: SystemMouseCursors.grab,
                     child: Padding(
-                      padding: EdgeInsets.symmetric(
-                        horizontal: 2,
-                        vertical: 4,
-                      ),
+                      padding: EdgeInsets.symmetric(horizontal: 2, vertical: 4),
                       child: Icon(
                         Icons.drag_indicator,
                         size: 16,
@@ -163,10 +162,7 @@ class QueueTrackTile extends StatelessWidget {
                     label: 'ID #$sourceId',
                     color: StudioColors.accentPurple,
                   ),
-                StudioBadge(
-                  label: track.resourceBadge,
-                  color: track.iconColor,
-                ),
+                StudioBadge(label: track.resourceBadge, color: track.iconColor),
               ],
             ),
             onTap: onTap,
@@ -178,11 +174,7 @@ class QueueTrackTile extends StatelessWidget {
 }
 
 /// Preview rendering playing and queued [QueueTrackTile] variants.
-@StudioPreview(
-  name: 'Queue Track Tiles',
-  group: 'Queue',
-  size: Size(520, 150),
-)
+@StudioPreview(name: 'Queue Track Tiles', group: 'Queue', size: Size(520, 150))
 Widget queueTrackTilePreview() {
   return Column(
     mainAxisSize: MainAxisSize.min,

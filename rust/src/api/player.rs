@@ -792,6 +792,7 @@ impl RustMiniaudioPlayer {
                     } else {
                         map_log!(5, "[WATCHER] Periodic poll tick");
                     }
+                    watcher_hw.process_standby_requests();
 
                     let t_scan = Instant::now();
                     let Ok((out_devs, in_devs)) = Self::get_all_devices_sync() else {
@@ -1429,6 +1430,8 @@ impl RustMiniaudioPlayer {
             seek_ms,
             client_seq
         );
+        let _act = self.hw.begin_output_activity();
+        let _ = self.hw.ensure_outputs_awake();
         let include_meta = self.metadata_enabled.load(Ordering::Relaxed);
         if let Err(e) = self
             .coordinator
@@ -1741,6 +1744,13 @@ impl RustMiniaudioPlayer {
             crossfade_duration_ms,
             client_seq
         );
+        let _act = if self.engine.snapshots().playback_state() == PlaybackState::Playing {
+            let guard = self.hw.begin_output_activity();
+            let _ = self.hw.ensure_outputs_awake();
+            Some(guard)
+        } else {
+            None
+        };
         let include_meta = self.metadata_enabled.load(Ordering::Relaxed);
         if let Err(e) = self
             .coordinator
@@ -1759,6 +1769,13 @@ impl RustMiniaudioPlayer {
     /// Returns an error string if rewinding or switching to the previous track fails.
     pub fn previous(&self, client_seq: Option<u64>) -> Result<(), String> {
         map_log!(4, "[API:PLAY] previous(seq={:?})", client_seq);
+        let _act = if self.engine.snapshots().playback_state() == PlaybackState::Playing {
+            let guard = self.hw.begin_output_activity();
+            let _ = self.hw.ensure_outputs_awake();
+            Some(guard)
+        } else {
+            None
+        };
         let include_meta = self.metadata_enabled.load(Ordering::Relaxed);
         if let Err(e) = self.coordinator.previous_with_seq(include_meta, client_seq) {
             map_log!(1, "[API:PLAY] previous() failed: {}", e);
@@ -2409,6 +2426,8 @@ impl RustMiniaudioPlayer {
         id: String,
         config: RustEffectConfig,
     ) -> Result<u32, String> {
+        let _act = self.hw.begin_output_activity();
+        let _ = self.hw.ensure_outputs_awake();
         let core_config = EffectConfig::from(config);
         let fx = self.engine.effects();
         let (voice_id, ram_changed) = match fx.play_effect(&id, core_config) {
@@ -2724,6 +2743,17 @@ impl RustMiniaudioPlayer {
                 return Err(e);
             }
         };
+        let needs_live_output = current.iter().any(|i| i.config.monitor_direct)
+            || self
+                .engine
+                .snapshots()
+                .outputs()
+                .iter()
+                .any(|o| AudioOutputSource::from(o.source) == AudioOutputSource::VoiceOnly);
+        if needs_live_output && !current.is_empty() {
+            let _act = self.hw.begin_output_activity();
+            let _ = self.hw.ensure_outputs_awake();
+        }
         map_log!(
             3,
             "[NATIVE:SET_INPUTS:DONE] set_inputs() finished in {}ms. Emitting event...",
@@ -2748,6 +2778,17 @@ impl RustMiniaudioPlayer {
                 return Err(e);
             }
         };
+        let needs_live_output = current.iter().any(|i| i.config.monitor_direct)
+            || self
+                .engine
+                .snapshots()
+                .outputs()
+                .iter()
+                .any(|o| AudioOutputSource::from(o.source) == AudioOutputSource::VoiceOnly);
+        if needs_live_output {
+            let _act = self.hw.begin_output_activity();
+            let _ = self.hw.ensure_outputs_awake();
+        }
         map_log!(
             3,
             "[API:INPUTS] add_input(device_id='{}') -> total={}",
@@ -2810,6 +2851,17 @@ impl RustMiniaudioPlayer {
                 return Err(e);
             }
         };
+        let needs_live_output = current.iter().any(|i| i.config.monitor_direct)
+            || self
+                .engine
+                .snapshots()
+                .outputs()
+                .iter()
+                .any(|o| AudioOutputSource::from(o.source) == AudioOutputSource::VoiceOnly);
+        if needs_live_output {
+            let _act = self.hw.begin_output_activity();
+            let _ = self.hw.ensure_outputs_awake();
+        }
         map_log!(4, "[API:INPUTS] configure_input(device_id='{}') updated", device_id);
         self.emit_event(RustPlayerEvent::Inputs(current));
         Ok(())

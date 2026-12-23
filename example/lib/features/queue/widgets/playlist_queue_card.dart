@@ -100,8 +100,7 @@ class PlaylistQueueCard extends StatelessWidget {
         return StudioCard(
           icon: Icons.queue_music,
           title: 'DYNAMIC PLAYLIST QUEUE & TRANSITIONS',
-          subtitle:
-              'Dual-Deck Queue Management • Equal Power / Linear Micro-Crossfade',
+          subtitle: 'Dual-Deck Queue Management • Equal Power / Linear Micro-Crossfade',
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -137,8 +136,7 @@ class PlaylistQueueCard extends StatelessWidget {
                     ),
                     CompactSliderControl(
                       icon: Icons.touch_app,
-                      label:
-                          'Manual: ${xfade.manualDuration.inMilliseconds}ms',
+                      label: 'Manual: ${xfade.manualDuration.inMilliseconds}ms',
                       value: xfade.manualDuration.inMilliseconds.toDouble(),
                       defaultValue: 100.0,
                       min: 0.0,
@@ -222,9 +220,8 @@ class PlaylistQueueCard extends StatelessWidget {
                             controller.engine.state.currentIndex;
 
                         return Theme(
-                          data: Theme.of(
-                            context,
-                          ).copyWith(canvasColor: const Color(0xFF10162A)),
+                          data: Theme.of(context)
+                              .copyWith(canvasColor: const Color(0xFF10162A)),
                           child: ReorderableListView.builder(
                             buildDefaultDragHandles: false,
                             padding: const EdgeInsets.symmetric(vertical: 4),

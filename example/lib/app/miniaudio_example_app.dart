@@ -69,10 +69,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   /// Synchronizes cached or analyzed waveform bars for [track] onto
   /// [_playerController].
-  void _syncWaveformForTrack(
-    AudioTrack track, {
-    bool selectInAnalyzer = true,
-  }) {
+  void _syncWaveformForTrack(AudioTrack track, {bool selectInAnalyzer = true}) {
     if (selectInAnalyzer) {
       _analyzerController.selectTrack(track);
     }

@@ -146,8 +146,7 @@ class DspEffectsCard extends StatelessWidget {
     return StudioCard(
       icon: Icons.tune,
       title: 'DYNAMIC DSP & SPATIAL MASTERING',
-      subtitle:
-          'True-Peak Limiter • Silence Skipper • BS2B Crossfeed • Stereo Widener • Spatial Panner • Freeverb Reverb • Preamp • ReplayGain',
+      subtitle: 'True-Peak Limiter • Silence Skipper • BS2B Crossfeed • Stereo Widener • Spatial Panner • Freeverb Reverb • Preamp • ReplayGain',
       trailing: const StudioBadge(
         label: 'Mastering Chain',
         color: StudioColors.accentCyan,
