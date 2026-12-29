@@ -239,6 +239,9 @@ impl MiniaudioPlayer {
         } else {
             None
         };
+        #[cfg(not(target_arch = "wasm32"))]
+        self.input_manager
+            .set_output_burst_hint_frames(self.output_manager.live_output_burst_hint_frames());
         self.input_manager.process_with_external_duck(
             &mut self.super_flow[..sample_count],
             &mut self.scratch_voice[..sample_count],
@@ -275,26 +278,32 @@ impl MiniaudioPlayer {
         // 9. Master True-Peak Brickwall Limiter & Soft-Knee Saturation Headroom on super_flow
         self.master_limiter.process_frames(&mut self.super_flow[..sample_count]);
 
-        // 9.5 Track whether any rendered output bus carried audible signal for idle standby gating.
+        // 9.5 Track whether any rendered bus routed to a configured output carried audible signal
+        // for idle standby gating (ignoring unrouted VoiceOnly capture so mic recording alone does
+        // not wake idle Android AAudio output streams).
         self.last_render_had_signal = if self.output_manager.outputs.is_empty() {
             false
         } else {
             const SIGNAL_EPS: f32 = 1e-5;
-            self.super_flow[..sample_count].iter().any(|&s| s.abs() > SIGNAL_EPS)
-                || self.scratch_music[..sample_count].iter().any(|&s| s.abs() > SIGNAL_EPS)
-                || self.scratch_voice[..sample_count].iter().any(|&s| s.abs() > SIGNAL_EPS)
-                || self
-                    .music_manager
-                    .active_deck_buffer()
-                    .iter()
-                    .take(sample_count)
-                    .any(|&s| s.abs() > SIGNAL_EPS)
-                || self
-                    .music_manager
-                    .standby_buffer()
-                    .iter()
-                    .take(sample_count)
-                    .any(|&s| s.abs() > SIGNAL_EPS)
+            let has_signal =
+                |buf: &[f32]| buf.iter().take(sample_count).any(|&s| s.abs() > SIGNAL_EPS);
+            self.output_manager.outputs.iter().any(|out| {
+                match crate::api::types::AudioOutputSource::from(out.source) {
+                    crate::api::types::AudioOutputSource::All => has_signal(&self.super_flow),
+                    crate::api::types::AudioOutputSource::MusicMix => {
+                        has_signal(&self.scratch_music)
+                    }
+                    crate::api::types::AudioOutputSource::ActiveTrack => {
+                        has_signal(self.music_manager.active_deck_buffer())
+                    }
+                    crate::api::types::AudioOutputSource::StandbyTrack => {
+                        has_signal(self.music_manager.standby_buffer())
+                    }
+                    crate::api::types::AudioOutputSource::VoiceOnly => {
+                        has_signal(&self.scratch_voice)
+                    }
+                }
+            })
         };
 
         // 10. Symmetrical Output Dispatch to all active sinks:

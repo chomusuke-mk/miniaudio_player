@@ -896,9 +896,21 @@ uint32_t map_device_get_callback_period_hint_frames(const map_device_context_t *
     {
         return 0;
     }
-    uint32_t internal_period = (uint32_t)ctx->device.playback.internalPeriodSizeInFrames;
-    uint32_t internal_periods = (uint32_t)ctx->device.playback.internalPeriods;
-    uint32_t internal_sr = (uint32_t)ctx->device.playback.internalSampleRate;
+    uint32_t internal_period = 0;
+    uint32_t internal_periods = 0;
+    uint32_t internal_sr = 0;
+    if (ctx->device.type == ma_device_type_capture)
+    {
+        internal_period = (uint32_t)ctx->device.capture.internalPeriodSizeInFrames;
+        internal_periods = (uint32_t)ctx->device.capture.internalPeriods;
+        internal_sr = (uint32_t)ctx->device.capture.internalSampleRate;
+    }
+    else
+    {
+        internal_period = (uint32_t)ctx->device.playback.internalPeriodSizeInFrames;
+        internal_periods = (uint32_t)ctx->device.playback.internalPeriods;
+        internal_sr = (uint32_t)ctx->device.playback.internalSampleRate;
+    }
     uint32_t client_sr = (uint32_t)ctx->device.sampleRate;
     if (internal_period == 0)
     {
@@ -1096,7 +1108,15 @@ map_device_context_t *map_capture_device_create(
     dev_cfg.capture.format = ma_format_f32;
     dev_cfg.capture.channels = ctx->channels;
     dev_cfg.sampleRate = ctx->sample_rate;
-    dev_cfg.periodSizeInFrames = period_size_in_frames;
+    uint32_t effective_period = period_size_in_frames;
+    /* Let PulseAudio/PipeWire use miniaudio's 25 ms glitch-avoidance default instead of < 20 ms fragments. */
+    if (ctx->context.backend == ma_backend_pulseaudio &&
+        effective_period > 0 &&
+        effective_period < (ctx->sample_rate / 50))
+    {
+        effective_period = 0;
+    }
+    dev_cfg.periodSizeInFrames = effective_period;
 #if defined(_WIN32)
     /* Let HardwareDeviceSupervisor + map_os_device_watcher own hot-swap routing off the COM
      * callback thread: avoids miniaudio's in-callback IAudioClient leak, multi-role stutter,
@@ -1127,8 +1147,15 @@ map_device_context_t *map_capture_device_create(
             *out_result = -4; /* ENGINE_INIT */
         return NULL;
     }
-    MAP_LOG_INFO("[C_BRIDGE:CAPTURE_CREATE:DONE] ma_device_init succeeded (backend=%d, name='%s')",
-                 (int)ctx->context.backend, ctx->device.capture.name);
+    MAP_LOG_INFO("[C_BRIDGE:CAPTURE_CREATE:DONE] ma_device_init succeeded (backend=%d, name='%s', sr=%u->%u, ch=%u->%u, period=%u, periods=%u)",
+                 (int)ctx->context.backend,
+                 ctx->device.capture.name,
+                 (unsigned int)ctx->device.sampleRate,
+                 (unsigned int)ctx->device.capture.internalSampleRate,
+                 (unsigned int)ctx->device.capture.channels,
+                 (unsigned int)ctx->device.capture.internalChannels,
+                 (unsigned int)ctx->device.capture.internalPeriodSizeInFrames,
+                 (unsigned int)ctx->device.capture.internalPeriods);
     ctx->is_device_init = MA_TRUE;
     ctx->sample_rate = ctx->device.sampleRate;
     ctx->channels = ctx->device.capture.channels;

@@ -116,7 +116,7 @@ extern "C"
     void map_os_device_watcher_destroy(map_os_device_watcher_t *watcher);
 
     /**
-     * Returns an estimated OS playback callback period size in client-rate frames,
+     * Returns an estimated OS playback or capture callback period size in client-rate frames,
      * or 0 if unavailable or uninitialized.
      */
     uint32_t map_device_get_callback_period_hint_frames(const map_device_context_t *ctx);

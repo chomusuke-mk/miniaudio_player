@@ -410,6 +410,7 @@ fn test_manual_ducker_toggle_and_timed_auto_release() {
         consumer: cons,
         ducker: mic_ducker,
         scratch_buffer: vec![0.0; 960],
+        jitter: Default::default(),
     });
 
     // External manual envelope asks for -6 dB (~0.501), mic asks for -14 dB (~0.20).

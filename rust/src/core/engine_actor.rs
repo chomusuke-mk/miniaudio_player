@@ -1550,6 +1550,9 @@ impl EngineActorHandle {
                             {
                                 let target_cushion =
                                     crate::bridge::ffi::wasm_web_audio_target_cushion_frames();
+                                player.input_manager.set_output_burst_hint_frames(
+                                    (web_chunk_frames * 4).min(target_cushion as usize),
+                                );
                                 crate::bridge::ffi::wasm_pump_web_audio_ring(true);
                                 let mut rendered_any = false;
                                 let mut burst = 0usize;
@@ -1597,6 +1600,7 @@ impl EngineActorHandle {
                                     Duration::from_millis(wait_ms)
                                 }
                             } else {
+                                player.input_manager.set_output_burst_hint_frames(0);
                                 if now >= next_tick {
                                     crate::bridge::ffi::wasm_pump_web_capture_rings();
                                     player.render_pcm(period_frames);

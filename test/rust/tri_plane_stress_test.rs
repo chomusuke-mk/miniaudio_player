@@ -501,6 +501,7 @@ fn scenario_3_capture_1_5s_stall_live_edge_recovery() {
         consumer,
         ducker: AutoDucker::new(sample_rate),
         scratch_buffer: vec![0.0f32; period_frames * 2],
+        jitter: Default::default(),
     });
 
     // Resume clock for just 2 ticks -> must snap back to <= 3 periods live edge (< 35ms).

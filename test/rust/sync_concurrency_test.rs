@@ -211,6 +211,10 @@ fn test_capture_receiver_transfers_frames_lock_free() {
         is_active,
         channels: 1,
         device_trigger: None,
+        frames_produced: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+        max_callback_frames: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+        overrun_events: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+        reroute_epoch: Arc::new(std::sync::atomic::AtomicU64::new(0)),
     };
 
     let input_samples = [0.1f32, 0.2f32, 0.3f32, 0.4f32];
@@ -964,6 +968,10 @@ fn test_output_and_capture_notif_trampolines_wake_device_trigger() {
         is_active: Arc::new(AtomicBool::new(true)),
         channels: 1,
         device_trigger: Some(trigger.clone()),
+        frames_produced: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+        max_callback_frames: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+        overrun_events: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+        reroute_epoch: Arc::new(std::sync::atomic::AtomicU64::new(0)),
     };
     let cap_ptr = (&mut cap_receiver as *mut CaptureReceiver).cast::<std::os::raw::c_void>();
 

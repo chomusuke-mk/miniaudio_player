@@ -5,7 +5,7 @@
 
 use std::ffi::CStr;
 use std::os::raw::c_void;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 
 use crate::bridge::ffi::{
@@ -26,6 +26,14 @@ pub struct CaptureReceiver {
     pub channels: usize,
     /// Optional condition-variable trigger notified on capture disconnect or route notifications.
     pub device_trigger: Option<Arc<(Mutex<bool>, Condvar)>>,
+    /// Monotonic counter of PCM frames delivered by OS capture callbacks.
+    pub frames_produced: Arc<AtomicU64>,
+    /// Maximum single-callback `frame_count` observed since device start or last hardware reroute.
+    pub max_callback_frames: Arc<AtomicU64>,
+    /// Cumulative number of frame-aligned ring buffer overrun drops observed at capture callbacks.
+    pub overrun_events: Arc<AtomicU64>,
+    /// Monotonic epoch incremented on hardware route changes (`notif == 2`) so stale burst sizing resets.
+    pub reroute_epoch: Arc<AtomicU64>,
 }
 
 unsafe impl Send for CaptureReceiver {}
@@ -60,6 +68,10 @@ pub unsafe extern "C" fn capture_receiver_notif_trampoline(ptr: *mut c_void, not
     }
     let r = &mut *(ptr as *mut CaptureReceiver);
     if notif == 1 || notif == 2 {
+        if notif == 2 {
+            r.max_callback_frames.store(0, Ordering::Relaxed);
+            r.reroute_epoch.fetch_add(1, Ordering::Release);
+        }
         if let Some(ref trig) = r.device_trigger {
             let (lock, cvar) = &**trig;
             if let Ok(mut flag) = lock.lock() {
@@ -78,8 +90,24 @@ impl CaptureReceiver {
             return;
         }
 
+        let ch = self.channels.max(1);
+        let in_frames = in_slice.len() / ch;
+        if in_frames == 0 {
+            return;
+        }
+        let aligned_in = in_frames * ch;
+        self.frames_produced
+            .fetch_add(in_frames as u64, Ordering::Relaxed);
+        self.max_callback_frames
+            .fetch_max(in_frames as u64, Ordering::Relaxed);
+
         let slots = self.producer.slots();
-        let to_write = slots.min(in_slice.len());
+        let to_write = (slots.min(aligned_in) / ch) * ch;
+        if to_write < aligned_in {
+            let dropped_frames = ((aligned_in - to_write) / ch) as u64;
+            self.overrun_events
+                .fetch_add(dropped_frames, Ordering::Relaxed);
+        }
         if to_write > 0 {
             if let Ok(mut chunk) = self.producer.write_chunk(to_write) {
                 let (s1, s2) = chunk.as_mut_slices();
@@ -106,6 +134,18 @@ pub struct DeviceCaptureNode {
     pub sample_rate: u32,
     /// Audio channel count.
     pub channels: u32,
+    /// Allocated capacity of the lock-free capture SPSC ring buffer in interleaved samples.
+    pub buffer_capacity_samples: usize,
+    /// Initial OS-negotiated capture callback period hint in client-rate frames (`0` if unavailable).
+    pub initial_period_hint_frames: usize,
+    /// Monotonic counter of PCM frames delivered by OS capture callbacks.
+    pub frames_produced: Arc<AtomicU64>,
+    /// Maximum single-callback `frame_count` observed since device start or last hardware reroute.
+    pub max_callback_frames: Arc<AtomicU64>,
+    /// Cumulative number of frame-aligned ring buffer overrun drops observed at capture callbacks.
+    pub overrun_events: Arc<AtomicU64>,
+    /// Monotonic epoch incremented on hardware route changes (`notif == 2`) so stale burst sizing resets.
+    pub reroute_epoch: Arc<AtomicU64>,
 }
 
 unsafe impl Send for DeviceCaptureNode {}
@@ -183,8 +223,13 @@ impl DeviceCaptureNode {
             period
         );
 
-        let (producer, consumer) = rtrb::RingBuffer::new(65536);
+        let buffer_capacity_samples = ((sr as usize) * (ch as usize) * 2).max(65536);
+        let (producer, consumer) = rtrb::RingBuffer::new(buffer_capacity_samples);
         let is_active = Arc::new(AtomicBool::new(false));
+        let frames_produced = Arc::new(AtomicU64::new(0));
+        let max_callback_frames = Arc::new(AtomicU64::new(0));
+        let overrun_events = Arc::new(AtomicU64::new(0));
+        let reroute_epoch = Arc::new(AtomicU64::new(0));
 
         let receiver = CaptureReceiver {
             header: PcmCaptureHeader {
@@ -195,6 +240,10 @@ impl DeviceCaptureNode {
             is_active: is_active.clone(),
             channels: ch as usize,
             device_trigger,
+            frames_produced: frames_produced.clone(),
+            max_callback_frames: max_callback_frames.clone(),
+            overrun_events: overrun_events.clone(),
+            reroute_epoch: reroute_epoch.clone(),
         };
 
         let receiver_ptr = Box::into_raw(Box::new(receiver));
@@ -230,13 +279,25 @@ impl DeviceCaptureNode {
             return Err(dev_res);
         }
 
+        #[cfg(target_arch = "wasm32")]
+        let initial_period_hint_frames = 0usize;
+        #[cfg(not(target_arch = "wasm32"))]
+        let initial_period_hint_frames = {
+            let hw_hint =
+                unsafe { crate::bridge::ffi::map_device_get_callback_period_hint_frames(device_ctx) }
+                    as usize;
+            hw_hint.min((sr as usize * 150) / 1000)
+        };
+
         crate::map_log!(
             3,
-            "[CAPTURE] Created capture device '{}' (sr={}, ch={}, period={})",
+            "[CAPTURE] Created capture device '{}' (sr={}, ch={}, period={}, period_hint={}, ring_samples={})",
             dev_label,
             sr,
             ch,
-            period
+            period,
+            initial_period_hint_frames,
+            buffer_capacity_samples
         );
 
         let node = Box::new(Self {
@@ -245,6 +306,12 @@ impl DeviceCaptureNode {
             is_active,
             sample_rate: sr,
             channels: ch,
+            buffer_capacity_samples,
+            initial_period_hint_frames,
+            frames_produced,
+            max_callback_frames,
+            overrun_events,
+            reroute_epoch,
         });
 
         Ok((node, consumer))

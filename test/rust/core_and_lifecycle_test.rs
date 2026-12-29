@@ -417,6 +417,7 @@ fn test_music_only_is_not_ducked_by_microphone_and_multi_mic_does_not_cascade() 
             consumer,
             ducker,
             scratch_buffer: vec![0.0f32; 1024],
+            jitter: Default::default(),
         });
     }
 
@@ -679,6 +680,7 @@ fn test_direct_monitoring_visualizer_and_all_mix_without_music() {
         consumer: consumer_1,
         ducker: ducker_1,
         scratch_buffer: vec![0.0f32; 1024],
+        jitter: Default::default(),
     });
 
     assert!(!player.input_manager.active_inputs.iter().any(|n| n.config.monitor_direct));
@@ -725,6 +727,7 @@ fn test_direct_monitoring_visualizer_and_all_mix_without_music() {
         consumer: consumer_2,
         ducker: ducker_2,
         scratch_buffer: vec![0.0f32; 1024],
+        jitter: Default::default(),
     });
 
     assert!(player.input_manager.active_inputs.iter().any(|n| n.config.monitor_direct));
@@ -3038,10 +3041,17 @@ fn test_output_standby_initial_watcher_and_activity_guard() {
                 is_active: Arc::new(AtomicBool::new(true)),
                 sample_rate: 48000,
                 channels: 1,
+                buffer_capacity_samples: 1024,
+                initial_period_hint_frames: 0,
+                frames_produced: Arc::new(AtomicU64::new(0)),
+                max_callback_frames: Arc::new(AtomicU64::new(0)),
+                overrun_events: Arc::new(AtomicU64::new(0)),
+                reroute_epoch: Arc::new(AtomicU64::new(0)),
             }),
             consumer,
             ducker: AutoDucker::new(48000),
             scratch_buffer: vec![0.0; 1024],
+            jitter: Default::default(),
         }
     };
 
@@ -3253,6 +3263,423 @@ fn test_output_standby_initial_watcher_and_activity_guard() {
     coord.shutdown();
     engine.shutdown();
 }
+
+#[test]
+fn test_capture_jitter_android_linux_output_burst_web_and_drift() {
+    use std::f32::consts::TAU;
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use std::sync::Arc;
+    use miniaudio_player::api::types::RustAudioInputConfig;
+    use miniaudio_player::core::capture::DeviceCaptureNode;
+    use miniaudio_player::core::input_manager::{
+        adaptive_capture_window_frames, ActiveInputNode, CaptureJitterState, InputManager,
+    };
+    use miniaudio_player::dsp::ducking::AutoDucker;
+
+    let make_live_node = |sr: u32, ch: usize, initial_hint: usize| {
+        let cap_samples = (sr as usize * ch * 2).max(65536);
+        let (prod, cons) = rtrb::RingBuffer::new(cap_samples);
+        let frames_produced = Arc::new(AtomicU64::new(0));
+        let max_callback_frames = Arc::new(AtomicU64::new(0));
+        let overrun_events = Arc::new(AtomicU64::new(0));
+        let reroute_epoch = Arc::new(AtomicU64::new(0));
+        let node = ActiveInputNode {
+            device_id: "AUTO".to_string(),
+            resolved_id: "live_mic".to_string(),
+            config: RustAudioInputConfig {
+                volume: 1.0,
+                monitor_direct: false,
+                monitor_volume: 1.0,
+                ducking: None,
+            },
+            capture_node: Box::new(DeviceCaptureNode {
+                device_ctx: std::ptr::null_mut(),
+                receiver_ptr: std::ptr::null_mut(),
+                is_active: Arc::new(AtomicBool::new(true)),
+                sample_rate: sr,
+                channels: ch as u32,
+                buffer_capacity_samples: cap_samples,
+                initial_period_hint_frames: initial_hint,
+                frames_produced: frames_produced.clone(),
+                max_callback_frames: max_callback_frames.clone(),
+                overrun_events: overrun_events.clone(),
+                reroute_epoch: reroute_epoch.clone(),
+            }),
+            consumer: cons,
+            ducker: AutoDucker::new(sr),
+            scratch_buffer: vec![0.0; 8192],
+            jitter: CaptureJitterState::for_live_capture(initial_hint),
+        };
+        (node, prod, frames_produced, max_callback_frames, overrun_events)
+    };
+
+    let push_sine_burst = |prod: &mut rtrb::Producer<f32>,
+                           produced: &AtomicU64,
+                           max_cb: &AtomicU64,
+                           phase: &mut usize,
+                           frames: usize,
+                           sr: f32,
+                           freq_hz: f32| {
+        for _ in 0..frames {
+            let s = 0.5 * (TAU * freq_hz * (*phase as f32) / sr).sin();
+            *phase = phase.wrapping_add(1);
+            let _ = prod.push(s);
+        }
+        produced.fetch_add(frames as u64, Ordering::Relaxed);
+        max_cb.fetch_max(frames as u64, Ordering::Relaxed);
+    };
+
+    // 1. Android AAudio large capture bursts (3536 frames / ~73.7 ms) with 512-frame engine chunks.
+    {
+        let sr = 48_000u32;
+        let chunk = 512usize;
+        let mut mgr = InputManager::new(sr, 2);
+        let (node, mut prod, produced, max_cb, _) = make_live_node(sr, 1, 1768);
+        mgr.active_inputs.push(node);
+
+        let mut music = vec![0.0f32; chunk * 2];
+        let mut voice = vec![0.0f32; chunk * 2];
+        let mut phase = 0usize;
+        let mut produced_debt = 0usize;
+        let mut active_seen = false;
+        let mut zero_ticks_after_prime = 0usize;
+
+        let total_frames = sr as usize * 2;
+        let mut rendered = 0usize;
+        while rendered < total_frames {
+            produced_debt += chunk;
+            while produced_debt >= 3536 {
+                push_sine_burst(&mut prod, &produced, &max_cb, &mut phase, 3536, sr as f32, 300.0);
+                produced_debt -= 3536;
+            }
+            mgr.process(&mut music, &mut voice);
+            let energy: f32 = voice.iter().map(|s| s.abs()).sum();
+            if energy > 1.0 {
+                active_seen = true;
+            } else if active_seen {
+                zero_ticks_after_prime += 1;
+            }
+            rendered += chunk;
+        }
+        let j = &mgr.active_inputs[0].jitter;
+        assert!(active_seen, "AAudio burst capture must emit voice after priming");
+        assert_eq!(zero_ticks_after_prime, 0, "AAudio burst capture must have zero silent dropout ticks");
+        assert_eq!(j.underrun_events, 0, "AAudio burst capture must have 0 underruns after priming");
+        assert_eq!(j.trim_events, 0, "AAudio burst capture must have 0 trims under steady bursts");
+    }
+
+    // 2. Linux USB/BT bursty capture (2048 frames +/- scheduling jitter) with PipeWire 1024 quantum.
+    {
+        let sr = 48_000u32;
+        let chunk = 512usize;
+        let mut mgr = InputManager::new(sr, 2);
+        let (node, mut prod, produced, max_cb, _) = make_live_node(sr, 1, 1024);
+        mgr.active_inputs.push(node);
+
+        let mut music = vec![0.0f32; chunk * 2];
+        let mut voice = vec![0.0f32; chunk * 2];
+        let mut phase = 0usize;
+        let mut produced_debt = 0usize;
+        let burst_pattern = [2048usize, 1024, 2560, 1536, 2048, 2048];
+        let mut pattern_idx = 0usize;
+        let mut active_seen = false;
+        let mut zero_ticks_after_prime = 0usize;
+
+        for _ in 0..200 {
+            produced_debt += chunk;
+            let next_burst = burst_pattern[pattern_idx % burst_pattern.len()];
+            if produced_debt >= next_burst {
+                push_sine_burst(
+                    &mut prod,
+                    &produced,
+                    &max_cb,
+                    &mut phase,
+                    next_burst,
+                    sr as f32,
+                    260.0,
+                );
+                produced_debt -= next_burst;
+                pattern_idx += 1;
+            }
+            mgr.process(&mut music, &mut voice);
+            let energy: f32 = voice.iter().map(|s| s.abs()).sum();
+            if energy > 1.0 {
+                active_seen = true;
+            } else if active_seen {
+                zero_ticks_after_prime += 1;
+            }
+        }
+        let j = &mgr.active_inputs[0].jitter;
+        assert!(active_seen, "USB/BT jitter capture must emit voice after priming");
+        assert_eq!(zero_ticks_after_prime, 0, "USB/BT jitter capture must have zero silent dropout ticks");
+        assert_eq!(j.underrun_events, 0, "USB/BT jitter capture must have 0 underruns");
+        assert_eq!(j.trim_events, 0, "USB/BT jitter capture must have 0 trims");
+    }
+
+    // 3. Output-paced refill bursts (7 x 512 = 3584 frames pulled back-to-back every ~75 ms) with 480-frame mic.
+    {
+        let sr = 48_000u32;
+        let chunk = 512usize;
+        let mut mgr = InputManager::new(sr, 2);
+        mgr.set_output_burst_hint_frames(3536);
+        let (node, mut prod, produced, max_cb, _) = make_live_node(sr, 1, 480);
+        mgr.active_inputs.push(node);
+
+        let mut music = vec![0.0f32; chunk * 2];
+        let mut voice = vec![0.0f32; chunk * 2];
+        let mut phase = 0usize;
+        let mut mic_debt = 0usize;
+        let mut active_seen = false;
+        let mut zero_ticks_after_prime = 0usize;
+
+        for _ in 0..30 {
+            mic_debt += 7 * chunk;
+            while mic_debt >= 480 {
+                push_sine_burst(&mut prod, &produced, &max_cb, &mut phase, 480, sr as f32, 330.0);
+                mic_debt -= 480;
+            }
+            for _ in 0..7 {
+                mgr.process(&mut music, &mut voice);
+                let energy: f32 = voice.iter().map(|s| s.abs()).sum();
+                if energy > 1.0 {
+                    active_seen = true;
+                } else if active_seen {
+                    zero_ticks_after_prime += 1;
+                }
+            }
+        }
+        let j = &mgr.active_inputs[0].jitter;
+        assert!(active_seen, "Output-paced refill burst capture must emit voice after priming");
+        assert_eq!(zero_ticks_after_prime, 0, "Output-paced burst capture must have zero silent gaps");
+        assert_eq!(j.underrun_events, 0, "Output-paced burst capture must have 0 underruns");
+        assert_eq!(j.trim_events, 0, "Output-paced burst capture must have 0 trims");
+    }
+
+    // 4. Web ScriptProcessorNode (1024-frame capture callbacks with 256-frame engine chunks).
+    {
+        let sr = 48_000u32;
+        let chunk = 256usize;
+        let mut mgr = InputManager::new(sr, 2);
+        mgr.set_output_burst_hint_frames(1024);
+        let (node, mut prod, produced, max_cb, _) = make_live_node(sr, 1, 0);
+        mgr.active_inputs.push(node);
+
+        let mut music = vec![0.0f32; chunk * 2];
+        let mut voice = vec![0.0f32; chunk * 2];
+        let mut phase = 0usize;
+        let mut active_seen = false;
+        let mut zero_ticks_after_prime = 0usize;
+
+        for tick in 0..240usize {
+            if tick % 4 == 0 {
+                push_sine_burst(&mut prod, &produced, &max_cb, &mut phase, 1024, sr as f32, 440.0);
+            }
+            mgr.process(&mut music, &mut voice);
+            let energy: f32 = voice.iter().map(|s| s.abs()).sum();
+            if energy > 1.0 {
+                active_seen = true;
+            } else if active_seen {
+                zero_ticks_after_prime += 1;
+            }
+        }
+        let j = &mgr.active_inputs[0].jitter;
+        assert!(active_seen, "Web ScriptProcessorNode capture must emit voice after priming");
+        assert_eq!(zero_ticks_after_prime, 0, "Web ScriptProcessorNode capture must have zero silent gaps");
+        assert_eq!(j.underrun_events, 0, "Web ScriptProcessorNode capture must have 0 underruns");
+        assert_eq!(j.trim_events, 0, "Web ScriptProcessorNode capture must have 0 trims");
+    }
+
+    // 5. Clock drift (+500 ppm fast mic): bounded latency, click-free crossfade trims, 0 post-trim underruns.
+    {
+        let sr = 48_000u32;
+        let chunk = 512usize;
+        let mut mgr = InputManager::new(sr, 2);
+        let (node, mut prod, produced, max_cb, _) = make_live_node(sr, 1, 1024);
+        mgr.active_inputs.push(node);
+
+        let mut music = vec![0.0f32; chunk * 2];
+        let mut voice = vec![0.0f32; chunk * 2];
+        let mut phase = 0usize;
+        let mut drift_acc = 0.0f64;
+        let mut prev_sample = 0.0f32;
+        let mut active_seen = false;
+        let mut max_step = 0.0f32;
+        let (target_cushion, max_jitter) =
+            adaptive_capture_window_frames(sr, chunk, 1024, 0, 0, sr as usize * 2);
+
+        for _ in 0..11_000 {
+            drift_acc += chunk as f64 * 0.0005; // +500 ppm fast capture ADC
+            let extra = drift_acc.floor() as usize;
+            drift_acc -= extra as f64;
+            push_sine_burst(
+                &mut prod,
+                &produced,
+                &max_cb,
+                &mut phase,
+                chunk + extra,
+                sr as f32,
+                220.0,
+            );
+            mgr.process(&mut music, &mut voice);
+            let energy: f32 = voice.iter().map(|s| s.abs()).sum();
+            if energy > 1.0 {
+                let first_block = !active_seen;
+                active_seen = true;
+                for f in 0..chunk {
+                    let s = voice[f * 2];
+                    if !first_block || f > 0 {
+                        let step = (s - prev_sample).abs();
+                        if step > max_step {
+                            max_step = step;
+                        }
+                    }
+                    prev_sample = s;
+                }
+            }
+        }
+        let j = &mgr.active_inputs[0].jitter;
+        let rem_frames = mgr.active_inputs[0].consumer.slots();
+        assert!(active_seen);
+        assert!(j.trim_events >= 1, "Expected +500 ppm drift test to trigger at least one trim");
+        assert_eq!(j.underrun_events, 0, "Trim must keep cushion and never provoke underruns");
+        assert!(
+            rem_frames >= target_cushion / 2 && rem_frames <= max_jitter + chunk,
+            "Ring latency must remain bounded after drift trim (rem={}, target={}, max={})",
+            rem_frames,
+            target_cushion,
+            max_jitter
+        );
+        assert!(
+            max_step < 0.08,
+            "Drift trim crossfade must avoid sharp step clicks (max_step={})",
+            max_step
+        );
+    }
+}
+
+#[test]
+fn test_capture_receiver_frame_alignment_and_reroute_reset() {
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use std::sync::Arc;
+    use miniaudio_player::bridge::ffi::PcmCaptureHeader;
+    use miniaudio_player::core::capture::{
+        capture_receiver_capture_trampoline, capture_receiver_notif_trampoline, CaptureReceiver,
+    };
+
+    let (prod, cons) = rtrb::RingBuffer::new(10); // 5 stereo frames capacity
+    let is_active = Arc::new(AtomicBool::new(true));
+    let frames_produced = Arc::new(AtomicU64::new(0));
+    let max_callback_frames = Arc::new(AtomicU64::new(0));
+    let overrun_events = Arc::new(AtomicU64::new(0));
+    let reroute_epoch = Arc::new(AtomicU64::new(0));
+
+    let mut receiver = CaptureReceiver {
+        header: PcmCaptureHeader {
+            capture_fn: capture_receiver_capture_trampoline,
+            notif_fn: capture_receiver_notif_trampoline,
+        },
+        producer: prod,
+        is_active,
+        channels: 2,
+        device_trigger: None,
+        frames_produced: frames_produced.clone(),
+        max_callback_frames: max_callback_frames.clone(),
+        overrun_events: overrun_events.clone(),
+        reroute_epoch: reroute_epoch.clone(),
+    };
+
+    // Push 3 samples into ring? No, push 1 stereo frame first, then overflow with 6 stereo frames.
+    // Even better: push an odd-sized slice (7 samples = 3 stereo frames + 1 stray sample).
+    let odd_input = [0.1f32, 0.2, 0.3, 0.4, 0.5, 0.6, 0.99];
+    receiver.on_captured_pcm(&odd_input);
+    assert_eq!(cons.slots(), 6, "Odd input must stay stereo frame-aligned");
+    assert_eq!(frames_produced.load(Ordering::Relaxed), 3);
+    assert_eq!(max_callback_frames.load(Ordering::Relaxed), 3);
+    assert_eq!(overrun_events.load(Ordering::Relaxed), 0);
+
+    // Next write overflows remaining 4 samples (2 stereo frames) out of 4 incoming frames.
+    let overflow_input = [0.1f32; 8];
+    receiver.on_captured_pcm(&overflow_input);
+    assert_eq!(cons.slots(), 10);
+    assert_eq!(cons.slots() % 2, 0);
+    assert_eq!(frames_produced.load(Ordering::Relaxed), 7);
+    assert_eq!(max_callback_frames.load(Ordering::Relaxed), 4);
+    assert_eq!(overrun_events.load(Ordering::Relaxed), 2);
+
+    // Hardware reroute notification (notif == 2) resets max_callback_frames and bumps reroute_epoch.
+    unsafe {
+        capture_receiver_notif_trampoline((&mut receiver as *mut CaptureReceiver).cast(), 2);
+    }
+    assert_eq!(max_callback_frames.load(Ordering::Relaxed), 0);
+    assert_eq!(reroute_epoch.load(Ordering::Relaxed), 1);
+}
+
+#[test]
+fn test_voice_only_capture_does_not_wake_idle_all_output_standby() {
+    use std::sync::atomic::{AtomicBool, AtomicU64};
+    use std::sync::Arc;
+    use miniaudio_player::api::types::{AudioOutputSource, RustAudioInputConfig, RustAudioOutput};
+    use miniaudio_player::core::capture::DeviceCaptureNode;
+    use miniaudio_player::core::input_manager::ActiveInputNode;
+    use miniaudio_player::core::miniaudio_player::MiniaudioPlayer;
+    use miniaudio_player::dsp::ducking::AutoDucker;
+
+    let sr = 48_000u32;
+    let mut player = MiniaudioPlayer::new(sr, 2, 512, 16, None, None).unwrap();
+    let (mut prod, cons) = rtrb::RingBuffer::new(4096);
+    for _ in 0..1024 {
+        let _ = prod.push(0.5f32);
+    }
+    player.input_manager.active_inputs.push(ActiveInputNode {
+        device_id: "AUTO".to_string(),
+        resolved_id: "mic".to_string(),
+        config: RustAudioInputConfig {
+            volume: 1.0,
+            monitor_direct: false,
+            monitor_volume: 1.0,
+            ducking: None,
+        },
+        capture_node: Box::new(DeviceCaptureNode {
+            device_ctx: std::ptr::null_mut(),
+            receiver_ptr: std::ptr::null_mut(),
+            is_active: Arc::new(AtomicBool::new(true)),
+            sample_rate: sr,
+            channels: 1,
+            buffer_capacity_samples: 4096,
+            initial_period_hint_frames: 0,
+            frames_produced: Arc::new(AtomicU64::new(0)),
+            max_callback_frames: Arc::new(AtomicU64::new(0)),
+            overrun_events: Arc::new(AtomicU64::new(0)),
+            reroute_epoch: Arc::new(AtomicU64::new(0)),
+        }),
+        consumer: cons,
+        ducker: AutoDucker::new(sr),
+        scratch_buffer: vec![0.0; 1024],
+        jitter: Default::default(),
+    });
+
+    // Output routes All only, monitor_direct=false -> voice activity must NOT mark output active.
+    player.output_manager.outputs = vec![RustAudioOutput {
+        device_id: "AUTO".to_string(),
+        source: AudioOutputSource::All as i32,
+    }];
+    player.render_pcm(512);
+    assert!(
+        !player.last_render_had_signal,
+        "Unrouted VoiceOnly capture must not trigger last_render_had_signal on All-only output"
+    );
+    assert!(!player.is_output_audio_active());
+
+    // Output routes VoiceOnly -> keeps output active.
+    player.output_manager.outputs = vec![RustAudioOutput {
+        device_id: "AUTO".to_string(),
+        source: AudioOutputSource::VoiceOnly as i32,
+    }];
+    player.render_pcm(512);
+    assert!(player.last_render_had_signal);
+    assert!(player.is_output_audio_active());
+}
+
 
 
 

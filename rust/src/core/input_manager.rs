@@ -5,11 +5,181 @@
 //! sidechain auto-ducking dynamics processors, and low-latency direct monitoring summation.
 
 use std::ffi::CString;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
 
 use crate::api::types::{RustAudioInput, RustAudioInputConfig};
 use crate::core::capture::DeviceCaptureNode;
+use crate::core::renderer::AntiPopState;
 use crate::dsp::ducking::AutoDucker;
+use crate::sync::MonotonicInstant as Instant;
+
+/// Short smoothstep micro-fade (~2.6 ms at 48 kHz) applied around capture underruns and recovery.
+const CAPTURE_ANTI_POP_FADE_FRAMES: usize = 128;
+
+/// Short smoothstep crossfade (~1.3 ms at 48 kHz) applied across clock-drift overrun trims.
+const CAPTURE_TRIM_XFADE_FRAMES: usize = 64;
+
+/// Computes adaptive `(target_cushion_frames, max_jitter_frames)` for a capture SPSC ring buffer.
+///
+/// When no large capture or output callback burst has been observed and no underrun escalation has
+/// occurred, preserves the tight baseline low-latency live-edge window (`<= 3 * frame_count` frames).
+/// Under bursty OS capture (Android AAudio, Linux USB/BT PipeWire, CoreAudio, WASAPI, Web) or
+/// output-paced refill bursts, expands cleanly to absorb both swings plus jitter headroom.
+#[inline]
+pub fn adaptive_capture_window_frames(
+    sample_rate: u32,
+    frame_count: usize,
+    observed_capture_burst: usize,
+    observed_output_burst: usize,
+    underrun_headroom: usize,
+    ring_capacity_frames: usize,
+) -> (usize, usize) {
+    let sr = sample_rate.max(8000) as usize;
+    let fc = frame_count.max(1);
+    let effective_burst = observed_capture_burst.max(observed_output_burst);
+    if effective_burst == 0 && underrun_headroom == 0 {
+        let base_max = (fc * 3).max(256);
+        let max_jitter = if ring_capacity_frames > 0 {
+            base_max.min((ring_capacity_frames * 3) / 4).max(fc)
+        } else {
+            base_max
+        };
+        return (fc.min(max_jitter), max_jitter);
+    }
+
+    let jitter_margin = ((sr * 20) / 1000).max(512);
+    let max_target = ((sr * 350) / 1000)
+        .min((ring_capacity_frames / 3).max(fc))
+        .max(fc);
+    let target_cushion = effective_burst
+        .saturating_add(jitter_margin)
+        .saturating_add(underrun_headroom)
+        .max(fc * 2)
+        .min(max_target);
+    let peak_swing = observed_capture_burst
+        .max(fc)
+        .saturating_add(observed_output_burst.max(fc))
+        .saturating_add(jitter_margin);
+    let max_cap = ((sr * 750) / 1000)
+        .min((ring_capacity_frames * 3) / 4)
+        .max(target_cushion.saturating_add(fc));
+    let max_jitter = target_cushion
+        .saturating_add(peak_swing)
+        .max(fc * 3)
+        .min(max_cap);
+    (target_cushion, max_jitter)
+}
+
+/// Per-node adaptive capture jitter-buffer, priming, drift-trim, and anti-pop state.
+#[derive(Debug, Clone)]
+pub struct CaptureJitterState {
+    /// Whether this node is backed by a live capture stream that should prime a cushion before draining.
+    pub live_capture: bool,
+    /// Whether the startup or post-underrun cushion has been primed for continuous draining.
+    pub primed: bool,
+    /// Last observed `frames_produced` count from the capture callback.
+    pub last_seen_produced: u64,
+    /// Last observed hardware route epoch (`notif == 2`) used to reset stale burst measurements.
+    pub last_seen_reroute_epoch: u64,
+    /// Peak observed capture burst in frames (from single callbacks, wake deltas, or OS hint).
+    pub observed_capture_burst_frames: usize,
+    /// Escalated extra jitter cushion in frames added after active capture underruns.
+    pub underrun_headroom_frames: usize,
+    /// Timestamp of the previous drain poll for single-wake burst estimation.
+    pub last_polled_at: Option<Instant>,
+    /// Timestamp when `frames_produced` last advanced.
+    pub last_produced_at: Option<Instant>,
+    /// Smoothstep anti-pop fade state preventing clicks on capture underruns and recovery.
+    pub anti_pop: AntiPopState,
+    /// Cumulative number of active capture underrun events detected on this node.
+    pub underrun_events: u64,
+    /// Cumulative number of jitter/clock-drift trim events performed on this node.
+    pub trim_events: u64,
+}
+
+impl Default for CaptureJitterState {
+    /// Creates an immediately-draining mock/non-live state suitable for deterministic unit tests.
+    fn default() -> Self {
+        Self {
+            live_capture: false,
+            primed: true,
+            last_seen_produced: 0,
+            last_seen_reroute_epoch: 0,
+            observed_capture_burst_frames: 0,
+            underrun_headroom_frames: 0,
+            last_polled_at: None,
+            last_produced_at: None,
+            anti_pop: AntiPopState::default(),
+            underrun_events: 0,
+            trim_events: 0,
+        }
+    }
+}
+
+impl CaptureJitterState {
+    /// Creates jitter-buffer state for a live hardware/Web capture node seeded with
+    /// `initial_period_hint_frames`.
+    pub fn for_live_capture(initial_period_hint_frames: usize) -> Self {
+        Self {
+            live_capture: true,
+            primed: false,
+            last_seen_produced: 0,
+            last_seen_reroute_epoch: 0,
+            observed_capture_burst_frames: initial_period_hint_frames,
+            underrun_headroom_frames: 0,
+            last_polled_at: None,
+            last_produced_at: None,
+            anti_pop: AntiPopState {
+                need_fade_in: true,
+                ..AntiPopState::default()
+            },
+            underrun_events: 0,
+            trim_events: 0,
+        }
+    }
+}
+
+/// Reads interleaved frames from `chunk`, downmixes them to mono scaled by `mic_vol`,
+/// writes them into `dst`, and returns the number of frames written.
+#[inline]
+fn read_chunk_mono_scaled(
+    chunk: &rtrb::chunks::ReadChunk<'_, f32>,
+    node_ch: usize,
+    mic_vol: f32,
+    dst: &mut [f32],
+) -> usize {
+    let (s1, s2) = chunk.as_slices();
+    let total_samples = s1.len() + s2.len();
+    let frames_read = (total_samples / node_ch).min(dst.len());
+    if frames_read == 0 {
+        return 0;
+    }
+    if node_ch == 1 {
+        let n1 = s1.len().min(frames_read);
+        for (out, &src) in dst[..n1].iter_mut().zip(&s1[..n1]) {
+            *out = src * mic_vol;
+        }
+        let rem = (frames_read - n1).min(s2.len());
+        for (out, &src) in dst[n1..n1 + rem].iter_mut().zip(&s2[..rem]) {
+            *out = src * mic_vol;
+        }
+    } else {
+        let inv_ch = mic_vol / node_ch as f32;
+        let mut iter = s1.iter().chain(s2.iter());
+        for out in &mut dst[..frames_read] {
+            let mut sum = 0.0f32;
+            for _ in 0..node_ch {
+                if let Some(&s) = iter.next() {
+                    sum += s;
+                }
+            }
+            *out = sum * inv_ch;
+        }
+    }
+    frames_read
+}
 
 /// Concrete active capture hardware node instance.
 pub struct ActiveInputNode {
@@ -27,6 +197,8 @@ pub struct ActiveInputNode {
     pub ducker: AutoDucker,
     /// Preallocated mono scratch buffer holding the drained live-edge audio frames.
     pub scratch_buffer: Vec<f32>,
+    /// Adaptive jitter cushion, priming, drift-trim, and anti-pop state.
+    pub jitter: CaptureJitterState,
 }
 
 /// Pre-opened physical capture changes staged off `map-engine-clock`.
@@ -53,66 +225,213 @@ pub struct InputManager {
     pub sample_rate: u32,
     /// Output channel count.
     pub channels: usize,
+    /// Active output refill burst hint in frames used to size capture jitter cushions symmetrically.
+    output_burst_hint_frames: usize,
 }
 
 impl ActiveInputNode {
-    /// Drains up to `frame_count` capture audio frames into `self.scratch_buffer`, discarding stale
-    /// buffered frames in O(1) when capture jitter exceeds ~3 audio periods to stay on the live edge.
-    fn drain_live_edge_to_scratch(&mut self, frame_count: usize) {
+    /// Drains up to `frame_count` capture audio frames into `self.scratch_buffer` using an adaptive
+    /// jitter cushion, click-free crossfade drift trimming, and smoothstep anti-pop underrun handling.
+    fn drain_live_edge_to_scratch(&mut self, frame_count: usize, output_burst_hint_frames: usize) {
+        if frame_count == 0 {
+            return;
+        }
         if self.scratch_buffer.len() < frame_count {
             self.scratch_buffer.resize(frame_count, 0.0);
         }
-        self.scratch_buffer[..frame_count].fill(0.0);
 
+        let now = Instant::now();
+        let sr = self.capture_node.sample_rate.max(8000) as usize;
         let node_ch = (self.capture_node.channels as usize).max(1);
-        let needed_samples = frame_count * node_ch;
-        let max_jitter_samples = (needed_samples * 3).max(node_ch * 256);
-        let available = self.consumer.slots();
-        if available > max_jitter_samples {
-            let stale_raw = available - needed_samples;
-            let stale = (stale_raw / node_ch) * node_ch;
-            if stale > 0 {
-                if let Ok(chunk) = self.consumer.read_chunk(stale) {
+        let cap_frames = (self.capture_node.buffer_capacity_samples / node_ch).max(frame_count);
+        let max_burst_cap = (cap_frames / 4).min((sr * 250) / 1000).max(512);
+        let underrun_step = ((sr * 20) / 1000).max(512);
+        let max_underrun_headroom = ((sr * 160) / 1000).max(underrun_step);
+
+        // Reset stale burst measurements after a hardware route change (`notif == 2`).
+        let cur_reroute = self.capture_node.reroute_epoch.load(Ordering::Acquire);
+        if cur_reroute != self.jitter.last_seen_reroute_epoch {
+            self.jitter.last_seen_reroute_epoch = cur_reroute;
+            self.jitter.observed_capture_burst_frames = 0;
+            self.jitter.underrun_headroom_frames = 0;
+            self.jitter.last_seen_produced = self.capture_node.frames_produced.load(Ordering::Relaxed);
+            if self.jitter.live_capture {
+                self.jitter.primed = false;
+            }
+        }
+
+        // Measure peak callback bursts and single-wake producer deltas (ignoring initial startup lag).
+        let prev_poll = self.jitter.last_polled_at.replace(now);
+        let produced = self.capture_node.frames_produced.load(Ordering::Relaxed);
+        let delta_produced = produced.saturating_sub(self.jitter.last_seen_produced) as usize;
+        if delta_produced > 0 {
+            self.jitter.last_seen_produced = produced;
+            self.jitter.last_produced_at = Some(now);
+            if prev_poll
+                .map(|t| now.saturating_duration_since(t) <= Duration::from_millis(120))
+                .unwrap_or(false)
+            {
+                self.jitter.observed_capture_burst_frames = self
+                    .jitter
+                    .observed_capture_burst_frames
+                    .max(delta_produced.min(max_burst_cap));
+            }
+            let cb_max = self.capture_node.max_callback_frames.load(Ordering::Relaxed) as usize;
+            if cb_max > 0 {
+                self.jitter.observed_capture_burst_frames = self
+                    .jitter
+                    .observed_capture_burst_frames
+                    .max(cb_max.min(max_burst_cap));
+            }
+        }
+
+        let is_actively_producing = self
+            .jitter
+            .last_produced_at
+            .map(|t| now.saturating_duration_since(t) <= Duration::from_millis(500))
+            .unwrap_or(false);
+
+        let effective_output_burst = if self.jitter.live_capture || produced > 0 {
+            output_burst_hint_frames
+        } else {
+            0
+        };
+        let (target_cushion_frames, max_jitter_frames) = adaptive_capture_window_frames(
+            self.capture_node.sample_rate,
+            frame_count,
+            self.jitter.observed_capture_burst_frames,
+            effective_output_burst,
+            self.jitter.underrun_headroom_frames,
+            cap_frames,
+        );
+
+        let mut available_frames = self.consumer.slots() / node_ch;
+        let mic_vol = self.config.volume.max(0.0);
+
+        // Prime live capture streams to target_cushion before draining so frame 0 has headroom.
+        if !self.jitter.primed {
+            let prime_threshold = target_cushion_frames
+                .max(frame_count)
+                .min(max_jitter_frames.saturating_sub(frame_count).max(frame_count));
+            if available_frames < prime_threshold {
+                self.jitter.anti_pop.emit_silence_or_fade_out(
+                    &mut self.scratch_buffer[..frame_count],
+                    frame_count,
+                    1,
+                    CAPTURE_ANTI_POP_FADE_FRAMES,
+                );
+                return;
+            }
+            self.jitter.primed = true;
+            self.jitter.anti_pop.need_fade_in = true;
+        }
+
+        // Trim excess backlog smoothly down to target_cushion + frame_count (never to zero!).
+        let keep_frames = target_cushion_frames.saturating_add(frame_count);
+        let mut xfade_head = [0.0f32; CAPTURE_TRIM_XFADE_FRAMES];
+        let mut xfade_len = 0usize;
+        if available_frames > max_jitter_frames && available_frames > keep_frames {
+            let stale_frames = available_frames - keep_frames;
+            let mut remaining_to_discard = stale_frames;
+            if !self.jitter.anti_pop.output_silenced {
+                let capture_head_frames = stale_frames.min(CAPTURE_TRIM_XFADE_FRAMES);
+                let head_samples = capture_head_frames * node_ch;
+                if head_samples > 0 {
+                    if let Ok(chunk) = self.consumer.read_chunk(head_samples) {
+                        xfade_len = read_chunk_mono_scaled(
+                            &chunk,
+                            node_ch,
+                            mic_vol,
+                            &mut xfade_head[..capture_head_frames],
+                        );
+                        chunk.commit_all();
+                        remaining_to_discard = remaining_to_discard.saturating_sub(xfade_len);
+                    }
+                }
+            }
+            let discard_samples = remaining_to_discard * node_ch;
+            if discard_samples > 0 {
+                if let Ok(chunk) = self.consumer.read_chunk(discard_samples) {
                     chunk.commit_all();
                 }
             }
+            self.jitter.trim_events = self.jitter.trim_events.saturating_add(1);
+            available_frames = self.consumer.slots() / node_ch;
         }
 
-        let mic_vol = self.config.volume.max(0.0);
-        let current_slots = self.consumer.slots();
-        let to_read = (current_slots.min(needed_samples) / node_ch) * node_ch;
-        if to_read == 0 {
-            return;
-        }
-
-        let Ok(chunk) = self.consumer.read_chunk(to_read) else {
-            return;
-        };
-        let (s1, s2) = chunk.as_slices();
-        if node_ch == 1 {
-            let n1 = s1.len().min(frame_count);
-            for (dst, &src) in self.scratch_buffer[..n1].iter_mut().zip(&s1[..n1]) {
-                *dst = src * mic_vol;
+        let frames_to_read = available_frames.min(frame_count);
+        let to_read = frames_to_read * node_ch;
+        let mut actual_frames = 0usize;
+        if to_read > 0 {
+            if let Ok(chunk) = self.consumer.read_chunk(to_read) {
+                actual_frames = read_chunk_mono_scaled(
+                    &chunk,
+                    node_ch,
+                    mic_vol,
+                    &mut self.scratch_buffer[..frames_to_read],
+                );
+                chunk.commit_all();
             }
-            let rem = (to_read - n1).min(s2.len());
-            for (dst, &src) in self.scratch_buffer[n1..n1 + rem].iter_mut().zip(&s2[..rem]) {
-                *dst = src * mic_vol;
+        }
+
+        if actual_frames == 0 {
+            if self.jitter.live_capture && is_actively_producing {
+                self.jitter.underrun_events = self.jitter.underrun_events.saturating_add(1);
+                self.jitter.underrun_headroom_frames =
+                    (self.jitter.underrun_headroom_frames + underrun_step)
+                        .min(max_underrun_headroom);
+                self.jitter.primed = false;
+            }
+            self.jitter.anti_pop.emit_silence_or_fade_out(
+                &mut self.scratch_buffer[..frame_count],
+                frame_count,
+                1,
+                CAPTURE_ANTI_POP_FADE_FRAMES,
+            );
+            return;
+        }
+
+        if xfade_len > 0 {
+            let blend_frames = xfade_len.min(actual_frames);
+            let denom = blend_frames as f32;
+            for (f, &head) in xfade_head.iter().enumerate().take(blend_frames) {
+                let u = (f + 1) as f32 / denom;
+                let w = AntiPopState::smoothstep(u);
+                self.scratch_buffer[f] = head * (1.0 - w) + self.scratch_buffer[f] * w;
+            }
+        }
+
+        if actual_frames < frame_count {
+            if self.jitter.anti_pop.need_fade_in {
+                let fade_frames = actual_frames.min(CAPTURE_ANTI_POP_FADE_FRAMES);
+                let denom = fade_frames.max(1) as f32;
+                for f in 0..fade_frames {
+                    let u = f as f32 / denom;
+                    self.scratch_buffer[f] *= AntiPopState::smoothstep(u);
+                }
+                self.jitter.anti_pop.need_fade_in = false;
+            }
+            self.jitter.anti_pop.smooth_partial_tail(
+                &mut self.scratch_buffer[..frame_count],
+                actual_frames,
+                1,
+                CAPTURE_ANTI_POP_FADE_FRAMES,
+            );
+            if self.jitter.live_capture && is_actively_producing {
+                self.jitter.underrun_events = self.jitter.underrun_events.saturating_add(1);
+                self.jitter.underrun_headroom_frames =
+                    (self.jitter.underrun_headroom_frames + underrun_step)
+                        .min(max_underrun_headroom);
+                self.jitter.primed = false;
             }
         } else {
-            let inv_ch = mic_vol / node_ch as f32;
-            let mut iter = s1.iter().chain(s2.iter());
-            let frames_read = to_read / node_ch;
-            for dst in &mut self.scratch_buffer[..frames_read] {
-                let mut sum = 0.0f32;
-                for _ in 0..node_ch {
-                    if let Some(&s) = iter.next() {
-                        sum += s;
-                    }
-                }
-                *dst = sum * inv_ch;
-            }
+            self.jitter.anti_pop.apply_fade_in_and_track(
+                &mut self.scratch_buffer[..frame_count],
+                frame_count,
+                1,
+                CAPTURE_ANTI_POP_FADE_FRAMES,
+            );
         }
-        chunk.commit_all();
     }
 }
 
@@ -152,7 +471,15 @@ impl InputManager {
             node_envelope: vec![1.0; Self::DEFAULT_SCRATCH_FRAMES],
             sample_rate,
             channels,
+            output_burst_hint_frames: 0,
         }
+    }
+
+    /// Updates the active output refill burst hint (in frames) so capture jitter cushions stay
+    /// large enough to survive output-paced multi-chunk refill loops without starving.
+    #[inline]
+    pub fn set_output_burst_hint_frames(&mut self, frames: usize) {
+        self.output_burst_hint_frames = frames;
     }
 
     // =========================================================================
@@ -344,6 +671,7 @@ impl InputManager {
         let mut ducker = AutoDucker::new(sample_rate);
         Self::apply_ducker_params(&mut ducker, &inp.config);
 
+        let initial_period_hint_frames = capture_node.initial_period_hint_frames;
         Ok(ActiveInputNode {
             device_id: inp.device_id.clone(),
             resolved_id: target_resolved_id.to_string(),
@@ -352,6 +680,7 @@ impl InputManager {
             consumer,
             ducker,
             scratch_buffer: vec![0.0; Self::DEFAULT_SCRATCH_FRAMES],
+            jitter: CaptureJitterState::for_live_capture(initial_period_hint_frames),
         })
     }
 
@@ -573,8 +902,9 @@ impl InputManager {
             self.ducking_envelope[..frame_count].fill(1.0);
         }
 
+        let output_burst_hint = self.output_burst_hint_frames;
         for node in &mut self.active_inputs {
-            node.drain_live_edge_to_scratch(frame_count);
+            node.drain_live_edge_to_scratch(frame_count, output_burst_hint);
 
             // Sidechain auto-ducking with multi-microphone + external manual arbitration (taking maximum attenuation / minimum gain)
             if let Some(ref ducking) = node.config.ducking {

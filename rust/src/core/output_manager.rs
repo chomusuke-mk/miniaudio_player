@@ -505,6 +505,8 @@ pub struct OutputManager {
     pub channels: usize,
     /// Configured engine/device audio period size in PCM frames.
     pub period_size: u32,
+    /// Maximum observed hardware callback burst (in frames) across currently live outputs.
+    last_live_output_burst_frames: usize,
 }
 
 impl Drop for OutputManager {
@@ -555,6 +557,7 @@ impl OutputManager {
             sample_rate,
             channels,
             period_size: effective_period,
+            last_live_output_burst_frames: 0,
         }
     }
 
@@ -940,6 +943,12 @@ impl OutputManager {
             }
         }
         self.active_devices = kept;
+        self.last_live_output_burst_frames = self
+            .active_devices
+            .iter()
+            .map(|d| d.observed_burst_frames)
+            .max()
+            .unwrap_or(0);
         map_log!(
             3,
             "[OUTPUT_MGR] Applied prepared outputs (active={}, evicted={})",
@@ -985,6 +994,7 @@ impl OutputManager {
         let max_underrun_headroom = ((sr * 200) / 1000).max(underrun_step);
         let mut min_queued: Option<usize> = None;
         let mut max_target = base_target_cushion;
+        let mut max_live_burst = 0usize;
 
         for dev in &mut self.active_devices {
             let cur_reroute = dev.reroute_epoch.load(Ordering::Acquire);
@@ -1050,13 +1060,27 @@ impl OutputManager {
                     None => queued_frames,
                 });
                 max_target = max_target.max(dev_target);
+                max_live_burst = max_live_burst.max(dev.observed_burst_frames);
             }
         }
+
+        self.last_live_output_burst_frames = if min_queued.is_some() {
+            max_live_burst
+        } else {
+            0
+        };
 
         min_queued.map(|q| LiveOutputCushion {
             min_queued_frames: q,
             target_cushion_frames: max_target,
         })
+    }
+
+    /// Returns the maximum observed hardware callback burst (in frames) across currently live outputs,
+    /// or `0` when no hardware output device is actively consuming audio.
+    #[inline]
+    pub fn live_output_burst_hint_frames(&self) -> usize {
+        self.last_live_output_burst_frames
     }
 
     /// Convenience wrapper returning only the minimum queued PCM frames among live devices.
