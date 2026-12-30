@@ -40,12 +40,16 @@ use super::types::*;
 #[flutter_rust_bridge::frb(ignore)]
 struct FrbTapChunkSink {
     /// Active FRB stream sink delivering [`RustAudioTapChunk`] payloads to Dart.
-    sink: StreamSink<RustAudioTapChunk>,
+    sink: Mutex<Option<StreamSink<RustAudioTapChunk>>>,
 }
 
 #[flutter_rust_bridge::frb(ignore)]
 impl crate::core::tap::TapChunkSink for FrbTapChunkSink {
     fn send_chunk(&self, chunk: crate::core::tap::TapChunk) -> bool {
+        let guard = lock_unpoisoned(&self.sink);
+        let Some(ref sink) = *guard else {
+            return false;
+        };
         let msg = RustAudioTapChunk {
             source: chunk.source,
             format: chunk.format as i32,
@@ -55,7 +59,12 @@ impl crate::core::tap::TapChunkSink for FrbTapChunkSink {
             dropped_frames: chunk.dropped_frames,
             bytes: chunk.bytes,
         };
-        self.sink.add(msg).is_ok()
+        sink.add(msg).is_ok()
+    }
+
+    fn close(&self) {
+        let mut guard = lock_unpoisoned(&self.sink);
+        *guard = None;
     }
 }
 
@@ -3088,7 +3097,9 @@ impl RustMiniaudioPlayer {
             source,
             fmt,
             frame_duration_ms,
-            Arc::new(FrbTapChunkSink { sink }),
+            Arc::new(FrbTapChunkSink {
+                sink: Mutex::new(Some(sink)),
+            }),
         ) {
             map_log!(1, "[API:TAP] open_push_audio_tap(client_key={}) failed: {}", client_key, e);
             return Err(e);

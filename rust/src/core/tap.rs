@@ -100,6 +100,9 @@ pub struct TapChunk {
 pub trait TapChunkSink: Send + Sync {
     /// Delivers `chunk`; returns `false` if the downstream receiver is closed/canceled.
     fn send_chunk(&self, chunk: TapChunk) -> bool;
+
+    /// Marks the sink closed so in-flight dispatches drop subsequent chunks without posting.
+    fn close(&self) {}
 }
 
 /// Encodes interleaved `f32` samples from `src` directly into `dst` according to `format`, returning bytes written.
@@ -933,14 +936,25 @@ impl TapBusRegistry {
     /// Unregisters a Push subscriber by `client_key` and reconciles `active_bus_mask`.
     pub fn remove_push_tap(&self, client_key: u64) {
         let mut removed = false;
+        let mut closed_sinks: Vec<Arc<dyn TapChunkSink>> = Vec::new();
         for hub in &self.hubs {
             let mut subs = lock_unpoisoned(&hub.state);
             let before = subs.push_subs.len();
-            subs.push_subs
-                .retain(|s| s.client_key != client_key && !s.closed);
+            let mut idx = 0;
+            while idx < subs.push_subs.len() {
+                if subs.push_subs[idx].client_key == client_key || subs.push_subs[idx].closed {
+                    let sub = subs.push_subs.swap_remove(idx);
+                    closed_sinks.push(sub.sink);
+                } else {
+                    idx += 1;
+                }
+            }
             if subs.push_subs.len() != before {
                 removed = true;
             }
+        }
+        for sink in closed_sinks {
+            sink.close();
         }
         if removed {
             crate::map_log!(3, "[TAP] Removed Push tap client_key={}", client_key);
@@ -1040,14 +1054,20 @@ impl TapBusRegistry {
             close_global_pull_tap(tap_id);
         }
 
+        let mut closed_sinks: Vec<Arc<dyn TapChunkSink>> = Vec::new();
         for hub in &self.hubs {
             let mut subs = lock_unpoisoned(&hub.state);
             for pull in &subs.pull_subs {
                 pull.mark_closed();
             }
-            subs.push_subs.clear();
+            for sub in subs.push_subs.drain(..) {
+                closed_sinks.push(sub.sink);
+            }
             subs.pull_subs.clear();
             let _ = hub.reconcile_unlocked(&mut subs);
+        }
+        for sink in closed_sinks {
+            sink.close();
         }
 
         self.control.has_fanout_work.store(false, Ordering::Release);
@@ -1430,6 +1450,35 @@ mod tests {
         drop(chunks);
 
         reg.remove_push_tap(99);
+        reg.shutdown();
+    }
+
+    #[test]
+    fn remove_push_tap_closes_sink_before_returning() {
+        struct ClosingSink {
+            closed: AtomicBool,
+        }
+
+        impl TapChunkSink for ClosingSink {
+            fn send_chunk(&self, _chunk: TapChunk) -> bool {
+                !self.closed.load(Ordering::Acquire)
+            }
+
+            fn close(&self) {
+                self.closed.store(true, Ordering::Release);
+            }
+        }
+
+        let (_rt, reg) = create_tap_pair(48_000, 2);
+        let sink = Arc::new(ClosingSink {
+            closed: AtomicBool::new(false),
+        });
+        reg.add_push_tap(42, 0, TapSampleFormat::Float32, 20, sink.clone())
+            .expect("add push tap");
+        assert!(!sink.closed.load(Ordering::Acquire));
+
+        reg.remove_push_tap(42);
+        assert!(sink.closed.load(Ordering::Acquire));
         reg.shutdown();
     }
 }

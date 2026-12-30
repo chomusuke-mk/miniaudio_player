@@ -405,9 +405,9 @@ impl ActiveInputNode {
             if self.jitter.anti_pop.need_fade_in {
                 let fade_frames = actual_frames.min(CAPTURE_ANTI_POP_FADE_FRAMES);
                 let denom = fade_frames.max(1) as f32;
-                for f in 0..fade_frames {
+                for (f, sample) in self.scratch_buffer.iter_mut().enumerate().take(fade_frames) {
                     let u = f as f32 / denom;
-                    self.scratch_buffer[f] *= AntiPopState::smoothstep(u);
+                    *sample *= AntiPopState::smoothstep(u);
                 }
                 self.jitter.anti_pop.need_fade_in = false;
             }

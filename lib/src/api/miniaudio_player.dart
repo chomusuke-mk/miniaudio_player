@@ -1667,7 +1667,7 @@ class MiniaudioPlayer<T> {
       'source=${entry.key.source.name}, format=${entry.key.format.name})',
     );
 
-    if (clientKey != null && !_isDisposed) {
+    if (clientKey != null) {
       try {
         await _rustPlayer.closePushAudioTap(clientKey: clientKey);
       } catch (e) {
@@ -1798,7 +1798,7 @@ class MiniaudioPlayer<T> {
     state._metadata = null;
     state._audioInfo = null;
     state._duration = null;
-    _eventSub?.cancel();
+    final eventSub = _eventSub;
     _eventSub = null;
     final activeRec = _activeDartRecording;
     _activeDartRecording = null;
@@ -1809,12 +1809,19 @@ class MiniaudioPlayer<T> {
         MapLogger.warn('Failed stopping active Dart recording on dispose: $e');
       }
     }
-    await _disposeAudioTaps();
     await _closeManagedProviders();
     try {
       await _rustPlayer.dispose();
     } catch (e) {
       MapLogger.warn('Failed disposing native RustMiniaudioPlayer: $e');
+    }
+    await _disposeAudioTaps();
+    if (eventSub != null) {
+      try {
+        await eventSub.cancel();
+      } catch (e) {
+        MapLogger.warn('Failed cancelling native event subscription: $e');
+      }
     }
     for (final p in _customProviders.values) {
       try {
