@@ -86,13 +86,14 @@ void main() {
             .where((t) => t.resourceBadge == 'ASSET')
             .toList();
         expect(assetTracks.length, equals(bundledMusicCount));
-        if (bundledMusicCount == 27) {
+        if (bundledMusicCount == 28) {
           for (final expectedPath in const [
             'assets/music/10_La_cicatriz_del_andén.aac',
             'assets/music/12_Mi_más_bonita_coincidencia_24bit_stereo.wav',
             'assets/music/25_Velocity_of_One.ape',
             'assets/music/27_¡Yo_me_opongo_.caf',
             'assets/music/29_駆け抜けて、この空を.dsf',
+            'assets/music/30_Where_the_Torrent_Ceases.dff',
           ]) {
             expect(
               assetTracks.any((t) => t.source.uri == 'asset://$expectedPath'),
@@ -168,14 +169,14 @@ void main() {
       ]);
 
       final mobileTracks = await MockData.loadTracks(bundle: mobileWebBundle);
-      expect(mobileTracks.length, equals(30));
+      expect(mobileTracks.length, equals(31));
       expect(
         mobileTracks.where((t) => t.resourceBadge == 'ASSET').length,
         equals(4),
       );
       expect(
         mobileTracks.where((t) => t.resourceBadge == 'NETWORK').length,
-        equals(23),
+        equals(24),
       );
       expect(
         mobileTracks.where((t) => t.resourceBadge == 'HLS VOD').length,
@@ -197,18 +198,24 @@ void main() {
       expect(remoteDsf.resourceBadge, equals('NETWORK'));
       expect(remoteDsf.source.uri, contains('29_%'));
 
+      final remoteDff = mobileTracks.firstWhere(
+        (t) => t.source.uri?.endsWith('.dff') ?? false,
+      );
+      expect(remoteDff.resourceBadge, equals('NETWORK'));
+      expect(remoteDff.source.uri, contains('30_Where_the_Torrent_Ceases.dff'));
+
       // Empty bundle (e.g. pub.dev download without submodule) falls back cleanly to 100% remote + icy + synth
       final emptyTracks = await MockData.loadTracks(
         bundle: _FakeAssetManifestBundle(const []),
       );
-      expect(emptyTracks.length, equals(30));
+      expect(emptyTracks.length, equals(31));
       expect(
         emptyTracks.where((t) => t.resourceBadge == 'ASSET').length,
         equals(0),
       );
       expect(
         emptyTracks.where((t) => t.resourceBadge == 'NETWORK').length,
-        equals(27),
+        equals(28),
       );
     });
 

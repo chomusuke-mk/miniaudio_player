@@ -1970,14 +1970,14 @@ impl RustMiniaudioPlayer {
         }
     }
 
-    /// Sets the Bauer binaural headphone crossfeed `config`.
+    /// Sets the Bauer binaural headphone crossfeed `config` on the post-crossfade music and inherited SFX buses.
     pub fn set_crossfeed(&self, config: RustCrossfeedConfig) {
         let core_cfg: crate::dsp::crossfeed::CrossfeedConfig = config.into();
         if let Ok(true) = self.engine.exec(move |ply| {
-            let prev = ply.music_manager.inner.deck_a.crossfeed_config;
+            let prev = ply.music_dsp.crossfeed.config();
             if prev != core_cfg {
-                ply.music_manager.inner.deck_a.set_crossfeed(core_cfg);
-                ply.music_manager.inner.deck_b.set_crossfeed(core_cfg);
+                ply.music_dsp.set_crossfeed(core_cfg);
+                ply.inherit_dsp.set_crossfeed(core_cfg);
                 true
             } else {
                 false
@@ -2219,8 +2219,6 @@ impl RustMiniaudioPlayer {
         if let Err(e) = self.engine.exec(move |ply| {
             ply.music_dsp.set_equalizer(&eq);
             ply.inherit_dsp.set_equalizer(&eq);
-            ply.music_manager.inner.deck_a.set_equalizer(&eq);
-            ply.music_manager.inner.deck_b.set_equalizer(&eq);
         }) {
             map_log!(1, "[API:DSP] set_equalizer() failed: {}", e);
             return Err(e);

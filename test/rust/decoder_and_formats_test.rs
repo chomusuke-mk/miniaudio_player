@@ -160,6 +160,7 @@ fn test_all_manifest_audio_formats_decode_and_seek() {
         "14_Painting_the_Sky.mkv",
         "09_Flesh_and_Chrome.wv",
         "29_駆け抜けて、この空を.dsf",
+        "30_Where_the_Torrent_Ceases.dff",
         "25_Velocity_of_One.ape",
     ];
 
@@ -2792,4 +2793,347 @@ fn test_mp4_engine_tracks_reached_eof_flag() {
         engine.has_reached_eof(),
         "expected SymphoniaEngine::has_reached_eof() == true after Ok(false)"
     );
+}
+
+fn push_dff_chunk(dst: &mut Vec<u8>, id: &[u8; 4], payload: &[u8]) {
+    dst.extend_from_slice(id);
+    dst.extend_from_slice(&(payload.len() as u64).to_be_bytes());
+    dst.extend_from_slice(payload);
+    if !payload.len().is_multiple_of(2) {
+        dst.push(0);
+    }
+}
+
+fn build_synthetic_dff(
+    raw_sr: u32,
+    channels: u16,
+    dsd_bytes_per_ch: usize,
+    freq_hz: f64,
+    compressed_dst: bool,
+) -> (Vec<u8>, usize, usize) {
+    let mut body = Vec::new();
+    push_dff_chunk(&mut body, b"FVER", &0x0105_0000u32.to_be_bytes());
+
+    let mut prop = Vec::new();
+    prop.extend_from_slice(b"SND ");
+    push_dff_chunk(&mut prop, b"FS  ", &raw_sr.to_be_bytes());
+
+    let mut chnl = Vec::new();
+    chnl.extend_from_slice(&channels.to_be_bytes());
+    chnl.extend_from_slice(b"SLFT");
+    if channels >= 2 {
+        chnl.extend_from_slice(b"SRGT");
+    }
+    push_dff_chunk(&mut prop, b"CHNL", &chnl);
+
+    let mut cmpr = Vec::new();
+    if compressed_dst {
+        cmpr.extend_from_slice(b"DST ");
+        let name = b"DST Encoded";
+        cmpr.push(name.len() as u8);
+        cmpr.extend_from_slice(name);
+    } else {
+        cmpr.extend_from_slice(b"DSD ");
+        let name = b"not compressed";
+        cmpr.push(name.len() as u8);
+        cmpr.extend_from_slice(name);
+    }
+    push_dff_chunk(&mut prop, b"CMPR", &cmpr);
+    push_dff_chunk(&mut body, b"PROP", &prop);
+
+    let audio_start = 16 + body.len() + 12;
+    let mut dsd_payload = Vec::with_capacity(dsd_bytes_per_ch * channels as usize);
+    let mut acc = 0.0f64;
+    for byte_idx in 0..dsd_bytes_per_ch {
+        let mut b = 0u8;
+        for bit in 0..8 {
+            let sample_idx = byte_idx * 8 + bit;
+            let target =
+                0.5 * (2.0 * std::f64::consts::PI * freq_hz * sample_idx as f64 / raw_sr as f64)
+                    .sin();
+            acc += target;
+            let out_bit = if acc >= 0.0 { 1.0 } else { -1.0 };
+            acc -= out_bit;
+            if out_bit > 0.0 {
+                b |= 1 << (7 - bit); // MSB-first per Philips DSDIFF spec
+            }
+        }
+        for _ in 0..channels {
+            dsd_payload.push(b);
+        }
+    }
+    let audio_end = audio_start + dsd_payload.len() + (dsd_payload.len() & 1);
+    push_dff_chunk(&mut body, b"DSD ", &dsd_payload);
+
+    // Trailing metadata chunks to confirm classifier boundary excludes them from audio payload.
+    let mut diin = Vec::new();
+    let artist = b"DFF Test Artist";
+    let mut diar = Vec::new();
+    diar.extend_from_slice(&(artist.len() as u32).to_be_bytes());
+    diar.extend_from_slice(artist);
+    push_dff_chunk(&mut diin, b"DIAR", &diar);
+    push_dff_chunk(&mut body, b"DIIN", &diin);
+
+    let mut out = Vec::with_capacity(16 + body.len());
+    out.extend_from_slice(b"FRM8");
+    out.extend_from_slice(&((4 + body.len()) as u64).to_be_bytes());
+    out.extend_from_slice(b"DSD ");
+    out.extend_from_slice(&body);
+    (out, audio_start, audio_end)
+}
+
+fn goertzel_mag(samples: &[f32], ch: usize, channels: usize, sr: f64, target_hz: f64) -> f64 {
+    let omega = 2.0 * std::f64::consts::PI * target_hz / sr;
+    let coeff = 2.0 * omega.cos();
+    let (mut s1, mut s2) = (0.0f64, 0.0f64);
+    let mut n = 0usize;
+    for frame in samples.chunks_exact(channels) {
+        let s0 = frame[ch] as f64 + coeff * s1 - s2;
+        s2 = s1;
+        s1 = s0;
+        n += 1;
+    }
+    ((s1 * s1 + s2 * s2 - coeff * s1 * s2).max(0.0)).sqrt() / n.max(1) as f64
+}
+
+#[test]
+fn test_synthetic_dff_decode_seek_classifier_and_dst_reject() {
+    let raw_sr = 2_822_400u32;
+    let dsd_bytes_per_ch = raw_sr as usize / 16; // 0.5 s = 176_400 bytes/ch
+    let (dff, expected_start, expected_end) =
+        build_synthetic_dff(raw_sr, 2, dsd_bytes_per_ch, 1000.0, false);
+
+    // 1. Classifier boundary detection separates header, DSD audio, and trailing DIIN chunk.
+    assert_eq!(StreamClassifier::extract_extension_hint("track.dff"), Some("dff"));
+    let (bstatus, binfo) = StreamClassifier::detect_head_boundary(&dff, dff.len() as i64);
+    assert_eq!(bstatus, BoundaryStatus::Found);
+    assert_eq!(binfo.container, ContainerFormat::Dff);
+    assert_eq!(binfo.audio_start, expected_start as i64);
+    assert_eq!(binfo.audio_end, expected_end as i64);
+
+    // 2. SymphoniaEngine opens DFF, reports accurate metadata, decodes 1 kHz sine, and seeks cleanly.
+    let mut engine = SymphoniaEngine::new(std::io::Cursor::new(dff), Some("dff"))
+        .expect("open synthetic DFF");
+    assert_eq!(engine.codec(), "DSD");
+    assert_eq!(engine.container_format(), "DFF");
+    assert_eq!(engine.sample_rate(), 88200);
+    assert_eq!(engine.raw_sample_rate(), Some(raw_sr));
+    assert_eq!(engine.channels(), 2);
+    assert_eq!(engine.bits_per_sample(), Some(1));
+    assert!(engine.lossless());
+    let dur = engine.duration_ms().expect("expected DFF duration");
+    assert!(
+        (dur as i64 - 500).abs() <= 20,
+        "Expected ~500 ms DFF duration, got {dur} ms"
+    );
+
+    let mut all_pcm = Vec::new();
+    let mut chunk = Vec::new();
+    while engine.decode_next_frame(&mut chunk).expect("decode DFF frame") {
+        assert!(chunk.iter().all(|v| v.is_finite()));
+        all_pcm.extend_from_slice(&chunk);
+    }
+    assert!(!all_pcm.is_empty());
+    // Skip initial FIR transient (first 2048 frames).
+    let steady = &all_pcm[4096..];
+    let mag_1k = goertzel_mag(steady, 0, 2, 88200.0, 1000.0);
+    let mag_5k = goertzel_mag(steady, 0, 2, 88200.0, 5000.0);
+    assert!(
+        mag_1k > 0.05 && mag_1k > mag_5k * 20.0,
+        "Expected strong 1 kHz tone in decoded DFF PCM: 1k={mag_1k:.4}, 5k={mag_5k:.4}"
+    );
+
+    engine.seek_ms(250).expect("seek DFF to 250ms");
+    let mut after_seek = Vec::new();
+    assert!(engine.decode_next_frame(&mut after_seek).expect("decode after seek"));
+    let seek_rms = (after_seek.iter().map(|v| (*v as f64) * (*v as f64)).sum::<f64>()
+        / after_seek.len().max(1) as f64)
+        .sqrt();
+    assert!(seek_rms > 0.05, "Expected non-silent PCM after DFF seek, got rms={seek_rms}");
+
+    // 3. Compressed DST DSDIFF must fail cleanly with Unsupported.
+    let (dst_dff, _, _) = build_synthetic_dff(raw_sr, 2, 4096, 1000.0, true);
+    match SymphoniaEngine::new(std::io::Cursor::new(dst_dff), Some("dff")) {
+        Err(symphonia::core::errors::Error::Unsupported(_)) => {}
+        Ok(_) => panic!("Expected compressed DST DSDIFF to be rejected"),
+        Err(other) => panic!("Expected Unsupported error for DST DSDIFF, got {other:?}"),
+    }
+
+    // 4. Non-seekable sources (e.g. windowed mid-stream readers) must return NotMatched, never Err.
+    struct NonSeekableCursor(std::io::Cursor<Vec<u8>>);
+    impl std::io::Read for NonSeekableCursor {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            self.0.read(buf)
+        }
+    }
+    impl std::io::Seek for NonSeekableCursor {
+        fn seek(&mut self, _pos: std::io::SeekFrom) -> std::io::Result<u64> {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                "non-seekable source",
+            ))
+        }
+    }
+    impl MediaSource for NonSeekableCursor {
+        fn is_seekable(&self) -> bool {
+            false
+        }
+        fn byte_len(&self) -> Option<u64> {
+            None
+        }
+    }
+    let non_seekable: Box<dyn MediaSource> = Box::new(NonSeekableCursor(std::io::Cursor::new(vec![0u8; 64])));
+    match miniaudio_player::decoder::dff::DffReader::try_new(non_seekable) {
+        Ok(miniaudio_player::decoder::dff::DffProbe::NotMatched(_)) => {}
+        Ok(miniaudio_player::decoder::dff::DffProbe::Matched(_)) => {
+            panic!("Non-seekable dummy source must not match DFF");
+        }
+        Err(err) => panic!("Non-seekable source must return NotMatched, got Err({err:?})"),
+    }
+}
+
+#[test]
+fn test_classifier_strips_lyrics3_v1_and_v2_tails() {
+    let mp3_frame = {
+        let mut f = vec![0u8; 417];
+        f[0] = 0xFF;
+        f[1] = 0xFB;
+        f[2] = 0x90;
+        f[3] = 0x00;
+        f
+    };
+    let mut audio = Vec::with_capacity(417 * 8);
+    for _ in 0..8 {
+        audio.extend_from_slice(&mp3_frame);
+    }
+    let audio_end_expected = audio.len() as i64;
+
+    let mut id3v1 = vec![0u8; 128];
+    id3v1[0..3].copy_from_slice(b"TAG");
+
+    // Lyrics3 v1 + ID3v1
+    let mut v1 = audio.clone();
+    v1.extend_from_slice(b"LYRICSBEGINLine one\r\nLine twoLYRICSEND");
+    v1.extend_from_slice(&id3v1);
+    let total_v1 = v1.len() as i64;
+    let tail_off_v1 = (total_v1 - 512).max(0);
+    let (st1, end1) = StreamClassifier::detect_tail_boundary(
+        ContainerFormat::Mp3,
+        &v1[tail_off_v1 as usize..],
+        tail_off_v1,
+        total_v1,
+        0,
+    );
+    assert_eq!(st1, BoundaryStatus::Found);
+    assert_eq!(end1, audio_end_expected);
+
+    // Lyrics3 v2 + ID3v1
+    let mut body = b"LYRICSBEGIN".to_vec();
+    body.extend_from_slice(b"IND00003110");
+    body.extend_from_slice(b"LYR00010Hello song");
+    let mut v2 = audio;
+    let size_str = format!("{:06}", body.len());
+    v2.extend_from_slice(&body);
+    v2.extend_from_slice(size_str.as_bytes());
+    v2.extend_from_slice(b"LYRICS200");
+    v2.extend_from_slice(&id3v1);
+    let total_v2 = v2.len() as i64;
+    let tail_off_v2 = (total_v2 - 512).max(0);
+    let (st2, end2) = StreamClassifier::detect_tail_boundary(
+        ContainerFormat::Mp3,
+        &v2[tail_off_v2 as usize..],
+        tail_off_v2,
+        total_v2,
+        0,
+    );
+    assert_eq!(st2, BoundaryStatus::Found);
+    assert_eq!(end2, audio_end_expected);
+}
+
+#[test]
+fn test_real_dff_fixture_decode_seek_and_properties() {
+    use miniaudio_player::core::dual_source::StreamingDeck;
+    use miniaudio_player::decoder::SymphoniaEngine;
+    use std::sync::atomic::Ordering;
+
+    let fname = "30_Where_the_Torrent_Ceases.dff";
+    let path = FixtureResolver::resolve_str(fname);
+
+    // 1. Direct SymphoniaEngine (DffReader) properties, ultrasonic floor, and seek accuracy.
+    let mut eng = SymphoniaEngine::new(std::fs::File::open(&path).unwrap(), Some("dff"))
+        .expect("Failed to open real DFF fixture");
+    assert_eq!(eng.sample_rate(), 88_200);
+    assert_eq!(eng.raw_sample_rate(), Some(2_822_400));
+    assert_eq!(eng.channels(), 1);
+    let dur_ms = eng.duration_ms().expect("DFF duration_ms missing");
+    assert!(
+        (dur_ms as i64 - 177_006).abs() <= 500,
+        "Unexpected DFF duration_ms={dur_ms}"
+    );
+
+    for target_ms in [30_000u64, 90_000u64, 150_000u64] {
+        eng.seek_ms(target_ms)
+            .unwrap_or_else(|e| panic!("DFF seek_ms({target_ms}) failed: {e}"));
+        let mut pcm = Vec::with_capacity(8192);
+        let mut pkt = Vec::new();
+        while pcm.len() < 4096 * 4 && eng.decode_next_frame(&mut pkt).unwrap() {
+            pcm.extend_from_slice(&pkt);
+        }
+        assert!(pcm.len() >= 6144, "DFF decoded too few frames after seek to {target_ms}ms");
+        let seg = &pcm[2048..2048 + 4096];
+        let mut peak = 0.0f32;
+        for &s in seg {
+            assert!(s.is_finite(), "DFF emitted non-finite sample after seek to {target_ms}ms");
+            peak = peak.max(s.abs());
+        }
+        assert!(
+            peak > 0.01 && peak <= 1.0,
+            "DFF peak={peak} out of bounds (0.01, 1.0] after seek to {target_ms}ms"
+        );
+        if target_ms == 30_000 {
+            let mut low_e = 0.0f64;
+            let mut ultra_e = 0.0f64;
+            for bin_hz in (500..=16_000).step_by(250) {
+                let m = dft_tone_mag(seg, bin_hz as f64, 88_200.0);
+                low_e += m * m;
+            }
+            for bin_hz in (32_000..=43_500).step_by(250) {
+                let m = dft_tone_mag(seg, bin_hz as f64, 88_200.0);
+                ultra_e += m * m;
+            }
+            let ratio_db = 10.0 * (ultra_e / low_e.max(1e-24)).log10();
+            assert!(
+                ratio_db < -60.0,
+                "Excessive ultrasonic DSD64 residual noise in DFF 32..43.5 kHz: {ratio_db:.2} dB vs audible (expected < -60 dB)"
+            );
+        }
+    }
+
+    // 2. StreamingDeck open_file + seek + render check.
+    let mut deck = StreamingDeck::new_deck(48_000, 2, 1024).unwrap();
+    assert_eq!(deck.open_file(&path), 0, "StreamingDeck::open_file failed for DFF");
+    let deck_dur = deck.duration_ms.load(Ordering::Relaxed);
+    assert!(
+        (deck_dur - 177_006).abs() <= 500,
+        "Unexpected StreamingDeck DFF duration_ms={deck_dur}"
+    );
+    assert_eq!(deck.play(), 0);
+    for target_ms in [30_000i64, 90_000i64, 150_000i64] {
+        assert_eq!(deck.seek(target_ms), 0, "deck.seek({target_ms}) failed");
+        let mut out = vec![0.0f32; 2048];
+        let mut peak = 0.0f32;
+        for _ in 0..40 {
+            deck.render_pcm(out.as_mut_ptr(), 1024);
+            for &s in &out {
+                assert!(s.is_finite(), "StreamingDeck DFF non-finite sample at {target_ms}ms");
+                peak = peak.max(s.abs());
+            }
+            if peak > 0.01 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(peak > 0.01 && peak <= 1.0, "StreamingDeck DFF silent/clipped peak={peak} at {target_ms}ms");
+    }
+    deck.stop();
 }

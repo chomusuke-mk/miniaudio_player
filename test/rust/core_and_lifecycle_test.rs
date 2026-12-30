@@ -120,6 +120,7 @@ fn test_player_coordinator_lifecycle_on_manifest_fixtures() {
         "13_Overture_for_the_Floor.webm",
         "11_Mar_de_cristal.mka",
         "29_駆け抜けて、この空を.dsf",
+        "30_Where_the_Torrent_Ceases.dff",
         "25_Velocity_of_One.ape",
     ];
 
@@ -2199,7 +2200,7 @@ fn test_unexposed_accept_ranges_http_loads_tail_metadata_without_icy_header() {
         "web/wasm VOD requests must never emit upfront Icy-MetaData header"
     );
 
-    let fixtures: [(&str, &str, &str, &str); 6] = [
+    let fixtures: [(&str, &str, &str, &str); 7] = [
         (
             "wav_24m",
             "08_Firelight_Promise_24bit_mono.wav",
@@ -2230,6 +2231,12 @@ fn test_unexposed_accept_ranges_http_loads_tail_metadata_without_icy_header() {
             "29_駆け抜けて、この空を.dsf",
             "駆け抜けて、この空を",
             "桜庭 凛 (Rin Sakuraba)",
+        ),
+        (
+            "dff",
+            "30_Where_the_Torrent_Ceases.dff",
+            "Where the Torrent Ceases",
+            "Soren Lindholm",
         ),
     ];
 

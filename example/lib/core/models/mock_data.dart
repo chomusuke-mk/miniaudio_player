@@ -391,6 +391,14 @@ abstract final class MockData {
             format: 'DSF DSD64',
             remoteOnly: false,
           ),
+          (
+            path: '30_Where_the_Torrent_Ceases.dff',
+            title: 'Where the Torrent Ceases',
+            artist: 'Soren Lindholm',
+            album: 'Between the Rain and Light',
+            format: 'DFF DSD64',
+            remoteOnly: false,
+          ),
         ];
 
     final Set<String> consumedAssets = {};

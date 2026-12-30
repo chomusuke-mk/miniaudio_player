@@ -15,7 +15,7 @@ use miniaudio_player::core::dual_source::AudioSourceCore;
 use miniaudio_player::decoder::symphonia_engine::SymphoniaEngine;
 use miniaudio_player::dsp::analysis::analyze_audio_source;
 
-const ALL_27_TRACKS: &[(&str, bool)] = &[
+const ALL_28_TRACKS: &[(&str, bool)] = &[
     // (relative filename, in_standard_library_mix)
     ("01_Apex_Momentum.mp3", true),
     ("02_Bailando_con_tu_recuerdo.opus", true),
@@ -44,6 +44,7 @@ const ALL_27_TRACKS: &[(&str, bool)] = &[
     ("25_Velocity_of_One.ape", false),
     ("27_\u{00a1}Yo_me_opongo_.caf", false),
     ("29_駆け抜けて、この空を.dsf", false),
+    ("30_Where_the_Torrent_Ceases.dff", false),
 ];
 
 const STAGE_PROFILE_TRACKS: &[&str] = &[
@@ -61,6 +62,7 @@ const STAGE_PROFILE_TRACKS: &[&str] = &[
     "25_Velocity_of_One.ape",
     "27_\u{00a1}Yo_me_opongo_.caf",
     "29_駆け抜けて、この空を.dsf",
+    "30_Where_the_Torrent_Ceases.dff",
 ];
 
 fn make_source(id: i64, path: String) -> AudioSourceCore {
@@ -115,10 +117,10 @@ fn test_analysis_performance_all_27_full_tracks() {
     );
     println!("{}", "-".repeat(90));
 
-    let mut all_ms = Vec::with_capacity(ALL_27_TRACKS.len());
+    let mut all_ms = Vec::with_capacity(ALL_28_TRACKS.len());
     let mut std_ms = Vec::new();
 
-    for (idx, &(rel, in_std)) in ALL_27_TRACKS.iter().enumerate() {
+    for (idx, &(rel, in_std)) in ALL_28_TRACKS.iter().enumerate() {
         let path = FixtureResolver::resolve_str(rel);
         let t0 = Instant::now();
         let res = analyze_audio_source(
@@ -347,6 +349,7 @@ fn print_web_analysis_ground_truth_json() {
         "25_Velocity_of_One.ape",
         "27_\u{00a1}Yo_me_opongo_.caf",
         "29_駆け抜けて、この空を.dsf",
+        "30_Where_the_Torrent_Ceases.dff",
         "hls/28_Разводят_мосты.m3u8",
     ];
 

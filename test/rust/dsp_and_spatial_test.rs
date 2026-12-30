@@ -577,3 +577,204 @@ fn test_audio_analysis_ffmpeg_reference_comparison() {
         );
     }
 }
+
+fn rms_channel(buf: &[f32], ch: usize, channels: usize) -> f32 {
+    let mut sum_sq = 0.0f64;
+    let mut count = 0usize;
+    for frame in buf.chunks_exact(channels) {
+        let v = frame[ch] as f64;
+        sum_sq += v * v;
+        count += 1;
+    }
+    if count == 0 {
+        0.0
+    } else {
+        (sum_sq / count as f64).sqrt() as f32
+    }
+}
+
+#[test]
+fn test_dsp_order_no_double_eq_in_player() {
+    use miniaudio_player::core::dsp_processor::DspProcessor;
+    use miniaudio_player::core::miniaudio_player::MiniaudioPlayer;
+    use miniaudio_player::dsp::equalizer::EqualizerParams;
+
+    let player = MiniaudioPlayer::new(48000, 2, 1024, 16, None, None).unwrap();
+    assert!(
+        !player.music_manager.inner.deck_a.eq_params.enabled,
+        "deck_a EQ must remain disabled inside MiniaudioPlayer to avoid double-EQ"
+    );
+    assert!(
+        !player.music_manager.inner.deck_b.eq_params.enabled,
+        "deck_b EQ must remain disabled inside MiniaudioPlayer to avoid double-EQ"
+    );
+
+    let mut dsp = DspProcessor::new(48000, 2);
+    let eq = EqualizerParams {
+        enabled: true,
+        hz1k: 6.0,
+        ..EqualizerParams::default()
+    };
+    dsp.set_equalizer(&eq);
+
+    let input = SignalGenerator::sine_wave_f32(4096, 48000, 2, 1000.0);
+    let mut buf = input.clone();
+    dsp.process(&mut buf);
+
+    // Measure settled second half: +6 dB is ~1.995x (double-EQ +12 dB would be ~3.98x).
+    let half = buf.len() / 2;
+    let in_rms = rms_channel(&input[half..], 0, 2);
+    let out_rms = rms_channel(&buf[half..], 0, 2);
+    let ratio = out_rms / in_rms;
+    assert!(
+        (1.7..=2.3).contains(&ratio),
+        "Expected single +6 dB EQ ratio in [1.7, 2.3], got {ratio:.3}"
+    );
+}
+
+#[test]
+fn test_dsp_order_mono_folds_reverb_and_spatial_panner_tails() {
+    use miniaudio_player::core::dsp_processor::DspProcessor;
+    use miniaudio_player::dsp::spatial_panner::SpatialPannerConfig;
+
+    let mut dsp = DspProcessor::new(48000, 2);
+    dsp.set_spatial_panner(SpatialPannerConfig {
+        enabled: true,
+        x: -1.0,
+        y: 0.0,
+        orbit: false,
+        orbit_speed: 0.0,
+    });
+    dsp.set_reverb(ReverbConfig {
+        enabled: 1,
+        room_size: 0.8,
+        damping: 0.2,
+        width: 1.0,
+        wet: 0.8,
+        dry: 0.5,
+    });
+    dsp.set_mono(true);
+
+    let mut active = SignalGenerator::sine_wave_f32(4096, 48000, 2, 440.0);
+    dsp.process(&mut active);
+    for (i, frame) in active.as_chunks::<2>().0.iter().enumerate() {
+        assert!(
+            (frame[0] - frame[1]).abs() < 1e-5,
+            "Active frame {i} not mono: L={}, R={}",
+            frame[0],
+            frame[1]
+        );
+    }
+
+    let mut tail = vec![0.0f32; 4096 * 2];
+    dsp.process(&mut tail);
+    let tail_rms = rms_channel(&tail, 0, 2);
+    assert!(
+        tail_rms > 1e-4,
+        "Expected non-silent reverb tail, got rms={tail_rms}"
+    );
+    for (i, frame) in tail.as_chunks::<2>().0.iter().enumerate() {
+        assert!(
+            (frame[0] - frame[1]).abs() < 1e-5,
+            "Tail frame {i} not mono: L={}, R={}",
+            frame[0],
+            frame[1]
+        );
+    }
+}
+
+#[test]
+fn test_dsp_order_balance_applies_after_reverb_and_mono() {
+    use miniaudio_player::core::dsp_processor::DspProcessor;
+
+    let mut dsp = DspProcessor::new(48000, 2);
+    dsp.set_mono(true);
+    dsp.set_reverb(ReverbConfig {
+        enabled: 1,
+        room_size: 0.8,
+        damping: 0.2,
+        width: 1.0,
+        wet: 0.8,
+        dry: 0.5,
+    });
+    dsp.set_balance(-1.0);
+
+    // Let balance smoother settle completely.
+    let mut warmup = SignalGenerator::sine_wave_f32(4096, 48000, 2, 440.0);
+    dsp.process(&mut warmup);
+
+    let mut active = SignalGenerator::sine_wave_f32(2048, 48000, 2, 440.0);
+    dsp.process(&mut active);
+    let active_l = rms_channel(&active, 0, 2);
+    let active_r = rms_channel(&active, 1, 2);
+    assert!(active_l > 0.05, "Expected strong L active energy, got {active_l}");
+    assert!(active_r < 1e-4, "Expected silenced R active energy, got {active_r}");
+
+    let mut tail = vec![0.0f32; 2048 * 2];
+    dsp.process(&mut tail);
+    let tail_l = rms_channel(&tail, 0, 2);
+    let tail_r = rms_channel(&tail, 1, 2);
+    assert!(tail_l > 1e-3, "Expected strong L reverb tail energy, got {tail_l}");
+    assert!(tail_r < 1e-4, "Expected silenced R reverb tail energy, got {tail_r}");
+}
+
+#[test]
+fn test_dsp_order_crossfeed_applies_after_spatial_panner_and_reverb() {
+    use miniaudio_player::core::dsp_processor::DspProcessor;
+    use miniaudio_player::dsp::spatial_panner::SpatialPannerConfig;
+
+    let pan_left = SpatialPannerConfig {
+        enabled: true,
+        x: -1.0,
+        y: 0.0,
+        orbit: false,
+        orbit_speed: 0.0,
+    };
+
+    let mut with_cf = DspProcessor::new(48000, 2);
+    with_cf.set_spatial_panner(pan_left);
+    with_cf.set_crossfeed(CrossfeedConfig::MOFFAT_BAUER);
+
+    let mut without_cf = DspProcessor::new(48000, 2);
+    without_cf.set_spatial_panner(pan_left);
+
+    let mut buf_with = SignalGenerator::sine_wave_f32(4096, 48000, 2, 300.0);
+    let mut buf_without = buf_with.clone();
+    with_cf.process(&mut buf_with);
+    without_cf.process(&mut buf_without);
+
+    let half = buf_with.len() / 2;
+    let r_with = rms_channel(&buf_with[half..], 1, 2);
+    let r_without = rms_channel(&buf_without[half..], 1, 2);
+    assert!(
+        r_with > 0.01 && r_with > r_without * 1.5,
+        "Expected BS2B crossfeed to bleed 300 Hz into R after SpatialPanner: with={r_with}, without={r_without}"
+    );
+
+    with_cf.set_crossfeed(CrossfeedConfig::default());
+    assert!(
+        with_cf.crossfeed.is_dormant(),
+        "Disabling BS2B crossfeed must clear state and mark it dormant"
+    );
+}
+
+#[test]
+fn test_dsp_order_limiter_disabled_does_not_clamp_in_decks() {
+    use miniaudio_player::core::music_manager::MusicManager;
+    use std::sync::atomic::Ordering;
+
+    let mm = MusicManager::new(48000, 2, 1024).unwrap();
+    assert!(
+        !mm.inner.deck_a.limiter_enabled.load(Ordering::Relaxed),
+        "deck_a limiter must be disabled inside MusicManager"
+    );
+    assert!(
+        !mm.inner.deck_b.limiter_enabled.load(Ordering::Relaxed),
+        "deck_b limiter must be disabled inside MusicManager"
+    );
+
+    let limiter = SoftLimiter::new(false);
+    let mut samples = vec![1.5f32, -1.5f32, 1.8f32, -1.8f32];
+    limiter.process_frames(&mut samples);
+    assert!(samples[0] > 1.49 && samples[2] > 1.79);
+}

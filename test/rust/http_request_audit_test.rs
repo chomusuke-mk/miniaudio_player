@@ -38,8 +38,8 @@ struct AuditTrackSpec {
     is_hls: bool,
 }
 
-/// Canonical 28 playable tracks matching `seek_buffer_matrix_test.rs`.
-const CATALOG_28: &[AuditTrackSpec] = &[
+/// Canonical 29 playable tracks matching `seek_buffer_matrix_test.rs`.
+const CATALOG_29: &[AuditTrackSpec] = &[
     AuditTrackSpec { rel_path: "01_Apex_Momentum.mp3", format_label: "MP3 VBR", max_open_206: 1, is_hls: false },
     AuditTrackSpec { rel_path: "02_Bailando_con_tu_recuerdo.opus", format_label: "Opus", max_open_206: 1, is_hls: false },
     AuditTrackSpec { rel_path: "03_Before_The_Dawn_cbr_noxing.mp3", format_label: "MP3 CBR", max_open_206: 1, is_hls: false },
@@ -68,6 +68,7 @@ const CATALOG_28: &[AuditTrackSpec] = &[
     AuditTrackSpec { rel_path: "27_¡Yo_me_opongo_.caf", format_label: "CAF", max_open_206: 0, is_hls: false },
     AuditTrackSpec { rel_path: "hls/28_Разводят_мосты.m3u8", format_label: "HLS VOD", max_open_206: 0, is_hls: true },
     AuditTrackSpec { rel_path: "29_駆け抜けて、この空を.dsf", format_label: "DSF DSD64", max_open_206: 1, is_hls: false },
+    AuditTrackSpec { rel_path: "30_Where_the_Torrent_Ceases.dff", format_label: "DFF DSD64", max_open_206: 1, is_hls: false },
 ];
 
 fn percent_encode_rel(rel: &str) -> String {
@@ -130,7 +131,7 @@ struct AuditHttpServer {
 impl AuditHttpServer {
     fn start(fixtures_dir: PathBuf) -> Self {
         let mut map: HashMap<String, Arc<[u8]>> = HashMap::new();
-        for spec in CATALOG_28 {
+        for spec in CATALOG_29 {
             let full = fixtures_dir.join(spec.rel_path);
             let data = std::fs::read(&full)
                 .unwrap_or_else(|e| panic!("Failed to read fixture {:?}: {}", full, e));
@@ -541,12 +542,12 @@ fn test_all_28_tracks_http_open_request_budget() {
     let mut violations: Vec<String> = Vec::new();
 
     eprintln!(
-        "\n=== HTTP OPEN AUDIT ACROSS ALL 28 TRACKS (playback open) ===\n\
+        "\n=== HTTP OPEN AUDIT ACROSS ALL 29 TRACKS (playback open) ===\n\
          {:<4} {:<11} {:<45} {:>4} {:>4} {:>10} {:>10}",
         "#", "Format", "Track", "200s", "206s", "200_Bytes", "206_Bytes"
     );
 
-    for (idx, spec) in CATALOG_28.iter().enumerate() {
+    for (idx, spec) in CATALOG_29.iter().enumerate() {
         server.reset_stats();
         server.set_profile(0, 0);
 
@@ -803,6 +804,7 @@ fn test_analysis_http_request_budget_and_metadata_integrity() {
         ("25_Velocity_of_One.ape", "APE", 1, false),
         ("27_¡Yo_me_opongo_.caf", "CAF", 0, false),
         ("29_駆け抜けて、この空を.dsf", "DSF", 1, false),
+        ("30_Where_the_Torrent_Ceases.dff", "DFF", 1, false),
     ];
 
     eprintln!("\n=== ANALYSIS HTTP 206 BUDGET AUDIT ===");
@@ -908,6 +910,7 @@ fn test_http_analysis_ground_truth_parity_with_local_files() {
         ("25_Velocity_of_One.ape", "APE"),
         ("27_¡Yo_me_opongo_.caf", "CAF"),
         ("29_駆け抜けて、この空を.dsf", "DSF DSD64"),
+        ("30_Where_the_Torrent_Ceases.dff", "DFF DSD64"),
     ];
 
     eprintln!("\n=== FULL-TRACK HTTP vs LOCAL ANALYSIS GROUND-TRUTH PARITY ===");

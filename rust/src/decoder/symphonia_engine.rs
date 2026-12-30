@@ -1,6 +1,6 @@
 //! Unified Audio Decoder Facade & Probing Pipeline.
 //!
-//! Orchestrates format detection across `ExtendedPcmReader`, `DsfReader`, `ApeReader`,
+//! Orchestrates format detection across `ExtendedPcmReader`, `DsfReader`, `DffReader`, `ApeReader`,
 //! `WavpackReader`, and Symphonia container/codec readers via a clean black-box interface.
 
 use symphonia::core::codecs::audio::{
@@ -18,6 +18,7 @@ use symphonia::core::meta::{MetadataOptions, RawTag, RawValue};
 use symphonia::core::units::{Duration as SymphoniaDuration, Time, TimeBase, Timestamp};
 use super::aac_decoder::RustyAacDecoder;
 use super::ape::{ApeProbe, ApeReader};
+use super::dff::{DffProbe, DffReader};
 use super::dsf::{DsfProbe, DsfReader};
 use super::extended_pcm::{ExtendedPcmProbe, ExtendedPcmReader};
 use symphonia_opus::OpusDecoder;
@@ -652,6 +653,8 @@ enum EngineBackend {
     ExtendedPcm(ExtendedPcmReader),
     /// Native Sony DSF 1-bit PDM reader and Kaiser FIR decimator.
     Dsf(DsfReader),
+    /// Native Philips DSDIFF (`.dff`) 1-bit PDM reader and Kaiser FIR decimator.
+    Dff(Box<DffReader>),
     /// Native Monkey's Audio (`.ape`) reader.
     Ape(Box<ApeReader>),
     /// Native streaming WavPack (`.wv`) reader.
@@ -790,6 +793,35 @@ impl SymphoniaEngine {
             DsfProbe::NotMatched(src) => src,
         };
 
+        let boxed_source = match DffReader::try_new(boxed_source)? {
+            DffProbe::Matched(dff) => {
+                crate::map_log!(
+                    3,
+                    "[DECODER] Selected Dff backend: pcm_sr={}Hz, raw_sr={}Hz, ch={}",
+                    dff.sample_rate(),
+                    dff.raw_sample_rate(),
+                    dff.channels()
+                );
+                return Ok(Self {
+                    sample_rate: dff.sample_rate(),
+                    raw_sample_rate: Some(dff.raw_sample_rate()),
+                    channels: dff.channels(),
+                    bits_per_sample: Some(dff.bits_per_sample()),
+                    codec: "DSD",
+                    container_format: "DFF",
+                    lossless: true,
+                    duration_ms: dff.duration_ms(),
+                    symphonia_meta: SymphoniaExtractedMeta::default(),
+                    backend: EngineBackend::Dff(dff),
+                    anchor_ms: 0,
+                    frames_from_anchor: 0,
+                    append_scratch: Vec::new(),
+                    is_windowed: false,
+                });
+            }
+            DffProbe::NotMatched(src) => src,
+        };
+
         let boxed_source = match ApeReader::try_new(boxed_source)? {
             ApeProbe::Matched(ape) => {
                 let sr = ape.sample_rate();
@@ -921,7 +953,7 @@ impl SymphoniaEngine {
         self.codec
     }
 
-    /// Returns the canonical container format identifier (`"MP3"`, `"FLAC"`, `"Ogg"`, `"MP4"`, `"WAV"`, `"RF64"`, `"RIFX"`, `"W64"`, `"AIFF"`, `"CAF"`, `"Matroska"`, `"WebM"`, `"ADTS"`, `"DSF"`, `"APE"`, `"WavPack"`).
+    /// Returns the canonical container format identifier (`"MP3"`, `"FLAC"`, `"Ogg"`, `"MP4"`, `"WAV"`, `"RF64"`, `"RIFX"`, `"W64"`, `"AIFF"`, `"CAF"`, `"Matroska"`, `"WebM"`, `"ADTS"`, `"DSF"`, `"DFF"`, `"APE"`, `"WavPack"`).
     #[inline]
     pub fn container_format(&self) -> &'static str {
         self.container_format
@@ -943,6 +975,7 @@ impl SymphoniaEngine {
             "APE" => Some("ape"),
             "WavPack" => Some("wv"),
             "DSF" => Some("dsf"),
+            "DFF" => Some("dff"),
             _ => match self.codec {
                 "MP2" => Some("mp2"),
                 "MP3" => Some("mp3"),
@@ -1003,6 +1036,7 @@ impl SymphoniaEngine {
         let ok = match &mut self.backend {
             EngineBackend::ExtendedPcm(pcm) => pcm.decode_next_frame(out_pcm)?,
             EngineBackend::Dsf(dsf) => dsf.decode_next_frame(out_pcm)?,
+            EngineBackend::Dff(dff) => dff.decode_next_frame(out_pcm)?,
             EngineBackend::Ape(ape) => ape.decode_next_frame(out_pcm)?,
             EngineBackend::WavPack(wv) => wv.decode_next_frame(out_pcm)?,
             EngineBackend::Symphonia(session) => {
@@ -1028,6 +1062,7 @@ impl SymphoniaEngine {
         let ok = match &mut self.backend {
             EngineBackend::ExtendedPcm(pcm) => pcm.decode_next_frame_append(out_pcm)?,
             EngineBackend::Dsf(dsf) => dsf.decode_next_frame_append(out_pcm)?,
+            EngineBackend::Dff(dff) => dff.decode_next_frame_append(out_pcm)?,
             EngineBackend::Ape(ape) => {
                 let res = ape.decode_next_frame(&mut self.append_scratch)?;
                 if res {
@@ -1087,6 +1122,10 @@ impl SymphoniaEngine {
             }
             EngineBackend::Dsf(dsf) => {
                 dsf.seek_ms(position_ms)?;
+                position_ms
+            }
+            EngineBackend::Dff(dff) => {
+                dff.seek_ms(position_ms)?;
                 position_ms
             }
             EngineBackend::Ape(ape) => {

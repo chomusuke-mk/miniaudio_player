@@ -1,7 +1,8 @@
 //! Comprehensive multi-codec audio metadata parser and normalizer.
 //!
-//! Combines `lofty` tag parsing (ID3v1, ID3v2, Vorbis Comments, MP4/iTunes `ilst`, APEv2,
-//! RIFF INFO, AIFF Text), binary ID3v2 `CHAP` chapter extraction, DSF/RF64/RIFX/W64/BWF
+//! Combines `lofty` tag parsing (ID3v1, ID3v2, Lyrics3 v1/v2, Vorbis Comments, MP4/iTunes `ilst`,
+//! APEv2, RIFF INFO, AIFF Text, DSF, DFF/DSDIFF), binary ID3v2 `CHAP` chapter extraction,
+//! and RF64/RIFX/W64/BWF/CAF/MP4-`chpl`/AIFF fallback extractors.
 //! chunk extractors, Symphonia `MetadataRevision`/`Visual`/`Cue` bridging (Matroska/WebM/MKA, CAF),
 //! and live Shoutcast/Icecast ICY stream metadata into a unified [`RustAudioMetadata`] model.
 
@@ -268,10 +269,12 @@ impl UniversalMetadataExtractor {
         if !out.bytes.is_empty() {
             let needs_id3_fallback = out.id3v2_version.is_none()
                 && (!parsed_any_lofty
-                    || out
-                        .tag_formats
-                        .iter()
-                        .any(|f| matches!(f.as_str(), "RiffInfo" | "AiffText" | "ID3v1")));
+                    || out.tag_formats.iter().any(|f| {
+                        matches!(
+                            f.as_str(),
+                            "ID3v2" | "RiffInfo" | "AiffText" | "DffText" | "ID3v1"
+                        )
+                    }));
             let bytes_snapshot = if !parsed_any_lofty
                 || needs_id3_fallback
                 || out.chapters.is_empty()
@@ -367,6 +370,38 @@ impl UniversalMetadataExtractor {
     }
 }
 
+/// Ingests all tags from a `lofty` `TaggedFile` into `out` in deterministic priority order:
+/// primary tag first, then non-ID3v1 tags (so Lyrics3v2's untruncated ETT/EAR/EAL, APE, DffText,
+/// and AiffText win over ID3v1's 30-char truncated fields), and ID3v1 last as fallback.
+fn ingest_lofty_tagged_file(
+    tagged_file: &lofty::file::TaggedFile,
+    out: &mut RustAudioMetadata,
+    consumed_custom_keys: &mut HashSet<String>,
+) {
+    let tags = tagged_file.tags();
+    for t in tags {
+        let fmt_name = map_lofty_tag_type(t.tag_type());
+        if !out.tag_formats.iter().any(|existing| existing == fmt_name) {
+            out.tag_formats.push(fmt_name.to_string());
+        }
+    }
+
+    let primary_ptr = tagged_file.primary_tag().map(|p| p as *const Tag);
+    if let Some(primary) = tagged_file.primary_tag() {
+        ingest_lofty_tag(primary, out, consumed_custom_keys);
+    }
+    for tag in tags {
+        if Some(tag as *const Tag) != primary_ptr && tag.tag_type() != TagType::Id3v1 {
+            ingest_lofty_tag(tag, out, consumed_custom_keys);
+        }
+    }
+    for tag in tags {
+        if Some(tag as *const Tag) != primary_ptr && tag.tag_type() == TagType::Id3v1 {
+            ingest_lofty_tag(tag, out, consumed_custom_keys);
+        }
+    }
+}
+
 /// Attempts to probe and parse tags from seekable `reader` using `lofty`, populating `out` and `consumed_custom_keys`.
 fn try_parse_with_lofty<R: Read + Seek>(
     reader: &mut R,
@@ -404,29 +439,11 @@ fn try_parse_with_lofty<R: Read + Seek>(
         return false;
     };
 
-    let tags = tagged_file.tags();
-    if tags.is_empty() {
+    if tagged_file.tags().is_empty() {
         return false;
     }
 
-    for t in tags {
-        let fmt_name = map_lofty_tag_type(t.tag_type());
-        if !out.tag_formats.iter().any(|existing| existing == fmt_name) {
-            out.tag_formats.push(fmt_name.to_string());
-        }
-    }
-
-    // Populate from primary tag first, then fill missing fields from any other tags
-    let primary_ptr = tagged_file.primary_tag().map(|p| p as *const Tag);
-    if let Some(primary) = tagged_file.primary_tag() {
-        ingest_lofty_tag(primary, out, consumed_custom_keys);
-    }
-    for tag in tags {
-        if Some(tag as *const Tag) != primary_ptr {
-            ingest_lofty_tag(tag, out, consumed_custom_keys);
-        }
-    }
-
+    ingest_lofty_tagged_file(&tagged_file, out, consumed_custom_keys);
     true
 }
 
@@ -653,7 +670,30 @@ fn ingest_lofty_tag(
         }
     }
 
-    // Extended 63 fields (1:1 parity with haudiotagger::ExtendedTag)
+    // Companion `COMT` comments for AIFF (lofty 0.26 stopped auto-converting COMT into `Tag`)
+    // and DFF (`DffTextChunks.comments`).
+    if out.comment.is_none() && tag.has_format_specific_items() {
+        match tag.tag_type() {
+            TagType::AiffText => {
+                let aiff = lofty::iff::aiff::AiffTextChunks::from(tag.clone());
+                if let Some(comments) = aiff.comments {
+                    out.comment = comments
+                        .into_iter()
+                        .map(|c| c.text.trim().to_string())
+                        .find(|s| !s.is_empty());
+                }
+            }
+            TagType::DffText => {
+                let dff = lofty::iff::dff::DffTextChunks::from(tag.clone());
+                out.comment = dff
+                    .comments
+                    .into_iter()
+                    .map(|c| c.text.trim().to_string())
+                    .find(|s| !s.is_empty());
+            }
+            _ => {}
+        }
+    }
     ingest_extended_from_lofty(tag, &mut out.extended, consumed_custom_keys);
 
     let unmapped_items = extract_raw_lofty_items(tag, out);
@@ -828,7 +868,7 @@ fn extract_raw_lofty_items(tag: &Tag, out: &mut RustAudioMetadata) -> Vec<(Strin
     match tag.tag_type() {
         TagType::Id3v2 => {
             let id3v2 = lofty::id3::v2::Id3v2Tag::from(tag.clone());
-            if out.id3v2_version.is_none() {
+            if out.id3v2_version.is_none() && tag.has_format_specific_items() {
                 out.id3v2_version = Some(match id3v2.original_version() {
                     lofty::id3::v2::Id3v2Version::V2 => RustId3v2Version::V2,
                     lofty::id3::v2::Id3v2Version::V3 => RustId3v2Version::V3,
@@ -1376,10 +1416,11 @@ fn ingest_extended_from_lofty(
 }
 
 // =========================================================================
-// Special Container Extractors (DSF, RF64, RIFX, W64, BWF)
+// Special Container Extractors (RF64, RIFX, W64, BWF, CAF, MP4 chpl, AIFF fallback)
 // =========================================================================
 
-/// Dispatches seekable container-specific metadata extractors (DSF, RF64/RIFX/RIFF, W64, CAF, MP4 `chpl`, AIFF) over `reader` into `out`, tracking `consumed`.
+/// Dispatches seekable container-specific metadata extractors (RF64/RIFX/RIFF, W64, CAF, MP4 `chpl`, AIFF fallback) over `reader` into `out`, tracking `consumed`.
+/// Note: DSF, DFF (DSDIFF), and Lyrics3 v1/v2 are parsed natively by `lofty 0.26.0`.
 fn try_parse_special_containers_seekable<R: Read + Seek>(
     reader: &mut R,
     out: &mut RustAudioMetadata,
@@ -1393,21 +1434,7 @@ fn try_parse_special_containers_seekable<R: Read + Seek>(
         return;
     }
 
-    // 1. DSF container ("DSD ")
-    if &header[0..4] == b"DSD " && n >= 28 {
-        let meta_offset = u64::from_le_bytes(header[20..28].try_into().unwrap_or([0; 8]));
-        if meta_offset > 0 && reader.seek(SeekFrom::Start(meta_offset)).is_ok() {
-            let mut id3_buf = Vec::new();
-            if reader.take(16 * 1024 * 1024).read_to_end(&mut id3_buf).is_ok()
-                && id3_buf.starts_with(b"ID3")
-            {
-                parse_raw_id3v2_slice(&id3_buf, out, consumed);
-            }
-        }
-        return;
-    }
-
-    // 2. RF64 or RIFX or BWF/WAV
+    // 1. RF64 or RIFX or BWF/WAV
     if (&header[0..4] == b"RF64" || &header[0..4] == b"RIFX" || &header[0..4] == b"RIFF")
         && &header[8..12] == b"WAVE"
     {
@@ -1829,6 +1856,7 @@ fn parse_raw_id3v2_slice(
 ) {
     let has_leading_id3v2 = id3_slice.starts_with(b"ID3") && id3_slice.len() >= 10;
     let has_trailing_tag = id3_slice.starts_with(b"APETAGEX")
+        || id3_slice.starts_with(b"LYRICSBEGIN")
         || (id3_slice.len() >= 128
             && &id3_slice[id3_slice.len() - 128..id3_slice.len() - 125] == b"TAG");
     if !has_leading_id3v2 && !has_trailing_tag {
@@ -1872,13 +1900,7 @@ fn parse_raw_id3v2_slice(
         .options(options)
         .read()
     {
-        for t in tagged.tags() {
-            let fmt_name = map_lofty_tag_type(t.tag_type());
-            if !out.tag_formats.iter().any(|existing| existing == fmt_name) {
-                out.tag_formats.push(fmt_name.to_string());
-            }
-            ingest_lofty_tag(t, out, consumed);
-        }
+        ingest_lofty_tagged_file(&tagged, out, consumed);
     }
 }
 
@@ -2138,7 +2160,62 @@ fn extract_id3v2_header_and_chapters_from_reader<R: Read + Seek>(
     out: &mut RustAudioMetadata,
 ) {
     let mut header = [0u8; 10];
-    if reader.read_exact(&mut header).is_err() || &header[0..3] != b"ID3" {
+    if reader.read_exact(&mut header).is_err() {
+        return;
+    }
+    if &header[0..4] == b"DSD " {
+        let mut rest = [0u8; 18];
+        if reader.read_exact(&mut rest).is_err() {
+            return;
+        }
+        let meta_offset = u64::from_le_bytes(rest[10..18].try_into().unwrap_or([0; 8]));
+        if meta_offset == 0
+            || reader.seek(SeekFrom::Start(meta_offset)).is_err()
+            || reader.read_exact(&mut header).is_err()
+        {
+            return;
+        }
+    } else if &header[0..4] == b"FRM8" {
+        let mut rest = [0u8; 6];
+        if reader.read_exact(&mut rest).is_err() || &rest[2..6] != b"DSD " {
+            return;
+        }
+        let mut frm8_size_bytes = [0u8; 8];
+        frm8_size_bytes[0..6].copy_from_slice(&header[4..10]);
+        frm8_size_bytes[6..8].copy_from_slice(&rest[0..2]);
+        let form_size = u64::from_be_bytes(frm8_size_bytes);
+        let form_end = 12u64.saturating_add(form_size);
+        let mut pos = 16u64;
+        let mut found = false;
+        while pos.saturating_add(12) <= form_end {
+            if reader.seek(SeekFrom::Start(pos)).is_err() {
+                break;
+            }
+            let mut chdr = [0u8; 12];
+            if reader.read_exact(&mut chdr).is_err() {
+                break;
+            }
+            let cid = &chdr[0..4];
+            let csz = u64::from_be_bytes(chdr[4..12].try_into().unwrap_or([0; 8]));
+            let payload_start = pos.saturating_add(12);
+            if cid == b"ID3 " || cid == b"id3 " {
+                if reader.read_exact(&mut header).is_ok() {
+                    found = true;
+                }
+                break;
+            }
+            let padded = csz.saturating_add(csz & 1);
+            let next_pos = payload_start.saturating_add(padded);
+            if next_pos <= pos {
+                break;
+            }
+            pos = next_pos;
+        }
+        if !found {
+            return;
+        }
+    }
+    if &header[0..3] != b"ID3" {
         return;
     }
     let version = header[3];
@@ -3252,6 +3329,9 @@ fn map_lofty_tag_type(t: TagType) -> &'static str {
         TagType::VorbisComments => "VorbisComments",
         TagType::RiffInfo => "RiffInfo",
         TagType::AiffText => "AiffText",
+        TagType::DffText => "DffText",
+        TagType::Lyrics3 => "Lyrics3",
+        TagType::Lyrics3v2 => "Lyrics3v2",
         _ => "Unknown",
     }
 }

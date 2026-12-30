@@ -185,7 +185,7 @@ void _assertMetadataMatches(_ExpectedTrack exp, AudioMetadata meta) {
       reason: '${exp.relPath}: extended fields mismatch');
 }
 
-const List<_ExpectedTrack> _expectations27 = [
+const List<_ExpectedTrack> _expectations28 = [
   _ExpectedTrack(
     relPath: "example/assets/music/01_Apex_Momentum.mp3",
     reqTagFmt: "ID3v2",
@@ -2589,7 +2589,7 @@ const List<_ExpectedTrack> _expectations27 = [
     year: 2026,
     genre: "J-Pop",
     trackNumber: 29,
-    trackTotal: 29,
+    trackTotal: 30,
     discNumber: 1,
     discTotal: 2,
     lyrics: "蒼い風を切って、どこまでも駆け抜ける！",
@@ -2673,7 +2673,7 @@ const List<_ExpectedTrack> _expectations27 = [
         podcastKeywords: "audio, rust, flutter, dsf, lossless-test",
         setSubtitle: "Disc 1: Format Coverage Suite",
         showName: "Miniaudio Audio Showcase",
-        contentGroup: "Miniaudio Format Matrix (29 Tracks)",
+        contentGroup: "Miniaudio Format Matrix (30 Tracks)",
         trackSubtitle: "[DSF Reference Edition]",
         language: "jpn",
         script: "Jpan",
@@ -2685,6 +2685,114 @@ const List<_ExpectedTrack> _expectations27 = [
         encoderSoftware: "FFmpeg + Mutagen + Pillow",
         encoderSettings: "48kHz / Mastering Profile 29"),
   ),
+  _ExpectedTrack(
+    relPath: "example/assets/music/30_Where_the_Torrent_Ceases.dff",
+    reqTagFmt: "ID3v2",
+    id3v2Version: Id3v2Version.v4,
+    title: "Where the Torrent Ceases",
+    trackArtist: "Soren Lindholm",
+    album: "Between the Rain and Light",
+    albumArtist: "Chomusuke Ensemble",
+    year: 2026,
+    genre: "Orchestral Cinematic",
+    trackNumber: 30,
+    trackTotal: 30,
+    discNumber: 1,
+    discTotal: 2,
+    lyrics:
+        "[00:06.00]Beyond the raging waters the valley holds its breath\n[00:24.00]Where the torrent ceases, golden stillness wakes",
+    comment:
+        "Royalty-free fixture 30_Where_the_Torrent_Ceases.dff generated for miniaudio_player",
+    bpm: 98.0,
+    replayGainTrackGain: "-3.30 dB",
+    replayGainTrackPeak: "0.944061",
+    replayGainAlbumGain: "-3.30 dB",
+    replayGainAlbumPeak: "0.944061",
+    pictures: [
+      _ExpectedPic(
+          type: PictureType.coverFront,
+          mime: MimeType.jpeg,
+          description: "Front Cover",
+          byteLength: 65202)
+    ],
+    chapters: [
+      _ExpectedChapter("Intro & Theme", 0),
+      _ExpectedChapter("Main Progression", 59002),
+      _ExpectedChapter("Climax & Outro", 118004)
+    ],
+    customTags: {
+      "STUDIO_ENGINE": "miniaudio_player",
+      "ASSET_LICENSE": "CC0-1.0"
+    },
+    extended: ExtendedMetadata(
+        musicBrainzRecordingId: "22e6173c-7660-f085-546b-e2280f7dcc7d",
+        musicBrainzTrackId: "34cb80b1-f32c-e576-c68d-c4669898a989",
+        musicBrainzReleaseId: "6e84f95f-c930-3a5a-39c3-60e99856e805",
+        musicBrainzReleaseGroupId: "b679c54e-2aa1-254c-7fe1-0c40b7be579b",
+        musicBrainzArtistId: "4ac6d77c-1b8c-de2e-4faf-167c24b3e96a",
+        musicBrainzReleaseArtistId: "23b66628-e8ca-70f4-2ba9-8bd34c5eae76",
+        musicBrainzWorkId: "73e4bb6b-c723-bce9-1c68-ba8f832d75ab",
+        musicBrainzReleaseType: "Album",
+        acoustId: "9d21de29-978a-07c1-c875-a382334e7c01",
+        acoustIdFingerprint:
+            "AQADt22e6173c7660f085546be2280f7d_CC0_MINIAUDIO_30",
+        isrc: "ZZCHM2600030",
+        barcode: "000000000030",
+        catalogNumber: "MAP-CAT-030",
+        arranger: "Lukas Lind",
+        conductor: "Nadia Alverez",
+        director: "Taro Watanabe",
+        engineer: "Javier Studio Lab",
+        lyricist: "Soren Lindholm",
+        mixDj: "DJ Chomusuke",
+        mixEngineer: "Mina Solberg",
+        performer: "Soren Lindholm (Synth & Vocals)",
+        producer: "Chomusuke Production",
+        publisher: "Chomusuke Open Audio Press",
+        label: "Chomusuke Open Records",
+        remixer: "Studio DSP Rework",
+        writer: "Soren Lindholm",
+        composer: "Soren Lindholm",
+        originalLyricist: "Soren Lindholm",
+        recordingDate: "2026-05-15",
+        releaseDate: "2026-06-01",
+        originalReleaseDate: "2026-04-10",
+        initialKey: "Dm",
+        color: "Midnight Indigo",
+        mood: "Cinematic",
+        audioFileUrl:
+            "https://github.com/chomusuke-mk/miniaudio_player_assets/blob/main/30_Where_the_Torrent_Ceases.dff",
+        audioSourceUrl: "https://github.com/chomusuke-mk/miniaudio_player",
+        commercialInformationUrl: "https://pub.dev/packages/miniaudio_player",
+        copyrightUrl: "https://creativecommons.org/publicdomain/zero/1.0/",
+        trackArtistUrl: "https://github.com/chomusuke-mk",
+        radioStationUrl: "https://chomusuke-mk.github.io/radio",
+        paymentUrl: "https://pub.dev/packages/miniaudio_player/license",
+        publisherUrl: "https://github.com/chomusuke-mk/miniaudio_player_assets",
+        copyrightMessage:
+            "CC0 1.0 Public Domain Dedication (2026) Chomusuke Studio",
+        license: "CC0-1.0",
+        podcastDescription:
+            "Copyright-free fixture #30 (dff) for miniaudio_player testing.",
+        podcastSeriesCategory: "Audio Testing / DSP Showcase",
+        podcastUrl:
+            "https://raw.githubusercontent.com/chomusuke-mk/miniaudio_player_assets/main/hls/28_%D0%A0%D0%B0%D0%B7%D0%B2%D0%BE%D0%B4%D1%8F%D1%82_%D0%BC%D0%BE%D1%81%D1%82%D1%8B.m3u8",
+        podcastGlobalUniqueId: "miniaudio-fixture-30-dff",
+        podcastKeywords: "audio, rust, flutter, dff, lossless-test",
+        setSubtitle: "Disc 1: Format Coverage Suite",
+        showName: "Miniaudio Audio Showcase",
+        contentGroup: "Miniaudio Format Matrix (30 Tracks)",
+        trackSubtitle: "[DFF Reference Edition]",
+        language: "eng",
+        script: "Latn",
+        parentalAdvisory: "0",
+        fileOwner: "miniaudio_player Test Suite",
+        originalFileName: "Where_the_Torrent_Ceases.mp4",
+        originalMediaType: "DIG",
+        encodedBy: "miniaudio_player build_assets.py",
+        encoderSoftware: "FFmpeg + Mutagen + Pillow",
+        encoderSettings: "48kHz / Mastering Profile 30"),
+  ),
 ];
 
 void main() {
@@ -2694,8 +2802,8 @@ void main() {
     await MiniaudioPlayer.ensureInitialized();
   });
 
-  group('Dart Static Analysis Coverage (All 27 Fixtures)', () {
-    for (final exp in _expectations27) {
+  group('Dart Static Analysis Coverage (All 28 Fixtures)', () {
+    for (final exp in _expectations28) {
       final fileName = exp.relPath.split('/').last;
       test('analyzeAudio: $fileName', () async {
         final file = _resolveRelativeAsset(exp.relPath);
@@ -2710,6 +2818,9 @@ void main() {
         expect(res.metadata, isNotNull,
             reason: '${exp.relPath}: analyzeAudio returned null metadata');
         _assertMetadataMatches(exp, res.metadata!);
+        if (exp.relPath.endsWith('.dff')) {
+          expect(res.metadata!.tagFormats, contains('DffText'));
+        }
       });
     }
 
@@ -2725,9 +2836,10 @@ void main() {
         'example/assets/music/25_Velocity_of_One.ape',
         'example/assets/music/27_\u00a1Yo_me_opongo_.caf',
         'example/assets/music/29_\u99c6\u3051\u629c\u3051\u3066\u3001\u3053\u306e\u7a7a\u3092.dsf',
+        'example/assets/music/30_Where_the_Torrent_Ceases.dff',
       ];
       for (final rel in syncRelPaths) {
-        final exp = _expectations27.firstWhere((e) => e.relPath == rel);
+        final exp = _expectations28.firstWhere((e) => e.relPath == rel);
         final res = MiniaudioPlayer.analyzeAudioSync(
           rel,
           replayGain: false,
@@ -2737,6 +2849,9 @@ void main() {
         expect(res.metadata, isNotNull,
             reason: '$rel: analyzeAudioSync returned null metadata');
         _assertMetadataMatches(exp, res.metadata!);
+        if (exp.relPath.endsWith('.dff')) {
+          expect(res.metadata!.tagFormats, contains('DffText'));
+        }
       }
     });
   });
@@ -2755,10 +2870,11 @@ void main() {
       'example/assets/music/25_Velocity_of_One.ape',
       'example/assets/music/27_\u00a1Yo_me_opongo_.caf',
       'example/assets/music/29_\u99c6\u3051\u629c\u3051\u3066\u3001\u3053\u306e\u7a7a\u3092.dsf',
+      'example/assets/music/30_Where_the_Torrent_Ceases.dff',
     ];
 
     for (final rel in liveRelPaths) {
-      final exp = _expectations27.firstWhere((e) => e.relPath == rel);
+      final exp = _expectations28.firstWhere((e) => e.relPath == rel);
       final fileName = rel.split('/').last;
       test('live playback metadata: $fileName', () async {
         final player = MiniaudioPlayer();
@@ -2775,6 +2891,9 @@ void main() {
           );
           expect(meta, isNotNull);
           _assertMetadataMatches(exp, meta!);
+          if (rel.endsWith('.dff')) {
+            expect(meta.tagFormats, contains('DffText'));
+          }
         } finally {
           await player.dispose();
         }

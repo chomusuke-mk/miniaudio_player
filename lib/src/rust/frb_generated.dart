@@ -9089,7 +9089,7 @@ class RustMiniaudioPlayerImpl extends RustOpaque
       RustLib.instance.api.crateApiPlayerRustMiniaudioPlayerSetCrossfade(
           that: this, config: config);
 
-  /// Sets the Bauer binaural headphone crossfeed `config`.
+  /// Sets the Bauer binaural headphone crossfeed `config` on the post-crossfade music and inherited SFX buses.
   Future<void> setCrossfeed({required RustCrossfeedConfig config}) =>
       RustLib.instance.api.crateApiPlayerRustMiniaudioPlayerSetCrossfeed(
           that: this, config: config);

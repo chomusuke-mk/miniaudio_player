@@ -1,4 +1,4 @@
-//! Integrated DSP Processing Pipeline (`Preamp` -> `10-Band EQ` -> `Stereo Imaging` -> `BS2B` -> `Reverb` -> `Master Volume` -> `Limiter` -> `Visualizer`).
+//! Integrated DSP Processing Pipeline (`Preamp` -> `10-Band EQ` -> `Stereo Widener` -> `Reverb` -> `BS2B` -> `Mono` -> `Balance` -> `Master Volume` -> `Limiter` -> `Visualizer`).
 
 use super::crossfeed::{Bs2bCrossfeed, CrossfeedConfig};
 use super::equalizer::{compute_smoothing_factor, Equalizer, EqualizerParams, ReplayGainConfig};
@@ -181,14 +181,20 @@ impl DspChain {
         self.visualizer.get_data()
     }
 
-    /// Processes interleaved PCM `frames` in-place through the declarative DSP stage pipeline.
+    /// Processes interleaved PCM `frames` in-place through the canonical DSP stage pipeline.
     pub fn process_frames(&mut self, frames: &mut [f32]) {
         if frames.is_empty() || self.channels == 0 {
             return;
         }
-        self.eq.process_interleaved(frames);
-        self.crossfeed.process_frames(frames, self.channels);
+        self.eq.preamp.process_interleaved(frames, self.channels);
+        self.eq.bands.process_interleaved(frames, self.channels);
+        self.eq
+            .stereo
+            .process_spatializer(frames, self.channels);
         self.reverb.process_frames(frames, self.channels);
+        self.crossfeed.process_frames(frames, self.channels);
+        self.eq.stereo.process_mono(frames, self.channels);
+        self.eq.stereo.process_balance(frames, self.channels);
         self.volume_stage.process_frames(frames, self.channels);
         self.limiter.process_frames(frames);
         self.visualizer.process_frames(frames);

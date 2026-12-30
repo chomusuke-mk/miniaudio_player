@@ -3,7 +3,7 @@
 #![cfg(target_os = "android")]
 
 use jni::objects::{JObject, JObjectArray, JString, JValue};
-use jni::JNIEnv;
+use jni::{jni_sig, jni_str, Env};
 
 use crate::bridge::android::jni_core;
 use crate::bridge::ffi::{MapDeviceInfo, MAP_ERROR_GENERIC};
@@ -125,7 +125,7 @@ fn write_c_buf(dst: &mut [u8], text: &str) {
 }
 
 fn parse_device_array(
-    env: &mut JNIEnv<'_>,
+    env: &mut Env<'_>,
     audio_manager: &JObject<'_>,
     flags: i32,
     sdk: i32,
@@ -136,8 +136,8 @@ fn parse_device_array(
     let is_input = flags == 1;
     let arr_val = env.call_method(
         audio_manager,
-        "getDevices",
-        "(I)[Landroid/media/AudioDeviceInfo;",
+        jni_str!("getDevices"),
+        jni_sig!("(I)[Landroid/media/AudioDeviceInfo;"),
         &[JValue::Int(flags)],
     );
     let arr_obj = match arr_val {
@@ -156,8 +156,11 @@ fn parse_device_array(
         }
     };
 
-    let dev_array = JObjectArray::from(arr_obj);
-    let raw_count = env.get_array_length(&dev_array).map_err(|_| {
+    let dev_array = JObjectArray::<JObject>::cast_local(env, arr_obj).map_err(|_| {
+        jni_core::clear_exception_if_any(env);
+        MAP_ERROR_GENERIC
+    })?;
+    let raw_count = dev_array.len(env).map_err(|_| {
         jni_core::clear_exception_if_any(env);
         MAP_ERROR_GENERIC
     })?;
@@ -179,19 +182,25 @@ fn parse_device_array(
     for i in 0..raw_count {
         let parsed: Option<(MapDeviceInfo, i32)> = env
             .with_local_frame(16, |env| -> jni::errors::Result<Option<(MapDeviceInfo, i32)>> {
-                let dev_obj = env.get_object_array_element(&dev_array, i)?;
+                let dev_obj = dev_array.get_element(env, i as usize)?;
                 if dev_obj.is_null() {
                     return Ok(None);
                 }
 
-                let dev_id = match env.call_method(&dev_obj, "getId", "()I", &[]).and_then(|v| v.i()) {
+                let dev_id = match env
+                    .call_method(&dev_obj, jni_str!("getId"), jni_sig!("()I"), &[])
+                    .and_then(|v| v.i())
+                {
                     Ok(v) if !jni_core::clear_exception_if_any(env) => v,
                     _ => {
                         jni_core::clear_exception_if_any(env);
                         return Ok(None);
                     }
                 };
-                let dev_type = match env.call_method(&dev_obj, "getType", "()I", &[]).and_then(|v| v.i()) {
+                let dev_type = match env
+                    .call_method(&dev_obj, jni_str!("getType"), jni_sig!("()I"), &[])
+                    .and_then(|v| v.i())
+                {
                     Ok(v) if !jni_core::clear_exception_if_any(env) => v,
                     _ => {
                         jni_core::clear_exception_if_any(env);
@@ -203,17 +212,23 @@ fn parse_device_array(
 
                 let prod_name = match env.call_method(
                     &dev_obj,
-                    "getProductName",
-                    "()Ljava/lang/CharSequence;",
+                    jni_str!("getProductName"),
+                    jni_sig!("()Ljava/lang/CharSequence;"),
                     &[],
                 ) {
                     Ok(v) if !jni_core::clear_exception_if_any(env) => match v.l() {
                         Ok(cs) if !cs.is_null() => {
-                            match env.call_method(&cs, "toString", "()Ljava/lang/String;", &[]) {
+                            match env.call_method(
+                                &cs,
+                                jni_str!("toString"),
+                                jni_sig!("()Ljava/lang/String;"),
+                                &[],
+                            ) {
                                 Ok(sv) if !jni_core::clear_exception_if_any(env) => sv
                                     .l()
                                     .ok()
-                                    .and_then(|o| jni_core::jstring_to_trimmed(env, &JString::from(o))),
+                                    .and_then(|o| env.cast_local::<JString>(o).ok())
+                                    .and_then(|s| jni_core::jstring_to_trimmed(env, &s)),
                                 _ => {
                                     jni_core::clear_exception_if_any(env);
                                     None
@@ -231,14 +246,15 @@ fn parse_device_array(
                 let addr_disambig = if dev_type == 15 && sdk >= 28 {
                     let raw_addr = match env.call_method(
                         &dev_obj,
-                        "getAddress",
-                        "()Ljava/lang/String;",
+                        jni_str!("getAddress"),
+                        jni_sig!("()Ljava/lang/String;"),
                         &[],
                     ) {
                         Ok(v) if !jni_core::clear_exception_if_any(env) => v
                             .l()
                             .ok()
-                            .and_then(|o| jni_core::jstring_to_trimmed(env, &JString::from(o))),
+                            .and_then(|o| env.cast_local::<JString>(o).ok())
+                            .and_then(|s| jni_core::jstring_to_trimmed(env, &s)),
                         _ => {
                             jni_core::clear_exception_if_any(env);
                             None
@@ -321,94 +337,109 @@ fn enumerate_devices_impl(
     want_outputs: bool,
     want_inputs: bool,
 ) -> Result<(Vec<MapDeviceInfo>, Vec<MapDeviceInfo>), i32> {
-    let mut guard = jni_core::attach_env().map_err(|(code, _)| code)?;
-    let env = &mut *guard;
+    jni_core::with_env(|env| {
+        let context = jni_core::get_application_context(env)?;
+        let audio_manager = jni_core::get_system_service(env, &context, "audio")?;
+        let sdk = jni_core::sdk_version(env);
 
-    let context = jni_core::get_application_context(env).map_err(|(code, _)| code)?;
-    let audio_manager = jni_core::get_system_service(env, &context, "audio").map_err(|(code, _)| code)?;
-    let sdk = jni_core::sdk_version(env);
-
-    let comm_device_id = if sdk >= 31 {
-        match env.call_method(
-            &audio_manager,
-            "getCommunicationDevice",
-            "()Landroid/media/AudioDeviceInfo;",
-            &[],
-        ) {
-            Ok(v) if !jni_core::clear_exception_if_any(env) => match v.l() {
-                Ok(dev) if !dev.is_null() => {
-                    match env.call_method(&dev, "getId", "()I", &[]).and_then(|id| id.i()) {
-                        Ok(id) if !jni_core::clear_exception_if_any(env) => id,
-                        _ => {
-                            jni_core::clear_exception_if_any(env);
-                            -1
+        let comm_device_id = if sdk >= 31 {
+            match env.call_method(
+                &audio_manager,
+                jni_str!("getCommunicationDevice"),
+                jni_sig!("()Landroid/media/AudioDeviceInfo;"),
+                &[],
+            ) {
+                Ok(v) if !jni_core::clear_exception_if_any(env) => match v.l() {
+                    Ok(dev) if !dev.is_null() => {
+                        match env
+                            .call_method(&dev, jni_str!("getId"), jni_sig!("()I"), &[])
+                            .and_then(|id| id.i())
+                        {
+                            Ok(id) if !jni_core::clear_exception_if_any(env) => id,
+                            _ => {
+                                jni_core::clear_exception_if_any(env);
+                                -1
+                            }
                         }
                     }
+                    _ => -1,
+                },
+                _ => {
+                    jni_core::clear_exception_if_any(env);
+                    -1
                 }
-                _ => -1,
-            },
+            }
+        } else {
+            -1
+        };
+
+        let is_wired_headset_on = match env
+            .call_method(
+                &audio_manager,
+                jni_str!("isWiredHeadsetOn"),
+                jni_sig!("()Z"),
+                &[],
+            )
+            .and_then(|v| v.z())
+        {
+            Ok(b) if !jni_core::clear_exception_if_any(env) => b,
             _ => {
                 jni_core::clear_exception_if_any(env);
-                -1
+                false
             }
-        }
-    } else {
-        -1
-    };
+        };
 
-    let is_wired_headset_on = match env
-        .call_method(&audio_manager, "isWiredHeadsetOn", "()Z", &[])
-        .and_then(|v| v.z())
-    {
-        Ok(b) if !jni_core::clear_exception_if_any(env) => b,
-        _ => {
-            jni_core::clear_exception_if_any(env);
-            false
-        }
-    };
+        let is_bt_a2dp_on = match env
+            .call_method(
+                &audio_manager,
+                jni_str!("isBluetoothA2dpOn"),
+                jni_sig!("()Z"),
+                &[],
+            )
+            .and_then(|v| v.z())
+        {
+            Ok(b) if !jni_core::clear_exception_if_any(env) => b,
+            _ => {
+                jni_core::clear_exception_if_any(env);
+                false
+            }
+        };
 
-    let is_bt_a2dp_on = match env
-        .call_method(&audio_manager, "isBluetoothA2dpOn", "()Z", &[])
-        .and_then(|v| v.z())
-    {
-        Ok(b) if !jni_core::clear_exception_if_any(env) => b,
-        _ => {
-            jni_core::clear_exception_if_any(env);
-            false
-        }
-    };
+        let outputs = if want_outputs {
+            // 2 = AudioManager.GET_DEVICES_OUTPUTS
+            parse_device_array(
+                env,
+                &audio_manager,
+                2,
+                sdk,
+                comm_device_id,
+                is_wired_headset_on,
+                is_bt_a2dp_on,
+            )
+            .map_err(|code| (code, "Failed to enumerate Android output devices".to_string()))?
+        } else {
+            Vec::new()
+        };
 
-    let outputs = if want_outputs {
-        // 2 = AudioManager.GET_DEVICES_OUTPUTS
-        parse_device_array(
-            env,
-            &audio_manager,
-            2,
-            sdk,
-            comm_device_id,
-            is_wired_headset_on,
-            is_bt_a2dp_on,
-        )?
-    } else {
-        Vec::new()
-    };
+        let inputs = if want_inputs {
+            // 1 = AudioManager.GET_DEVICES_INPUTS
+            parse_device_array(
+                env,
+                &audio_manager,
+                1,
+                sdk,
+                comm_device_id,
+                is_wired_headset_on,
+                is_bt_a2dp_on,
+            )
+            .map_err(|code| (code, "Failed to enumerate Android input devices".to_string()))?
+        } else {
+            Vec::new()
+        };
 
-    let inputs = if want_inputs {
-        // 1 = AudioManager.GET_DEVICES_INPUTS
-        parse_device_array(
-            env,
-            &audio_manager,
-            1,
-            sdk,
-            comm_device_id,
-            is_wired_headset_on,
-            is_bt_a2dp_on,
-        )?
-    } else {
-        Vec::new()
-    };
-
-    Ok((outputs, inputs))
+        Ok((outputs, inputs))
+    })
+    .map_err(|(code, _)| code)
 }
 
 /// Enumerates all Android playback and capture audio devices via `AudioManager.getDevices`.

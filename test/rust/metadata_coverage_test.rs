@@ -129,7 +129,7 @@ struct TrackExpect {
     extended: ExtendedExpect,
 }
 
-const EXPECTATIONS_27: &[TrackExpect] = &[
+const EXPECTATIONS_28: &[TrackExpect] = &[
     TrackExpect {
         rel_path: "01_Apex_Momentum.mp3",
         req_tag_fmt: "ID3v2",
@@ -2455,7 +2455,7 @@ const EXPECTATIONS_27: &[TrackExpect] = &[
         year: Some(2026),
         genre: Some("J-Pop"),
         track_number: Some(29),
-        track_total: Some(29),
+        track_total: Some(30),
         disc_number: Some(1),
         disc_total: Some(2),
         lyrics: Some("蒼い風を切って、どこまでも駆け抜ける！"),
@@ -2520,7 +2520,7 @@ const EXPECTATIONS_27: &[TrackExpect] = &[
             podcast_keywords: Some("audio, rust, flutter, dsf, lossless-test"),
             set_subtitle: Some("Disc 1: Format Coverage Suite"),
             show_name: Some("Miniaudio Audio Showcase"),
-            content_group: Some("Miniaudio Format Matrix (29 Tracks)"),
+            content_group: Some("Miniaudio Format Matrix (30 Tracks)"),
             track_subtitle: Some("[DSF Reference Edition]"),
             language: Some("jpn"),
             script: Some("Jpan"),
@@ -2531,6 +2531,95 @@ const EXPECTATIONS_27: &[TrackExpect] = &[
             encoded_by: Some("miniaudio_player build_assets.py"),
             encoder_software: Some("FFmpeg + Mutagen + Pillow"),
             encoder_settings: Some("48kHz / Mastering Profile 29"),
+        },
+    },
+    TrackExpect {
+        rel_path: "30_Where_the_Torrent_Ceases.dff",
+        req_tag_fmt: "ID3v2",
+        id3v2_version: Some(RustId3v2Version::V4),
+        title: Some("Where the Torrent Ceases"),
+        track_artist: Some("Soren Lindholm"),
+        album: Some("Between the Rain and Light"),
+        album_artist: Some("Chomusuke Ensemble"),
+        year: Some(2026),
+        genre: Some("Orchestral Cinematic"),
+        track_number: Some(30),
+        track_total: Some(30),
+        disc_number: Some(1),
+        disc_total: Some(2),
+        lyrics: Some("[00:06.00]Beyond the raging waters the valley holds its breath\n[00:24.00]Where the torrent ceases, golden stillness wakes"),
+        comment: Some("Royalty-free fixture 30_Where_the_Torrent_Ceases.dff generated for miniaudio_player"),
+        bpm: Some(98.0),
+        rg_tg: Some("-3.30 dB"),
+        rg_tp: Some("0.944061"),
+        rg_ag: Some("-3.30 dB"),
+        rg_ap: Some("0.944061"),
+        pictures: &[ExpectedPic { pic_type: RustPictureType::CoverFront, mime: RustMimeType::Jpeg, desc: Some("Front Cover"), byte_len: 65202 }],
+        chapters: &[("Intro & Theme", 0), ("Main Progression", 59002), ("Climax & Outro", 118004)],
+        custom_tags: &[("STUDIO_ENGINE", "miniaudio_player"), ("ASSET_LICENSE", "CC0-1.0")],
+        extended: ExtendedExpect {
+            music_brainz_recording_id: Some("22e6173c-7660-f085-546b-e2280f7dcc7d"),
+            music_brainz_track_id: Some("34cb80b1-f32c-e576-c68d-c4669898a989"),
+            music_brainz_release_id: Some("6e84f95f-c930-3a5a-39c3-60e99856e805"),
+            music_brainz_release_group_id: Some("b679c54e-2aa1-254c-7fe1-0c40b7be579b"),
+            music_brainz_artist_id: Some("4ac6d77c-1b8c-de2e-4faf-167c24b3e96a"),
+            music_brainz_release_artist_id: Some("23b66628-e8ca-70f4-2ba9-8bd34c5eae76"),
+            music_brainz_work_id: Some("73e4bb6b-c723-bce9-1c68-ba8f832d75ab"),
+            music_brainz_release_type: Some("Album"),
+            acoust_id: Some("9d21de29-978a-07c1-c875-a382334e7c01"),
+            acoust_id_fingerprint: Some("AQADt22e6173c7660f085546be2280f7d_CC0_MINIAUDIO_30"),
+            isrc: Some("ZZCHM2600030"),
+            barcode: Some("000000000030"),
+            catalog_number: Some("MAP-CAT-030"),
+            arranger: Some("Lukas Lind"),
+            conductor: Some("Nadia Alverez"),
+            director: Some("Taro Watanabe"),
+            engineer: Some("Javier Studio Lab"),
+            lyricist: Some("Soren Lindholm"),
+            mix_dj: Some("DJ Chomusuke"),
+            mix_engineer: Some("Mina Solberg"),
+            performer: Some("Soren Lindholm (Synth & Vocals)"),
+            producer: Some("Chomusuke Production"),
+            publisher: Some("Chomusuke Open Audio Press"),
+            label: Some("Chomusuke Open Records"),
+            remixer: Some("Studio DSP Rework"),
+            writer: Some("Soren Lindholm"),
+            composer: Some("Soren Lindholm"),
+            original_lyricist: Some("Soren Lindholm"),
+            recording_date: Some("2026-05-15"),
+            release_date: Some("2026-06-01"),
+            original_release_date: Some("2026-04-10"),
+            initial_key: Some("Dm"),
+            color: Some("Midnight Indigo"),
+            mood: Some("Cinematic"),
+            audio_file_url: Some("https://github.com/chomusuke-mk/miniaudio_player_assets/blob/main/30_Where_the_Torrent_Ceases.dff"),
+            audio_source_url: Some("https://github.com/chomusuke-mk/miniaudio_player"),
+            commercial_information_url: Some("https://pub.dev/packages/miniaudio_player"),
+            copyright_url: Some("https://creativecommons.org/publicdomain/zero/1.0/"),
+            track_artist_url: Some("https://github.com/chomusuke-mk"),
+            radio_station_url: Some("https://chomusuke-mk.github.io/radio"),
+            payment_url: Some("https://pub.dev/packages/miniaudio_player/license"),
+            publisher_url: Some("https://github.com/chomusuke-mk/miniaudio_player_assets"),
+            copyright_message: Some("CC0 1.0 Public Domain Dedication (2026) Chomusuke Studio"),
+            license: Some("CC0-1.0"),
+            podcast_description: Some("Copyright-free fixture #30 (dff) for miniaudio_player testing."),
+            podcast_series_category: Some("Audio Testing / DSP Showcase"),
+            podcast_url: Some("https://raw.githubusercontent.com/chomusuke-mk/miniaudio_player_assets/main/hls/28_%D0%A0%D0%B0%D0%B7%D0%B2%D0%BE%D0%B4%D1%8F%D1%82_%D0%BC%D0%BE%D1%81%D1%82%D1%8B.m3u8"),
+            podcast_global_unique_id: Some("miniaudio-fixture-30-dff"),
+            podcast_keywords: Some("audio, rust, flutter, dff, lossless-test"),
+            set_subtitle: Some("Disc 1: Format Coverage Suite"),
+            show_name: Some("Miniaudio Audio Showcase"),
+            content_group: Some("Miniaudio Format Matrix (30 Tracks)"),
+            track_subtitle: Some("[DFF Reference Edition]"),
+            language: Some("eng"),
+            script: Some("Latn"),
+            parental_advisory: Some("0"),
+            file_owner: Some("miniaudio_player Test Suite"),
+            original_file_name: Some("Where_the_Torrent_Ceases.mp4"),
+            original_media_type: Some("DIG"),
+            encoded_by: Some("miniaudio_player build_assets.py"),
+            encoder_software: Some("FFmpeg + Mutagen + Pillow"),
+            encoder_settings: Some("48kHz / Mastering Profile 30"),
         },
     }
 ];
@@ -2782,7 +2871,7 @@ struct MetadataHttpServer {
 impl MetadataHttpServer {
     fn start(fixtures_dir: PathBuf) -> Self {
         let mut map: HashMap<String, Arc<[u8]>> = HashMap::new();
-        for exp in EXPECTATIONS_27 {
+        for exp in EXPECTATIONS_28 {
             let full = fixtures_dir.join(exp.rel_path);
             let data = std::fs::read(&full)
                 .unwrap_or_else(|e| panic!("Failed to read {:?}: {}", full, e));
@@ -2933,9 +3022,9 @@ fn analysis_cfg() -> RustAnalysisConfig {
 }
 
 #[test]
-fn test_metadata_coverage_all_27_local_files() {
+fn test_metadata_coverage_all_28_local_files() {
     let mut failures = Vec::new();
-    for (idx, exp) in EXPECTATIONS_27.iter().enumerate() {
+    for (idx, exp) in EXPECTATIONS_28.iter().enumerate() {
         let path = FixtureResolver::resolve_str(exp.rel_path);
         let res = analyze_audio_source(make_source(idx as i64 + 1, path), analysis_cfg());
         match res {
@@ -2951,7 +3040,12 @@ fn test_metadata_coverage_all_27_local_files() {
                     failures.push(msg);
                 }
                 Some(ref meta) => {
-                    let errs = verify_track_metadata(exp, meta);
+                    let mut errs = verify_track_metadata(exp, meta);
+                    if exp.rel_path.ends_with(".dff")
+                        && !meta.tag_formats.iter().any(|f| f == "DffText")
+                    {
+                        errs.push(format!("tag_formats={:?} missing \"DffText\"", meta.tag_formats));
+                    }
                     if errs.is_empty() {
                         println!(
                             "[PASS] {:48} | pics={} | chaps={} | fmts={:?} | custom={}",
@@ -2974,17 +3068,17 @@ fn test_metadata_coverage_all_27_local_files() {
     }
     assert!(
         failures.is_empty(),
-        "Local metadata coverage failed on {}/27 files:\n{}",
+        "Local metadata coverage failed on {}/28 files:\n{}",
         failures.len(),
         failures.join("\n")
     );
 }
 
 #[test]
-fn test_metadata_coverage_all_27_http_streaming() {
+fn test_metadata_coverage_all_28_http_streaming() {
     let server = MetadataHttpServer::start(FixtureResolver::fixtures_dir());
     let mut failures = Vec::new();
-    for (idx, exp) in EXPECTATIONS_27.iter().enumerate() {
+    for (idx, exp) in EXPECTATIONS_28.iter().enumerate() {
         let url = server.url_for(exp.rel_path);
         let res = analyze_audio_source(make_source(idx as i64 + 101, url), analysis_cfg());
         match res {
@@ -3000,7 +3094,12 @@ fn test_metadata_coverage_all_27_http_streaming() {
                     failures.push(msg);
                 }
                 Some(ref meta) => {
-                    let errs = verify_track_metadata(exp, meta);
+                    let mut errs = verify_track_metadata(exp, meta);
+                    if exp.rel_path.ends_with(".dff")
+                        && !meta.tag_formats.iter().any(|f| f == "DffText")
+                    {
+                        errs.push(format!("tag_formats={:?} missing \"DffText\"", meta.tag_formats));
+                    }
                     if errs.is_empty() {
                         println!(
                             "[HTTP PASS] {:48} | pics={} | chaps={} | fmts={:?}",
@@ -3022,8 +3121,317 @@ fn test_metadata_coverage_all_27_http_streaming() {
     }
     assert!(
         failures.is_empty(),
-        "HTTP metadata coverage failed on {}/27 files:\n{}",
+        "HTTP metadata coverage failed on {}/28 files:\n{}",
         failures.len(),
         failures.join("\n")
     );
+}
+
+fn push_iff64_chunk(dst: &mut Vec<u8>, id: &[u8; 4], payload: &[u8]) {
+    dst.extend_from_slice(id);
+    dst.extend_from_slice(&(payload.len() as u64).to_be_bytes());
+    dst.extend_from_slice(payload);
+    if !payload.len().is_multiple_of(2) {
+        dst.push(0);
+    }
+}
+
+fn encode_synchsafe(n: usize) -> [u8; 4] {
+    [
+        ((n >> 21) & 0x7F) as u8,
+        ((n >> 14) & 0x7F) as u8,
+        ((n >> 7) & 0x7F) as u8,
+        (n & 0x7F) as u8,
+    ]
+}
+
+fn push_id3v24_text_frame(dst: &mut Vec<u8>, id: &[u8; 4], text: &str) {
+    let payload_len = 1 + text.len();
+    dst.extend_from_slice(id);
+    dst.extend_from_slice(&encode_synchsafe(payload_len));
+    dst.extend_from_slice(&[0x00, 0x00, 0x03]); // flags + UTF-8 encoding
+    dst.extend_from_slice(text.as_bytes());
+}
+
+fn build_id3v24_album_and_png(album: &str) -> Vec<u8> {
+    // Minimal valid 1x1 PNG header + chunks
+    const TINY_PNG: &[u8] = &[
+        0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, b'I', b'H', b'D',
+        b'R', 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00, 0x90,
+        0x77, 0x53, 0xDE, 0x00, 0x00, 0x00, 0x0C, b'I', b'D', b'A', b'T', 0x08, 0xD7, 0x63, 0xF8,
+        0xCF, 0xC0, 0x00, 0x00, 0x03, 0x01, 0x01, 0x00, 0x18, 0xDD, 0x8D, 0xB0, 0x00, 0x00, 0x00,
+        0x00, b'I', b'E', b'N', b'D', 0xAE, 0x42, 0x60, 0x82,
+    ];
+    let mut frames = Vec::new();
+    push_id3v24_text_frame(&mut frames, b"TALB", album);
+
+    let mut apic = Vec::new();
+    apic.push(0x00); // Latin-1
+    apic.extend_from_slice(b"image/png\0");
+    apic.push(0x03); // CoverFront
+    apic.push(0x00); // empty description
+    apic.extend_from_slice(TINY_PNG);
+    frames.extend_from_slice(b"APIC");
+    frames.extend_from_slice(&encode_synchsafe(apic.len()));
+    frames.extend_from_slice(&[0x00, 0x00]);
+    frames.extend_from_slice(&apic);
+
+    let mut tag = Vec::with_capacity(10 + frames.len());
+    tag.extend_from_slice(b"ID3");
+    tag.extend_from_slice(&[0x04, 0x00, 0x00]);
+    tag.extend_from_slice(&encode_synchsafe(frames.len()));
+    tag.extend_from_slice(&frames);
+    tag
+}
+
+fn build_metadata_dff(with_id3: bool) -> (Vec<u8>, usize, usize) {
+    let raw_sr = 2_822_400u32;
+    let mut body = Vec::new();
+    push_iff64_chunk(&mut body, b"FVER", &0x0105_0000u32.to_be_bytes());
+
+    let mut prop = Vec::new();
+    prop.extend_from_slice(b"SND ");
+    push_iff64_chunk(&mut prop, b"FS  ", &raw_sr.to_be_bytes());
+    let mut chnl = Vec::new();
+    chnl.extend_from_slice(&2u16.to_be_bytes());
+    chnl.extend_from_slice(b"SLFT");
+    chnl.extend_from_slice(b"SRGT");
+    push_iff64_chunk(&mut prop, b"CHNL", &chnl);
+    let mut cmpr = Vec::new();
+    cmpr.extend_from_slice(b"DSD ");
+    let cname = b"not compressed";
+    cmpr.push(cname.len() as u8);
+    cmpr.extend_from_slice(cname);
+    push_iff64_chunk(&mut prop, b"CMPR", &cmpr);
+    push_iff64_chunk(&mut body, b"PROP", &prop);
+
+    let head_len = 16 + body.len() + 12;
+    let dsd_payload = vec![0x69u8; 8192 * 2];
+    let tail_start = head_len + dsd_payload.len();
+    push_iff64_chunk(&mut body, b"DSD ", &dsd_payload);
+
+    let mut diin = Vec::new();
+    for (id, text) in [(b"DIAR", "DFF Test Artist"), (b"DITI", "DFF Test Title")] {
+        let mut sub = Vec::new();
+        sub.extend_from_slice(&(text.len() as u32).to_be_bytes());
+        sub.extend_from_slice(text.as_bytes());
+        push_iff64_chunk(&mut diin, id, &sub);
+    }
+    push_iff64_chunk(&mut body, b"DIIN", &diin);
+
+    let mut comt = Vec::new();
+    let comment = b"DFF Studio Comment";
+    comt.extend_from_slice(&1u16.to_be_bytes()); // num_comments
+    comt.extend_from_slice(&2026u16.to_be_bytes()); // year
+    comt.extend_from_slice(&[12, 29, 12, 0]); // month, day, hour, minute
+    comt.extend_from_slice(&0u16.to_be_bytes()); // General
+    comt.extend_from_slice(&0u16.to_be_bytes()); // reference
+    comt.extend_from_slice(&(comment.len() as u32).to_be_bytes());
+    comt.extend_from_slice(comment);
+    push_iff64_chunk(&mut body, b"COMT", &comt);
+
+    if with_id3 {
+        let id3 = build_id3v24_album_and_png("DFF ID3 Album");
+        push_iff64_chunk(&mut body, b"ID3 ", &id3);
+    }
+
+    let mut out = Vec::with_capacity(16 + body.len());
+    out.extend_from_slice(b"FRM8");
+    out.extend_from_slice(&((4 + body.len()) as u64).to_be_bytes());
+    out.extend_from_slice(b"DSD ");
+    out.extend_from_slice(&body);
+    (out, head_len, tail_start)
+}
+
+fn build_mp3_frames(count: usize) -> Vec<u8> {
+    let mut out = Vec::with_capacity(count * 417);
+    for _ in 0..count {
+        let start = out.len();
+        out.resize(start + 417, 0);
+        out[start] = 0xFF;
+        out[start + 1] = 0xFB;
+        out[start + 2] = 0x90;
+        out[start + 3] = 0x00;
+    }
+    out
+}
+
+fn build_id3v1(title: &str, artist: &str, album: &str) -> [u8; 128] {
+    let mut tag = [0u8; 128];
+    tag[0..3].copy_from_slice(b"TAG");
+    let copy_field = |dst: &mut [u8], s: &str| {
+        let b = s.as_bytes();
+        let n = b.len().min(dst.len());
+        dst[..n].copy_from_slice(&b[..n]);
+    };
+    copy_field(&mut tag[3..33], title);
+    copy_field(&mut tag[33..63], artist);
+    copy_field(&mut tag[63..93], album);
+    copy_field(&mut tag[93..97], "2026");
+    tag[127] = 17; // Rock
+    tag
+}
+
+fn push_l3v2_field(dst: &mut Vec<u8>, id: &[u8; 3], val: &str) {
+    dst.extend_from_slice(id);
+    dst.extend_from_slice(format!("{:05}", val.len()).as_bytes());
+    dst.extend_from_slice(val.as_bytes());
+}
+
+#[test]
+fn test_lofty_026_dff_metadata_full_and_sparse() {
+    use miniaudio_player::buffer::StreamBuffer;
+    use miniaudio_player::decoder::classifier::{ClassifiedSlice, StreamClassifier};
+    use miniaudio_player::metadata::UniversalMetadataExtractor;
+
+    // 1. Full-file analysis via analyze_audio_source (DIIN + COMT + ID3v2)
+    let (dff_bytes, head_len, tail_start) = build_metadata_dff(true);
+    let src = AudioSourceCore {
+        id: 7001,
+        source: "mem://synthetic.dff".to_string(),
+        data_bytes: Some(dff_bytes.clone()),
+        ..Default::default()
+    };
+    let analysis = analyze_audio_source(
+        src,
+        RustAnalysisConfig {
+            replay_gain: true,
+            waveform: true,
+            metadata: true,
+            chromaprint: true,
+            waveform_points: 64,
+            target_lufs: -18.0,
+            max_duration_ms: None,
+        },
+    )
+    .expect("analyze synthetic DFF");
+    assert_eq!(analysis.audio_info.container_format, "DFF");
+    assert_eq!(analysis.audio_info.codec, "DSD");
+    let meta = analysis.metadata.expect("DFF metadata present");
+    assert!(meta.tag_formats.iter().any(|f| f == "DffText"), "missing DffText: {:?}", meta.tag_formats);
+    assert!(meta.tag_formats.iter().any(|f| f == "ID3v2"), "missing ID3v2: {:?}", meta.tag_formats);
+    assert_eq!(meta.album.as_deref(), Some("DFF ID3 Album"));
+    assert_eq!(meta.comment.as_deref(), Some("DFF Studio Comment"));
+    assert_eq!(meta.pictures.len(), 1);
+
+    // 2. Sparse MetadataStreamReader extraction using StreamClassifier::classify_initial_stream
+    let sparse = StreamBuffer::new_sparse(StreamBuffer::DEFAULT_MIN_GROWTH, Some(dff_bytes.len() as u64));
+    let (_, slices) = StreamClassifier::classify_initial_stream(
+        &dff_bytes[..head_len],
+        Some((&dff_bytes[tail_start..], tail_start as u64)),
+        dff_bytes.len() as i64,
+    );
+    for slice in slices {
+        if let ClassifiedSlice::MetadataChunk { offset, data } = slice {
+            sparse.commit_chunk(offset, data).expect("write sparse metadata chunk");
+        }
+    }
+    sparse.mark_eof();
+    let sparse_meta = UniversalMetadataExtractor::extract(&sparse, "DFF", None, None);
+    assert!(sparse_meta.tag_formats.iter().any(|f| f == "DffText"));
+    assert!(sparse_meta.tag_formats.iter().any(|f| f == "ID3v2"));
+    assert_eq!(sparse_meta.comment.as_deref(), Some("DFF Studio Comment"));
+    assert_eq!(sparse_meta.album.as_deref(), Some("DFF ID3 Album"));
+    assert_eq!(sparse_meta.pictures.len(), 1);
+
+    // 3. DIIN + COMT without ID3v2 confirms title/artist/comment directly from DffText
+    let (dff_only, _, _) = build_metadata_dff(false);
+    let buf_only = StreamBuffer::new_sparse(StreamBuffer::DEFAULT_MIN_GROWTH, Some(dff_only.len() as u64));
+    buf_only.commit_chunk(0, &dff_only).unwrap();
+    buf_only.mark_eof();
+    let meta_only = UniversalMetadataExtractor::extract(&buf_only, "DFF", None, None);
+    assert!(meta_only.tag_formats.iter().any(|f| f == "DffText"));
+    assert_eq!(meta_only.title.as_deref(), Some("DFF Test Title"));
+    assert_eq!(meta_only.track_artist.as_deref(), Some("DFF Test Artist"));
+    assert_eq!(meta_only.comment.as_deref(), Some("DFF Studio Comment"));
+}
+
+#[test]
+fn test_lofty_026_lyrics3_v1_v2_and_aiff_comt() {
+    use miniaudio_player::buffer::StreamBuffer;
+    use miniaudio_player::metadata::UniversalMetadataExtractor;
+
+    // 1. Lyrics3 v1
+    let mut mp3_v1 = build_mp3_frames(8);
+    mp3_v1.extend_from_slice(b"LYRICSBEGINLine one of v1 lyrics\r\nLine twoLYRICSEND");
+    mp3_v1.extend_from_slice(&build_id3v1("V1 Title", "V1 Artist", "V1 Album"));
+    let buf_v1 = StreamBuffer::new_sparse(StreamBuffer::DEFAULT_MIN_GROWTH, Some(mp3_v1.len() as u64));
+    buf_v1.commit_chunk(0, &mp3_v1).unwrap();
+    buf_v1.mark_eof();
+    let meta_v1 = UniversalMetadataExtractor::extract(&buf_v1, "MP3", None, None);
+    assert!(meta_v1.tag_formats.iter().any(|f| f == "Lyrics3"), "got {:?}", meta_v1.tag_formats);
+    assert!(meta_v1.tag_formats.iter().any(|f| f == "ID3v1"), "got {:?}", meta_v1.tag_formats);
+    assert_eq!(meta_v1.lyrics.as_deref(), Some("Line one of v1 lyrics\r\nLine two"));
+
+    // 2. Lyrics3 v2 (untruncated ETT/EAR/EAL must win over 30-char truncated ID3v1 fields)
+    let long_title = "An Extraordinarily Long Lyrics3v2 Track Title";
+    let long_artist = "An Extraordinarily Long Lyrics3v2 Artist Name";
+    let long_album = "An Extraordinarily Long Lyrics3v2 Album Title";
+    let mut body = b"LYRICSBEGIN".to_vec();
+    push_l3v2_field(&mut body, b"IND", "110");
+    push_l3v2_field(&mut body, b"LYR", "[00:01]Verse one\r\n[00:05]Verse two");
+    push_l3v2_field(&mut body, b"INF", "Lyrics3v2 Info Comment");
+    push_l3v2_field(&mut body, b"AUT", "Lyrics3v2 Poet");
+    push_l3v2_field(&mut body, b"ETT", long_title);
+    push_l3v2_field(&mut body, b"EAR", long_artist);
+    push_l3v2_field(&mut body, b"EAL", long_album);
+    let mut mp3_v2 = build_mp3_frames(8);
+    let size_str = format!("{:06}", body.len());
+    mp3_v2.extend_from_slice(&body);
+    mp3_v2.extend_from_slice(size_str.as_bytes());
+    mp3_v2.extend_from_slice(b"LYRICS200");
+    mp3_v2.extend_from_slice(&build_id3v1(&long_title[..30], &long_artist[..30], &long_album[..30]));
+    let buf_v2 = StreamBuffer::new_sparse(StreamBuffer::DEFAULT_MIN_GROWTH, Some(mp3_v2.len() as u64));
+    buf_v2.commit_chunk(0, &mp3_v2).unwrap();
+    buf_v2.mark_eof();
+    let meta_v2 = UniversalMetadataExtractor::extract(&buf_v2, "MP3", None, None);
+    assert!(meta_v2.tag_formats.iter().any(|f| f == "Lyrics3v2"), "got {:?}", meta_v2.tag_formats);
+    assert_eq!(meta_v2.lyrics.as_deref(), Some("[00:01]Verse one\r\n[00:05]Verse two"));
+    assert_eq!(meta_v2.comment.as_deref(), Some("Lyrics3v2 Info Comment"));
+    assert_eq!(meta_v2.extended.lyricist.as_deref(), Some("Lyrics3v2 Poet"));
+    assert_eq!(meta_v2.title.as_deref(), Some(long_title));
+    assert_eq!(meta_v2.track_artist.as_deref(), Some(long_artist));
+    assert_eq!(meta_v2.album.as_deref(), Some(long_album));
+    assert_eq!(meta_v2.year, Some(2026));
+
+    // 3. AIFF COMT companion comment regression (lofty 0.26 PR #772)
+    let push_aiff_chunk = |dst: &mut Vec<u8>, id: &[u8; 4], payload: &[u8]| {
+        dst.extend_from_slice(id);
+        dst.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+        dst.extend_from_slice(payload);
+        if !payload.len().is_multiple_of(2) {
+            dst.push(0);
+        }
+    };
+    let mut aiff_body = Vec::new();
+    aiff_body.extend_from_slice(b"AIFF");
+    let comm: [u8; 18] = [
+        0x00, 0x02, // channels = 2
+        0x00, 0x00, 0x00, 0x64, // numSampleFrames = 100
+        0x00, 0x10, // sampleSize = 16
+        0x40, 0x0E, 0xAC, 0x44, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // 44100 Hz IEEE-80
+    ];
+    push_aiff_chunk(&mut aiff_body, b"COMM", &comm);
+    let comt_text = b"AIFF COMT Regression Check";
+    let mut comt = Vec::new();
+    comt.extend_from_slice(&1u16.to_be_bytes());
+    comt.extend_from_slice(&0u32.to_be_bytes());
+    comt.extend_from_slice(&0u16.to_be_bytes());
+    comt.extend_from_slice(&(comt_text.len() as u16).to_be_bytes());
+    comt.extend_from_slice(comt_text);
+    push_aiff_chunk(&mut aiff_body, b"COMT", &comt);
+    let mut ssnd = vec![0u8; 8 + 400];
+    ssnd[..8].fill(0);
+    push_aiff_chunk(&mut aiff_body, b"SSND", &ssnd);
+
+    let mut aiff = Vec::with_capacity(8 + aiff_body.len());
+    aiff.extend_from_slice(b"FORM");
+    aiff.extend_from_slice(&(aiff_body.len() as u32).to_be_bytes());
+    aiff.extend_from_slice(&aiff_body);
+    let buf_aiff = StreamBuffer::new_sparse(StreamBuffer::DEFAULT_MIN_GROWTH, Some(aiff.len() as u64));
+    buf_aiff.commit_chunk(0, &aiff).unwrap();
+    buf_aiff.mark_eof();
+    let meta_aiff = UniversalMetadataExtractor::extract(&buf_aiff, "AIFF", None, None);
+    assert!(meta_aiff.tag_formats.iter().any(|f| f == "AiffText"), "got {:?}", meta_aiff.tag_formats);
+    assert_eq!(meta_aiff.comment.as_deref(), Some("AIFF COMT Regression Check"));
 }

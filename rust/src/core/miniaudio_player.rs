@@ -221,7 +221,10 @@ impl MiniaudioPlayer {
         // 1. Render fused music from decks into scratch_music (pure music bus)
         self.music_manager.render(frame_count, &mut self.scratch_music);
 
-        // 2. Process pure music DSP (ReplayGain, SkipSilence, Sonic, EQ, Reverb)
+        // 2. Process pure music bus DSP on scratch_music (post-crossfade):
+        // Preamp -> 10-band EQ -> Stereo Widener -> SpatialPanner (+ Orbit) -> Freeverb
+        // -> BS2B Crossfeed -> Mono -> Balance -> Master Music Volume.
+        // Per-deck ReplayGain already ran pre-crossfade in AudioRenderer.
         self.music_dsp.process(&mut self.scratch_music[..sample_count]);
         // NOTE: scratch_music is strictly the Pure Music bus:
         // - ZERO sound effect leakage (SFX only in super_flow)

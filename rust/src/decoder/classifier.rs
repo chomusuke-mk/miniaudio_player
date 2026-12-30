@@ -36,6 +36,8 @@ pub enum ContainerFormat {
     Aiff = 13,
     /// Apple Core Audio Format (`caff`).
     Caf = 14,
+    /// Philips DSDIFF (`FRM8` / `DSD `).
+    Dff = 15,
 }
 
 impl ContainerFormat {
@@ -51,6 +53,7 @@ impl ContainerFormat {
             Self::Mp4 => Some("mp4"),
             Self::Matroska => Some("mkv"),
             Self::Dsf => Some("dsf"),
+            Self::Dff => Some("dff"),
             Self::Ape => Some("ape"),
             Self::WavPack => Some("wv"),
             Self::Hls => Some("m3u8"),
@@ -251,6 +254,7 @@ impl StreamClassifier {
             "rf64" => Some("rf64"),
             "rifx" => Some("rifx"),
             "dsf" => Some("dsf"),
+            "dff" => Some("dff"),
             "wv" => Some("wv"),
             "ape" => Some("ape"),
             "mkv" | "mka" => Some("mka"),
@@ -324,6 +328,14 @@ impl StreamClassifier {
         }
         if data.starts_with(b"FORM") && (&data[8..12] == b"AIFF" || &data[8..12] == b"AIFC") {
             return (Self::detect_aiff(data, total_size, &mut info), info);
+        }
+        if data.starts_with(b"FRM8") {
+            if avail < 16 {
+                return (Self::need_more(&mut info, 16, total_size, avail), info);
+            }
+            if &data[12..16] == b"DSD " {
+                return (Self::detect_dff(data, total_size, &mut info), info);
+            }
         }
         if data.starts_with(b"caff") {
             return (Self::detect_caf(data, total_size, &mut info), info);
@@ -514,6 +526,15 @@ impl StreamClassifier {
                     Err((status, req_off)) => return (status, req_off),
                 }
             }
+            if let Some(res) = Self::strip_lyrics3v1_tail(tail, tail_offset, floor, end) {
+                match res {
+                    Ok(new_end) => {
+                        end = new_end;
+                        continue;
+                    }
+                    Err((status, req_off)) => return (status, req_off),
+                }
+            }
             if let Some(res) = Self::strip_id3v2_footer_tail(tail, tail_offset, floor, end) {
                 match res {
                     Ok(new_end) => {
@@ -630,6 +651,39 @@ impl StreamClassifier {
         } else {
             Some(Ok(new_end))
         }
+    }
+
+    /// Strips a trailing Lyrics3v1 (`LYRICSBEGIN`..`LYRICSEND`) block ending at `end` within `tail`
+    /// (anchored at `tail_offset` and bounded below by `floor`).
+    fn strip_lyrics3v1_tail(
+        tail: &[u8],
+        tail_offset: i64,
+        floor: i64,
+        end: i64,
+    ) -> Option<Result<i64, (BoundaryStatus, i64)>> {
+        const MAX_LYRICS3V1_LEN: i64 = 5120;
+        const BEGIN_MARKER: &[u8] = b"LYRICSBEGIN";
+        if end - 9 < floor || end - 9 < tail_offset {
+            return None;
+        }
+        let end_marker_idx = (end - 9 - tail_offset) as usize;
+        if !tail[end_marker_idx..].starts_with(b"LYRICSEND") {
+            return None;
+        }
+        let search_start_abs = (end - MAX_LYRICS3V1_LEN).max(floor);
+        let local_start = (search_start_abs - tail_offset).max(0) as usize;
+        if end_marker_idx >= local_start + BEGIN_MARKER.len() {
+            if let Some(pos) = tail[local_start..end_marker_idx]
+                .windows(BEGIN_MARKER.len())
+                .rposition(|w| w == BEGIN_MARKER)
+            {
+                return Some(Ok(tail_offset + (local_start + pos) as i64));
+            }
+        }
+        if search_start_abs < tail_offset {
+            return Some(Err((BoundaryStatus::NeedMore, search_start_abs)));
+        }
+        None
     }
 
     /// Strips an appended ID3v2.4 footer (`3DI`) tag ending at `end` within `tail` (anchored at
@@ -1501,6 +1555,55 @@ impl StreamClassifier {
             if p >= AIFF_MAX_HEADER_SCAN || (total > 0 && p as i64 >= total) {
                 return found_at_start(out);
             }
+        }
+    }
+
+    /// Walks Philips DSDIFF (`FRM8` / `DSD `) chunks in `d` (with stream size `total`) to locate
+    /// the `DSD ` sound payload boundaries so `Head` holds the header and `Metadata` fetches any
+    /// trailing `DIIN`/`COMT`/`ID3 ` chunks.
+    fn detect_dff(d: &[u8], total: i64, out: &mut BoundaryInfo) -> BoundaryStatus {
+        const DFF_MAX_HEADER_SCAN: usize = 4 * 1024 * 1024;
+        let found_at_start = |out: &mut BoundaryInfo| {
+            out.set_direct_container(ContainerFormat::Dff, 0, total);
+            BoundaryStatus::Found
+        };
+        let mut p: usize = 16;
+
+        loop {
+            if p + 12 > d.len() {
+                if p >= DFF_MAX_HEADER_SCAN || (total > 0 && p as i64 >= total) {
+                    return found_at_start(out);
+                }
+                return Self::need_more(out, (p + 12) as i64, total, d.len());
+            }
+
+            let c = &d[p..];
+            let size = be64(&c[4..12]);
+            let padded_size = size.saturating_add(size & 1);
+            let payload_start = p as i64 + 12;
+
+            if c.starts_with(b"DSD ") {
+                let dsd_end = (payload_start as u64).saturating_add(padded_size);
+                let effective_end = if total > 0 {
+                    dsd_end.min(total as u64) as i64
+                } else {
+                    dsd_end.min(i64::MAX as u64) as i64
+                };
+                out.set_direct_container(ContainerFormat::Dff, payload_start, effective_end);
+                return BoundaryStatus::Found;
+            }
+
+            let Some(next_p_u64) = (payload_start as u64).checked_add(padded_size) else {
+                return found_at_start(out);
+            };
+            let Ok(next_p) = usize::try_from(next_p_u64) else {
+                return found_at_start(out);
+            };
+            if next_p <= p || next_p >= DFF_MAX_HEADER_SCAN || (total > 0 && next_p as i64 >= total)
+            {
+                return found_at_start(out);
+            }
+            p = next_p;
         }
     }
 

@@ -33,7 +33,7 @@ impl MusicManager {
         let ch = if channels > 0 { channels as usize } else { 2 };
         let period = if period_size > 0 { period_size } else { 1024 };
 
-        let inner = DualSource::new(sr, ch as u32, period).map_err(|e| {
+        let mut inner = DualSource::new(sr, ch as u32, period).map_err(|e| {
             crate::map_log!(
                 1,
                 "[MUSIC] Failed to create DualSource (sr={}, ch={}, period={}, code={})",
@@ -44,6 +44,9 @@ impl MusicManager {
             );
             format!("Failed to create DualSource: error {}", e)
         })?;
+        // Per-deck soft limiters stay off inside MiniaudioPlayer; only master_limiter runs on super_flow.
+        inner.deck_a.set_limiter(0);
+        inner.deck_b.set_limiter(0);
 
         crate::map_log!(
             3,

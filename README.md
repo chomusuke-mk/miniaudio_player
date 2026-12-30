@@ -104,27 +104,33 @@ Engineered for smooth real-time playback, lock-free thread boundaries, zero dupl
                                             │
                                             ▼
                     ┌───────────────────────────────────────────────┐
-                    │ 1. SilenceDetector FSM + ChannelMatrix +      │
-                    │    Rubato Resampler + Sonic Time-Stretch      │
+                    │ 1. Decode Worker (map-decoder):               │
+                    │    SilenceDetector -> ChannelMatrix ->        │
+                    │    Rubato Resampler -> rtrb SPSC Ring         │
                     └───────────────────────┬───────────────────────┘
                                             │
                                             ▼
                     ┌───────────────────────────────────────────────┐
-                    │ 2. Per-Deck DSP (ReplayGain, BS2B Crossfeed,  │
-                    │    3D Spatial/Doppler, Limiter) + Crossfade   │
+                    │ 2. Per-Deck Renderer (map-engine-clock):      │
+                    │    Sonic Time-Stretch -> Anti-Pop Fade ->     │
+                    │    Per-Deck ReplayGain -> Crossfade Mix       │
                     └───────────────────────┬───────────────────────┘
                                             │
                                             ▼
                     ┌───────────────────────────────────────────────┐
-                    │ 3. Music DSP (Preamp, 10-Band ISO 266 DF2T EQ,│
-                    │    Spatial Panner + Orbit, Freeverb, Widener, │
-                    │    Mono, Balance)                             │
+                    │ 3. Music DSP (post-crossfade):                │
+                    │    Preamp -> 10-Band ISO 266 DF2T EQ ->       │
+                    │    Stereo Widener -> Spatial Panner + Orbit ->│
+                    │    Freeverb -> BS2B Crossfeed -> Mono ->      │
+                    │    Balance -> Master Music Volume             │
                     └───────┬───────────────────────────────┬───────┘
                             │                               │
                             ▼                               ▼
               [scratch_music Bus]             ┌─────────────────────────────┐
-              (Pure Music Tap)                │ 4. Mic AutoDucker + 64-Voice│
-                                              │    SFX SimdMixer (AVX2/NEON)│
+              (Pure Music Tap)                │ 4. Mic AutoDucker +         │
+                                              │    ManualDucker + 64-Voice  │
+                                              │    RAM SFX (3D / Doppler)   │
+                                              │    via SimdMixer (AVX2/NEON)│
                                               └──────────────┬──────────────┘
                                                              │
                                                              ▼
@@ -212,7 +218,7 @@ Engineered for smooth real-time playback, lock-free thread boundaries, zero dupl
 | **Lossy Compressed**          | `.mp3`, `.mp2`, `.mp1`, `.ogg` (Vorbis), `.opus`, `.aac`, `.m4a` (AAC), ADTS                       | `symphonia 0.6`, `symphonia-opus`, `rusty_aac`                           |
 | **Lossless Compressed**       | `.flac`, `.ape` (Monkey's Audio), `.wv` (WavPack), `.m4a` (ALAC), `.oga`                           | `symphonia 0.6`, `ape-decoder`, `wavicle`                                |
 | **Uncompressed & Hi-Res PCM** | `.wav`, `.aif`, `.aiff`, `.aifc`, `.caf`, `RF64`, `RIFX`, `W64`, `BWF`                             | `symphonia 0.6`, `ExtendedPcmReader`                                     |
-| **Direct Stream Digital**     | `.dsf` (DSD64+)                                                                                    | Custom `DsfReader`                                                       |
+| **Direct Stream Digital**     | `.dsf` (DSD64+), `.dff` (Philips DSDIFF uncompressed)                                              | Custom `DsfReader` / `DffReader` (`lofty 0.26` metadata)                 |
 | **Multimedia & Streaming**    | `.webm`, `.mkv`, `.mka`, `.m3u8` (HLS + **AES-128-CBC** + **MPEG-TS**), `icy://` Shoutcast/Icecast | `symphonia 0.6`, `m3u8-rs`, `aes` + `cbc`, custom MPEG-TS & ICY demuxers |
 
 ### Live Real-Time Recording (`AudioFileFormat`)
@@ -995,6 +1001,6 @@ Contributions are welcome! Check the [Architecture Guide](https://github.com/cho
 
 - **[miniaudio](https://miniaud.io/)** (Public Domain / MIT-0): Minimal C11 hardware backend (`ma_context` / `ma_device`).
 - **[Symphonia](https://github.com/pdeljanov/Symphonia)**, **[symphonia-opus](https://crates.io/crates/symphonia-opus)** & **[rusty_aac](https://crates.io/crates/rusty_aac)**: Pure-Rust multi-codec audio demuxing & decoding.
-- **[wavicle](https://crates.io/crates/wavicle)** & **[ape-decoder](https://crates.io/crates/ape-decoder)**: Pure-Rust WavPack encoding/decoding and Monkey's Audio decoding.
-- **[rubato](https://crates.io/crates/rubato)**, **[lofty](https://crates.io/crates/lofty)**, **[m3u8-rs](https://crates.io/crates/m3u8-rs)**, **[chromaprint-next](https://crates.io/crates/chromaprint-next)** & **[rtrb](https://crates.io/crates/rtrb)**: High-order resampling, tag parsing, HLS playlists, acoustic fingerprinting, and lock-free SPSC ring buffers.
+- **[wavicle](https://crates.io/crates/wavicle)** (MPL-2.0) & **[ape-decoder](https://crates.io/crates/ape-decoder)** (MIT OR Apache-2.0): Pure-Rust WavPack encoding/decoding and Monkey's Audio decoding.
+- **[rubato](https://crates.io/crates/rubato)**, **[lofty](https://crates.io/crates/lofty)** (incl. native DSF, DFF & Lyrics3 v1/v2 tags), **[m3u8-rs](https://crates.io/crates/m3u8-rs)**, **[chromaprint-next](https://crates.io/crates/chromaprint-next)** & **[rtrb](https://crates.io/crates/rtrb)**: High-order resampling, tag parsing, HLS playlists, acoustic fingerprinting, and lock-free SPSC ring buffers.
 - **Sonic DSP**, **Freeverb** & **Bauer BS2B**: Time/pitch scaling, stereophonic algorithmic reverb, and binaural headphone crossfeed.

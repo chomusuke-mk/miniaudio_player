@@ -82,12 +82,38 @@ impl Bs2bCrossfeed {
         cf
     }
 
-    /// Sets the crossfeed `config` and recalculates filter coefficients when changed.
+    /// Sets the crossfeed `config`, clearing filter delay state when disabled,
+    /// and recalculates filter coefficients when changed.
     pub fn set_config(&mut self, config: CrossfeedConfig) {
         if self.config != config {
             self.config = config;
+            if !config.enabled {
+                self.lo = [0.0; 2];
+                self.hi = [0.0; 2];
+                self.asis = [0.0; 2];
+            }
             self.recalculate();
         }
+    }
+
+    /// Returns the active [`CrossfeedConfig`].
+    #[inline]
+    pub fn config(&self) -> CrossfeedConfig {
+        self.config
+    }
+
+    /// Returns `true` when crossfeed is disabled or all internal filter state is effectively silent.
+    #[inline]
+    pub fn is_dormant(&self) -> bool {
+        if !self.config.enabled {
+            return true;
+        }
+        self.lo[0].abs() <= 1e-6
+            && self.lo[1].abs() <= 1e-6
+            && self.hi[0].abs() <= 1e-6
+            && self.hi[1].abs() <= 1e-6
+            && self.asis[0].abs() <= 1e-6
+            && self.asis[1].abs() <= 1e-6
     }
 
     /// Updates the `sample_rate` and recalculates filter coefficients when changed.

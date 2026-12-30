@@ -1,5 +1,6 @@
-//! Comprehensive 28-track x 3-mode (`Local`, `RemoteFull`, `RemoteLimited`)
-//! Seek, Buffered-Range Alignment, Anti-Buffering, and Anti-Track-Switch Matrix Test Suite.
+//! Comprehensive 29-track x 3-mode (`Local`, `RemoteFull`, `RemoteLimited`)
+//! Seek (start, middle, near-end), Buffered-Range Alignment, Anti-Buffering,
+//! Anti-Track-Switch, and `next()` Transition Matrix Test Suite.
 //!
 //! Also includes the dedicated regression test for:
 //! `02_Bailando_con_tu_recuerdo.opus`: seek(23_000ms) must anchor the buffer cleanly
@@ -53,9 +54,9 @@ struct TrackSpec {
     is_hls: bool,
 }
 
-/// Canonical 28 playable tracks matching `example/lib/models/mock_data.dart`
-/// (all 27 standalone audio files plus unencrypted HLS #28; #26 is AES-128 encrypted and excluded).
-const CATALOG_28: &[TrackSpec] = &[
+/// Canonical 29 playable tracks matching `example/lib/core/models/mock_data.dart`
+/// (all 28 standalone audio files plus unencrypted HLS #28; #26 is AES-128 encrypted and excluded).
+const CATALOG_29: &[TrackSpec] = &[
     TrackSpec { rel_path: "01_Apex_Momentum.mp3", _format_label: "MP3 VBR", seek_anchor_back_tol_ms: 1500, is_hls: false },
     TrackSpec { rel_path: "02_Bailando_con_tu_recuerdo.opus", _format_label: "Opus", seek_anchor_back_tol_ms: 1500, is_hls: false },
     TrackSpec { rel_path: "03_Before_The_Dawn_cbr_noxing.mp3", _format_label: "MP3 CBR", seek_anchor_back_tol_ms: 1500, is_hls: false },
@@ -84,6 +85,7 @@ const CATALOG_28: &[TrackSpec] = &[
     TrackSpec { rel_path: "27_¡Yo_me_opongo_.caf", _format_label: "CAF", seek_anchor_back_tol_ms: 800, is_hls: false },
     TrackSpec { rel_path: "hls/28_Разводят_мосты.m3u8", _format_label: "HLS VOD", seek_anchor_back_tol_ms: 11000, is_hls: true },
     TrackSpec { rel_path: "29_駆け抜けて、この空を.dsf", _format_label: "DSF DSD64", seek_anchor_back_tol_ms: 800, is_hls: false },
+    TrackSpec { rel_path: "30_Where_the_Torrent_Ceases.dff", _format_label: "DFF DSD64", seek_anchor_back_tol_ms: 800, is_hls: false },
 ];
 
 fn percent_encode_rel(rel: &str) -> String {
@@ -136,7 +138,7 @@ struct MultiFileHttpServer {
 impl MultiFileHttpServer {
     fn start(fixtures_dir: PathBuf) -> Self {
         let mut map: HashMap<String, Arc<[u8]>> = HashMap::new();
-        for spec in CATALOG_28 {
+        for spec in CATALOG_29 {
             let full = fixtures_dir.join(spec.rel_path);
             let data = std::fs::read(&full)
                 .unwrap_or_else(|e| panic!("Failed to read fixture {:?}: {}", full, e));
@@ -531,13 +533,14 @@ fn validate_anchored_buffer(
     Ok(())
 }
 
-fn run_five_step_chain(
+fn run_six_step_chain(
     spec: &TrackSpec,
+    next_spec: &TrackSpec,
     mode: NetworkMode,
     server: &MultiFileHttpServer,
 ) -> Result<String, String> {
     let music_dir = FixtureResolver::fixtures_dir();
-    let local_second = music_dir.join("17_Running_To_Meet_The_Sun.wav");
+    let local_second = music_dir.join(next_spec.rel_path);
     let primary_uri = match mode {
         NetworkMode::Local => music_dir.join(spec.rel_path).to_string_lossy().into_owned(),
         NetworkMode::RemoteFull | NetworkMode::RemoteLimited => {
@@ -547,7 +550,7 @@ fn run_five_step_chain(
     let second_uri = match mode {
         NetworkMode::Local => local_second.to_string_lossy().into_owned(),
         NetworkMode::RemoteFull | NetworkMode::RemoteLimited => {
-            format!("http://127.0.0.1:{}/17_Running_To_Meet_The_Sun.wav", server.port)
+            format!("http://127.0.0.1:{}/{}", server.port, percent_encode_rel(next_spec.rel_path))
         }
     };
 
@@ -813,9 +816,114 @@ fn run_five_step_chain(
         ));
     }
 
+    // STEP 6: Seek explícito al principio (0ms) -> medio (50%) -> cerca del final (~95-96%) -> next().
+    harness
+        .coordinator
+        .seek(0)
+        .map_err(|e| format!("Step 6a seek(0) failed: {}", e))?;
+    harness.wait_seek_settled(Duration::from_secs(12))?;
+    let _ = harness.wait_buffer_ready(0, 1500, dur_ms, Duration::from_secs(12))?;
+    let (_, pos_start, idx_start, _) = harness.watch_playback(Duration::from_millis(250));
+    let st_start = harness.engine.snapshots().playback_state();
+    let start_tol = if spec.is_hls { 12_000 } else { 5_000 };
+    if idx_start != 0 || st_start != PlaybackState::Playing || pos_start >= start_tol {
+        return Err(format!(
+            "Step 6a (seek 0ms): idx={}, state={:?}, pos={}ms (tol < {}ms)",
+            idx_start, st_start, pos_start, start_tol
+        ));
+    }
+
+    let t_mid = dur_ms / 2;
+    harness
+        .coordinator
+        .seek(t_mid)
+        .map_err(|e| format!("Step 6b seek(50%) failed: {}", e))?;
+    harness.wait_seek_settled(Duration::from_secs(12))?;
+    let _ = harness.wait_buffer_ready(t_mid, 1500, dur_ms, Duration::from_secs(12))?;
+    let (_, pos_mid, idx_mid, _) = harness.watch_playback(Duration::from_millis(250));
+    let st_mid = harness.engine.snapshots().playback_state();
+    let mid_tol = if spec.is_hls { 12_000 } else { 4_500 };
+    if idx_mid != 0 || st_mid != PlaybackState::Playing || (pos_mid - t_mid).abs() > mid_tol {
+        return Err(format!(
+            "Step 6b (seek 50%={}ms): idx={}, state={:?}, pos={}ms (tol={}ms)",
+            t_mid, idx_mid, st_mid, pos_mid, mid_tol
+        ));
+    }
+
+    let t_near_end = if spec.is_hls {
+        (dur_ms - 8_000).max((dur_ms * 90) / 100)
+    } else {
+        (dur_ms - 6_500).max((dur_ms * 92) / 100)
+    };
+    harness
+        .coordinator
+        .seek(t_near_end)
+        .map_err(|e| format!("Step 6c seek(near_end) failed: {}", e))?;
+    harness.wait_seek_settled(Duration::from_secs(12))?;
+    let _ = harness.wait_buffer_ready(t_near_end, 1500, dur_ms, Duration::from_secs(12))?;
+    let (_, pos_end, idx_end, _) = harness.watch_playback(Duration::from_millis(250));
+    let st_end = harness.engine.snapshots().playback_state();
+    let end_tol = if spec.is_hls { 12_000 } else { 5_000 };
+    if idx_end != 0 || st_end != PlaybackState::Playing || (pos_end - t_near_end).abs() > end_tol {
+        return Err(format!(
+            "Step 6c (seek near_end={}ms): idx={}, state={:?}, pos={}ms (tol={}ms)",
+            t_near_end, idx_end, st_end, pos_end, end_tol
+        ));
+    }
+
+    if mode == NetworkMode::RemoteLimited {
+        let next_size = std::fs::metadata(music_dir.join(next_spec.rel_path))
+            .map(|m| m.len())
+            .unwrap_or(0);
+        let next_bps = if next_size > 8 * 1024 * 1024 {
+            600 * 1024
+        } else {
+            160 * 1024
+        };
+        server.set_profile(35, next_bps);
+    }
+    harness
+        .coordinator
+        .next(Some(0), false)
+        .map_err(|e| format!("Step 6d next() failed: {}", e))?;
+    let next_wait = Instant::now();
+    let mut next_ready = false;
+    let mut next_dur = 0i64;
+    let mut pos_before_next_watch = 0i64;
+    while next_wait.elapsed() < Duration::from_secs(15) {
+        let (pos, ndur, sp, _, b_end, is_buf, _, idx, _) = harness.active_deck_status();
+        if idx == 1 && ndur > 0 && b_end > 500 && !is_buf && !sp {
+            next_ready = true;
+            next_dur = ndur;
+            pos_before_next_watch = pos;
+            break;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    if !next_ready {
+        let (pos, ndur, sp, b_start, b_end, is_buf, _, idx, _) = harness.active_deck_status();
+        return Err(format!(
+            "Step 6d next()->{} timeout (idx={}, dur={}, sp={}, buf=[{}..{}], is_buf={}, pos={})",
+            next_spec.rel_path, idx, ndur, sp, b_start, b_end, is_buf, pos
+        ));
+    }
+    let (_, pos_after_next, idx_after_next, _) = harness.watch_playback(Duration::from_millis(350));
+    let st_next = harness.engine.snapshots().playback_state();
+    if idx_after_next != 1
+        || st_next != PlaybackState::Playing
+        || next_dur <= 0
+        || !(pos_after_next > pos_before_next_watch || pos_after_next >= 150)
+    {
+        return Err(format!(
+            "Step 6d next()->{}: idx={}, state={:?}, dur={}, pos {}->{}",
+            next_spec.rel_path, idx_after_next, st_next, next_dur, pos_before_next_watch, pos_after_next
+        ));
+    }
+
     Ok(format!(
-        "dur={}ms s1=[{}..{}] s2=[{}..{}] t96_1={} s4=[{}..{}] t96_2={} s5=[{}..{}] final={}",
-        dur_ms, s1_start, s1_end, s2_start, s2_end, t96_1, s4_start, s4_end, t96_2, s5_start, s5_end, final_pos
+        "dur={}ms s1=[{}..{}] s2=[{}..{}] t96_1={} s4=[{}..{}] t96_2={} s5=[{}..{}] s6=[{}|{}|{}] next={}@{}",
+        dur_ms, s1_start, s1_end, s2_start, s2_end, t96_1, s4_start, s4_end, t96_2, s5_start, s5_end,
+        pos_start, pos_mid, pos_end, next_spec.rel_path, pos_after_next
     ))
 }
 
@@ -823,7 +931,7 @@ fn run_five_step_chain(
 fn test_bailando_opus_seek_23s_and_near_buffer_end_no_displacement_no_buffering() {
     let music_dir = FixtureResolver::fixtures_dir();
     let server = MultiFileHttpServer::start(music_dir);
-    let opus = CATALOG_28[1];
+    let opus = CATALOG_29[1];
 
     for mode in [NetworkMode::RemoteLimited, NetworkMode::RemoteFull] {
         if mode == NetworkMode::RemoteLimited {
@@ -946,20 +1054,21 @@ fn test_bailando_opus_seek_23s_and_near_buffer_end_no_displacement_no_buffering(
 }
 
 #[test]
-fn test_28_tracks_seek_buffer_matrix_local_remote_full_remote_limited() {
+fn test_29_tracks_seek_buffer_matrix_local_remote_full_remote_limited() {
     let music_dir = FixtureResolver::fixtures_dir();
     let server = MultiFileHttpServer::start(music_dir);
     let mut failures: Vec<String> = Vec::new();
     let mut passes = 0usize;
 
-    for (idx, spec) in CATALOG_28.iter().enumerate() {
+    for (idx, spec) in CATALOG_29.iter().enumerate() {
+        let next_spec = &CATALOG_29[(idx + 1) % CATALOG_29.len()];
         for mode in [
             NetworkMode::Local,
             NetworkMode::RemoteFull,
             NetworkMode::RemoteLimited,
         ] {
             let tag = format!("[{:02} {} | {}]", idx + 1, spec.rel_path, mode.label());
-            match run_five_step_chain(spec, mode, &server) {
+            match run_six_step_chain(spec, next_spec, mode, &server) {
                 Ok(info) => {
                     passes += 1;
                     eprintln!("PASS {} -> {}", tag, info);
@@ -975,7 +1084,7 @@ fn test_28_tracks_seek_buffer_matrix_local_remote_full_remote_limited() {
     eprintln!(
         "\n=== MATRIX SUMMARY: {}/{} PASSED, {} FAILED ===",
         passes,
-        CATALOG_28.len() * 3,
+        CATALOG_29.len() * 3,
         failures.len()
     );
     assert!(
@@ -990,7 +1099,7 @@ fn test_28_tracks_seek_buffer_matrix_local_remote_full_remote_limited() {
 fn test_step5_active_auto_crossfade_seek_50_aborts_cleanly_no_track_switch() {
     let music_dir = FixtureResolver::fixtures_dir();
     let server = MultiFileHttpServer::start(music_dir.clone());
-    let opus = CATALOG_28[1];
+    let opus = CATALOG_29[1];
 
     for mode in [
         NetworkMode::Local,
@@ -1101,8 +1210,8 @@ fn test_step5_active_auto_crossfade_seek_50_aborts_cleanly_no_track_switch() {
 fn test_mp4_post_eof_and_active_crossfade_seek_back_no_freeze_no_skip() {
     let music_dir = FixtureResolver::fixtures_dir();
     let server = MultiFileHttpServer::start(music_dir.clone());
-    let m4a = CATALOG_28[5]; // 06_Calculated_Motion_aac.m4a
-    let next_track = CATALOG_28[6]; // 07_Fevered_Strings_alac.m4a
+    let m4a = CATALOG_29[5]; // 06_Calculated_Motion_aac.m4a
+    let next_track = CATALOG_29[6]; // 07_Fevered_Strings_alac.m4a
 
     for mode in [
         NetworkMode::Local,
@@ -1270,8 +1379,8 @@ fn test_mp4_post_eof_and_active_crossfade_seek_back_no_freeze_no_skip() {
 #[test]
 fn test_loop_mode_one_does_not_crossfade_and_repeats_same_track_multiple_times() {
     let music_dir = FixtureResolver::fixtures_dir();
-    let track1 = music_dir.join(CATALOG_28[0].rel_path).to_string_lossy().into_owned();
-    let track2 = music_dir.join(CATALOG_28[1].rel_path).to_string_lossy().into_owned();
+    let track1 = music_dir.join(CATALOG_29[0].rel_path).to_string_lossy().into_owned();
+    let track2 = music_dir.join(CATALOG_29[1].rel_path).to_string_lossy().into_owned();
 
     let harness = PlayerHarness::spawn();
     harness

@@ -4,7 +4,7 @@
 //! a 64-voice polyphonic RAM sound effect pool with 3D spatialization and Doppler kinematics,
 //! an ISO 266 10-band parametric equalizer, Freeverb algorithmic reverb, Sonic time-stretching,
 //! ReplayGain loudness normalization, microphone capture with auto-ducking, multi-destination
-//! output matrix (speakers, DJ cue pre-listening, live recording), and real-time FFT visualizer.
+//! output matrix (speakers, DJ cue pre-listening, live recording), and real-time 10-band visualizer.
 
 #![cfg_attr(target_arch = "wasm32", feature(stdarch_wasm_atomic_wait))]
 

@@ -1,6 +1,8 @@
 // ignore_for_file: avoid_print
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:miniaudio_player/miniaudio_player.dart';
@@ -414,5 +416,191 @@ void main() {
         rethrow;
       }
     }, timeout: const Timeout(Duration(seconds: 30)));
+  });
+
+  group('New Formats: DFF and Lyrics3', () {
+    late Directory tempDir;
+
+    setUp(() {
+      tempDir = Directory.systemTemp.createTempSync('map_new_formats_');
+    });
+
+    tearDown(() {
+      if (tempDir.existsSync()) {
+        tempDir.deleteSync(recursive: true);
+      }
+    });
+
+    Uint8List u64Be(int v) =>
+        (ByteData(8)..setUint64(0, v, Endian.big)).buffer.asUint8List();
+    Uint8List u32Be(int v) =>
+        (ByteData(4)..setUint32(0, v, Endian.big)).buffer.asUint8List();
+    Uint8List u16Be(int v) =>
+        (ByteData(2)..setUint16(0, v, Endian.big)).buffer.asUint8List();
+
+    void pushDffChunk(BytesBuilder dst, String id, Uint8List payload) {
+      dst.add(ascii.encode(id));
+      dst.add(u64Be(payload.length));
+      dst.add(payload);
+      if (payload.length.isOdd) dst.addByte(0);
+    }
+
+    Uint8List buildSyntheticDff() {
+      const rawSr = 2822400;
+      const bytesPerCh = rawSr ~/ 10; // ~100 ms
+      final body = BytesBuilder();
+      pushDffChunk(body, 'FVER', u32Be(0x01050000));
+
+      final prop = BytesBuilder();
+      prop.add(ascii.encode('SND '));
+      pushDffChunk(prop, 'FS  ', u32Be(rawSr));
+      final chnl = BytesBuilder()
+        ..add(u16Be(2))
+        ..add(ascii.encode('SLFT'))
+        ..add(ascii.encode('SRGT'));
+      pushDffChunk(prop, 'CHNL', chnl.toBytes());
+      final cname = ascii.encode('not compressed');
+      final cmpr = BytesBuilder()
+        ..add(ascii.encode('DSD '))
+        ..addByte(cname.length)
+        ..add(cname);
+      pushDffChunk(prop, 'CMPR', cmpr.toBytes());
+      pushDffChunk(body, 'PROP', prop.toBytes());
+
+      final dsd = BytesBuilder();
+      double acc = 0.0;
+      for (int i = 0; i < bytesPerCh; i++) {
+        int b = 0;
+        for (int bit = 0; bit < 8; bit++) {
+          final target =
+              0.5 * math.sin(2.0 * math.pi * 1000.0 * (i * 8 + bit) / rawSr);
+          acc += target;
+          final out = acc >= 0.0 ? 1.0 : -1.0;
+          acc -= out;
+          if (out > 0.0) b |= 1 << (7 - bit);
+        }
+        dsd.addByte(b);
+        dsd.addByte(b);
+      }
+      pushDffChunk(body, 'DSD ', dsd.toBytes());
+
+      final diin = BytesBuilder();
+      final artistBytes = ascii.encode('Dart DFF Artist');
+      final titleBytes = ascii.encode('Dart DFF Title');
+      pushDffChunk(
+          diin,
+          'DIAR',
+          (BytesBuilder()
+                ..add(u32Be(artistBytes.length))
+                ..add(artistBytes))
+              .toBytes());
+      pushDffChunk(
+          diin,
+          'DITI',
+          (BytesBuilder()
+                ..add(u32Be(titleBytes.length))
+                ..add(titleBytes))
+              .toBytes());
+      pushDffChunk(body, 'DIIN', diin.toBytes());
+
+      final commentBytes = ascii.encode('Dart DFF Comment');
+      final comt = BytesBuilder()
+        ..add(u16Be(1))
+        ..add(u16Be(2026))
+        ..add([12, 29, 12, 0])
+        ..add(u16Be(0))
+        ..add(u16Be(0))
+        ..add(u32Be(commentBytes.length))
+        ..add(commentBytes);
+      pushDffChunk(body, 'COMT', comt.toBytes());
+
+      final bodyBytes = body.toBytes();
+      final out = BytesBuilder()
+        ..add(ascii.encode('FRM8'))
+        ..add(u64Be(4 + bodyBytes.length))
+        ..add(ascii.encode('DSD '))
+        ..add(bodyBytes);
+      return out.toBytes();
+    }
+
+    Uint8List buildLyrics3v2Mp3(String longTitle, String lyrics) {
+      final out = BytesBuilder();
+      for (int i = 0; i < 8; i++) {
+        final frame = Uint8List(417);
+        frame[0] = 0xFF;
+        frame[1] = 0xFB;
+        frame[2] = 0x90;
+        out.add(frame);
+      }
+      void pushField(BytesBuilder dst, String id, String value) {
+        dst.add(ascii.encode(id));
+        dst.add(ascii.encode(value.length.toString().padLeft(5, '0')));
+        dst.add(latin1.encode(value));
+      }
+
+      final body = BytesBuilder()..add(ascii.encode('LYRICSBEGIN'));
+      pushField(body, 'IND', '110');
+      pushField(body, 'LYR', lyrics);
+      pushField(body, 'ETT', longTitle);
+      final bodyBytes = body.toBytes();
+      out.add(bodyBytes);
+      out.add(ascii.encode(bodyBytes.length.toString().padLeft(6, '0')));
+      out.add(ascii.encode('LYRICS200'));
+
+      final id3v1 = Uint8List(128);
+      id3v1.setRange(0, 3, ascii.encode('TAG'));
+      id3v1.setRange(3, 33, ascii.encode(longTitle.substring(0, 30)));
+      id3v1.setRange(93, 97, ascii.encode('2026'));
+      id3v1[127] = 17;
+      out.add(id3v1);
+      return out.toBytes();
+    }
+
+    test('DFF extension listed, analyzed, played and seeked via FFI', () async {
+      expect(miniAudioPlayerSupportedExtensions, contains('dff'));
+
+      final dffFile = File('${tempDir.path}/sample.dff')
+        ..writeAsBytesSync(buildSyntheticDff());
+
+      final analysis = await MiniaudioPlayer.analyzeAudio(
+        dffFile.path,
+        metadata: true,
+        replayGain: true,
+        waveform: true,
+      );
+      expect(analysis.audioInfo.containerFormat, equals('DFF'));
+      expect(analysis.audioInfo.codec, equals('DSD'));
+      expect(analysis.metadata, isNotNull);
+      expect(analysis.metadata!.tagFormats, contains('DffText'));
+      expect(analysis.metadata!.title, equals('Dart DFF Title'));
+      expect(analysis.metadata!.trackArtist, equals('Dart DFF Artist'));
+      expect(analysis.metadata!.comment, equals('Dart DFF Comment'));
+
+      final player = MiniaudioPlayer<void>();
+      addTearDown(player.dispose);
+      await player.action.setQueue([AudioSource(dffFile.path)]);
+      await player.action.play();
+      expect(player.state.isPlaying, isTrue);
+      await player.action.seek(const Duration(milliseconds: 50));
+      await player.action.stop();
+      expect(player.state.isPlaying, isFalse);
+    });
+
+    test('Lyrics3v2 MP3 analyzed with untruncated title and lyrics via FFI',
+        () async {
+      const longTitle = 'A Very Long Dart Lyrics3v2 Track Title Exceeding 30';
+      const lyrics = '[00:01]Dart Lyrics Line One\r\n[00:04]Line Two';
+      final mp3File = File('${tempDir.path}/lyrics3v2.mp3')
+        ..writeAsBytesSync(buildLyrics3v2Mp3(longTitle, lyrics));
+
+      final analysis = await MiniaudioPlayer.analyzeAudio(
+        mp3File.path,
+        metadata: true,
+      );
+      expect(analysis.metadata, isNotNull);
+      expect(analysis.metadata!.tagFormats, contains('Lyrics3v2'));
+      expect(analysis.metadata!.lyrics, equals(lyrics));
+      expect(analysis.metadata!.title, equals(longTitle));
+    });
   });
 }

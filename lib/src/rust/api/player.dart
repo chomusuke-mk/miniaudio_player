@@ -318,7 +318,7 @@ abstract class RustMiniaudioPlayer implements RustOpaqueInterface {
   /// Configures automatic and manual crossfade durations and curve formulas from `config`.
   Future<void> setCrossfade({required RustCrossfadeConfig config});
 
-  /// Sets the Bauer binaural headphone crossfeed `config`.
+  /// Sets the Bauer binaural headphone crossfeed `config` on the post-crossfade music and inherited SFX buses.
   Future<void> setCrossfeed({required RustCrossfeedConfig config});
 
   /// Sets the fallback or forced ReplayGain adjustment in `gain_db` and `peak`.

@@ -6,6 +6,8 @@ pub mod aac_decoder;
 pub mod ape;
 /// Deterministic container classification, boundary detection, and bitrate/duration sniffing.
 pub mod classifier;
+/// Direct Stream Digital Interchange (`.dff` / Philips DSDIFF) 1-bit PDM decoder.
+pub mod dff;
 /// Direct Stream Digital (`.dsf`) 1-bit PDM decoder and Kaiser FIR decimator.
 pub mod dsf;
 /// Extended PCM container (`RF64`, `RIFX`, `W64`, `CAF`) reader and sample normalizer.
@@ -18,6 +20,7 @@ pub mod wavpack;
 pub use aac_decoder::RustyAacDecoder;
 pub use ape::ApeReader;
 pub use classifier::{BoundaryInfo, BoundaryStatus, ClassifiedSlice, ContainerFormat, StreamClassifier};
+pub use dff::DffReader;
 pub use dsf::DsfReader;
 pub use extended_pcm::ExtendedPcmReader;
 pub use symphonia_engine::SymphoniaEngine;

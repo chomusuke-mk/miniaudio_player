@@ -1,7 +1,7 @@
 //! Symmetrical Multi-Output, Live Recording & Visualizer Manager (`OutputManager`).
 //!
 //! Orchestrates N physical audio output destinations (speakers, external DACs, headphones),
-//! live disk recording with selective source capture, and FFT spectrum visualizer.
+//! live disk recording with selective source capture, and 10-band DF2T spectrum visualizer.
 
 use std::ffi::CString;
 use std::os::raw::c_void;
@@ -478,7 +478,7 @@ pub struct OutputManager {
     // =========================================================================
     // Visualizer Subsystem (first-class)
     // =========================================================================
-    /// Real-time FFT spectrum and waveform analyzer.
+    /// Real-time 10-band DF2T bandpass spectrum and VU visualizer analyzer.
     pub visualizer: Visualizer,
     /// Atomic flag controlling whether visualizer FFT computation is active.
     pub visualizer_enabled: Arc<AtomicBool>,
@@ -1239,7 +1239,7 @@ impl OutputManager {
     // Visualizer & Configuration
     // =========================================================================
 
-    /// Enables or disables real-time FFT spectrum visualizer computation according to `enabled`.
+    /// Enables or disables real-time 10-band spectrum visualizer computation according to `enabled`.
     #[inline]
     pub fn set_visualizer_enabled(&mut self, enabled: bool) {
         map_log!(4, "[OUTPUT_MGR] Visualizer enabled={}", enabled);
@@ -1250,7 +1250,7 @@ impl OutputManager {
         }
     }
 
-    /// Sets the audio `source` bus that feeds the real-time FFT spectrum visualizer.
+    /// Sets the audio `source` bus that feeds the real-time 10-band spectrum visualizer.
     #[inline]
     pub fn set_visualizer_source(&mut self, source: AudioOutputSource) {
         map_log!(4, "[OUTPUT_MGR] Visualizer source={:?}", source);
@@ -1352,7 +1352,7 @@ impl OutputManager {
             }
         }
 
-        // 3. Compute FFT Spectrum for visualizer
+        // 3. Compute 10-band DF2T bandpass spectrum for visualizer
         if self.visualizer_enabled.load(Ordering::Relaxed) {
             let vis_source = AudioOutputSource::from(
                 self.visualizer_source.load(Ordering::Relaxed) as i32,

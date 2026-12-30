@@ -116,17 +116,17 @@ mod platform {
     /// Calls `android.os.Process.setThreadPriority(nice)` via JNI so both cgroup (`libprocessgroup`)
     /// and kernel nice are updated consistently.
     fn try_android_jni_set_thread_priority(nice: i32) -> bool {
-        let Ok(mut env) = crate::bridge::android::jni_core::attach_env() else {
-            return false;
-        };
-        let res = env.call_static_method(
-            "android/os/Process",
-            "setThreadPriority",
-            "(I)V",
-            &[JValue::Int(nice)],
-        );
-        let had_exc = crate::bridge::android::jni_core::clear_exception_if_any(&mut env);
-        res.is_ok() && !had_exc
+        crate::bridge::android::jni_core::with_env(|env| {
+            let res = env.call_static_method(
+                jni::jni_str!("android/os/Process"),
+                jni::jni_str!("setThreadPriority"),
+                jni::jni_sig!("(I)V"),
+                &[JValue::Int(nice)],
+            );
+            let had_exc = crate::bridge::android::jni_core::clear_exception_if_any(env);
+            Ok(res.is_ok() && !had_exc)
+        })
+        .unwrap_or(false)
     }
 
     pub(super) fn apply(priority: ThreadPriority, thread_name: &str) -> ThreadPriorityGuard {

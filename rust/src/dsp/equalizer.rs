@@ -390,33 +390,67 @@ impl StereoImagingStage {
         self.spatializer_width
     }
 
-    /// Applies smoothed stereo balance, mono downmix, and Mid-Side spatializer processing
+    /// Applies Mid-Side stereo widening to interleaved PCM `samples` across `channels`.
+    /// Bypassed automatically when `mono` downmix is enabled.
+    #[inline]
+    pub fn process_spatializer(&mut self, samples: &mut [f32], channels: usize) {
+        if !self.spatializer_enabled || self.mono_enabled || samples.is_empty() || channels < 2 {
+            return;
+        }
+        for frame in samples.chunks_exact_mut(channels) {
+            let l = frame[0];
+            let r = frame[1];
+            let mid = (l + r) * 0.5;
+            let side = (l - r) * 0.5 * self.spatializer_width;
+            frame[0] = mid + side;
+            frame[1] = mid - side;
+        }
+    }
+
+    /// Applies monophonic `(L + R) * 0.5` downmix to interleaved PCM `samples` across `channels`.
+    #[inline]
+    pub fn process_mono(&mut self, samples: &mut [f32], channels: usize) {
+        if !self.mono_enabled || samples.is_empty() || channels < 2 {
+            return;
+        }
+        for frame in samples.chunks_exact_mut(channels) {
+            let mono = (frame[0] + frame[1]) * 0.5;
+            frame[0] = mono;
+            frame[1] = mono;
+        }
+    }
+
+    /// Applies smoothed stereo L/R pan balance to interleaved PCM `samples` across `channels`.
+    #[inline]
+    pub fn process_balance(&mut self, samples: &mut [f32], channels: usize) {
+        if samples.is_empty() || channels < 2 {
+            return;
+        }
+        if (self.current_gl - 1.0).abs() <= 1e-6
+            && (self.current_gr - 1.0).abs() <= 1e-6
+            && (self.target_gl - 1.0).abs() <= 1e-6
+            && (self.target_gr - 1.0).abs() <= 1e-6
+        {
+            return;
+        }
+        for frame in samples.chunks_exact_mut(channels) {
+            self.current_gl += (self.target_gl - self.current_gl) * self.smooth_factor;
+            self.current_gr += (self.target_gr - self.current_gr) * self.smooth_factor;
+            frame[0] *= self.current_gl;
+            frame[1] *= self.current_gr;
+        }
+    }
+
+    /// Applies Mid-Side stereo widening, mono downmix, and smoothed stereo balance
     /// to interleaved PCM `samples` across `channels`.
     #[inline]
     pub fn process_interleaved(&mut self, samples: &mut [f32], channels: usize) {
         if samples.is_empty() || channels < 2 {
             return;
         }
-        for frame in samples.chunks_exact_mut(channels) {
-            self.current_gl += (self.target_gl - self.current_gl) * self.smooth_factor;
-            self.current_gr += (self.target_gr - self.current_gr) * self.smooth_factor;
-
-            frame[0] *= self.current_gl;
-            frame[1] *= self.current_gr;
-
-            if self.mono_enabled {
-                let mono = (frame[0] + frame[1]) * 0.5;
-                frame[0] = mono;
-                frame[1] = mono;
-            } else if self.spatializer_enabled {
-                let l = frame[0];
-                let r = frame[1];
-                let mid = (l + r) * 0.5;
-                let side = (l - r) * 0.5 * self.spatializer_width;
-                frame[0] = mid + side;
-                frame[1] = mid - side;
-            }
-        }
+        self.process_spatializer(samples, channels);
+        self.process_mono(samples, channels);
+        self.process_balance(samples, channels);
     }
 }
 

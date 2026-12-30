@@ -70,6 +70,7 @@ fn encoding_format_to_extension(encoding_format: i32) -> Option<&'static str> {
         12 => Some("wv"),
         13 => Some("caf"),
         14 => Some("m3u8"),
+        15 => Some("dff"),
         _ => None,
     }
 }
@@ -91,6 +92,7 @@ fn extension_hint_to_encoding_format(hint: &str) -> i32 {
         "wv" => 12,
         "caf" => 13,
         "m3u8" => 14,
+        "dff" => 15,
         _ => 0,
     }
 }

@@ -8,7 +8,19 @@ use symphonia::core::errors::Error as SymphoniaError;
 use symphonia::core::io::MediaSource;
 
 /// Sony DSF specification idle silence pattern (balanced 0-DC alternating bit pattern).
-const DSF_SILENCE_BYTE: u8 = 0x69;
+pub(super) const DSF_SILENCE_BYTE: u8 = 0x69;
+
+/// Selects the target decimated PCM output sample rate for a native 1-bit DSD sampling rate.
+#[inline]
+pub(super) fn select_pcm_sample_rate(raw_sample_rate: u32) -> u32 {
+    if raw_sample_rate.is_multiple_of(88200) {
+        88200
+    } else if raw_sample_rate.is_multiple_of(44100) {
+        44100
+    } else {
+        48000
+    }
+}
 
 /// Parsed metadata and layout parameters from a Sony DSF file header.
 struct DsfHeader {
@@ -87,13 +99,7 @@ impl DsfHeader {
         let data_start = 28 + fmt_chunk_size + 12;
         let data_end = data_start + data_chunk_size.saturating_sub(12);
 
-        let pcm_sample_rate = if raw_sample_rate % 88200 == 0 {
-            88200
-        } else if raw_sample_rate % 44100 == 0 {
-            44100
-        } else {
-            48000
-        };
+        let pcm_sample_rate = select_pcm_sample_rate(raw_sample_rate);
 
         let decimation_factor = (raw_sample_rate / pcm_sample_rate).max(1) as usize;
         let duration_ms = Some((sample_count * 1000) / raw_sample_rate as u64);
@@ -186,7 +192,7 @@ fn shared_dsd_luts(decimation_factor: usize) -> std::sync::Arc<DsdSharedLuts> {
 /// Uses a cached chronological 8-bit byte lookup table when the decimation factor is a multiple of 8
 /// (covering DSD64=32, DSD128=64, DSD256=128) so 1024+ tap filtering runs via L2-resident
 /// 4-way unrolled table adds with zero per-block allocations.
-struct DsdFirDecimator {
+pub(super) struct DsdFirDecimator {
     /// PDM-to-PCM decimation ratio.
     decimation_factor: usize,
     /// Shared filter coefficients and reversed byte lookup tables.
@@ -201,7 +207,7 @@ struct DsdFirDecimator {
 
 impl DsdFirDecimator {
     /// Creates a new [`DsdFirDecimator`] for `decimation_factor` and `channels`.
-    fn new(decimation_factor: usize, channels: usize) -> Self {
+    pub(super) fn new(decimation_factor: usize, channels: usize) -> Self {
         let luts = shared_dsd_luts(decimation_factor);
         let num_bytes = luts.coeffs.len() / 8;
         let has_lut = !luts.rev_byte_lut.is_empty();
@@ -282,7 +288,7 @@ impl DsdFirDecimator {
     }
 
     /// Resets per-channel filter delay lines to the DSF idle silence pattern (`0x69`) or zero.
-    fn reset(&mut self) {
+    pub(super) fn reset(&mut self) {
         for ch_bytes in &mut self.hist_bytes {
             ch_bytes.fill(DSF_SILENCE_BYTE);
         }
@@ -293,7 +299,7 @@ impl DsdFirDecimator {
 
     /// Decimates one planar DSF `block_bytes` buffer across `channels` (`bspc` bytes per channel),
     /// appending interleaved PCM samples to `out_pcm` and returning frames produced per channel.
-    fn process_block(
+    pub(super) fn process_block(
         &mut self,
         block_bytes: &[u8],
         channels: usize,

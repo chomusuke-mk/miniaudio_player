@@ -11,7 +11,7 @@ use std::ffi::c_void;
 use std::sync::OnceLock;
 
 use jni::objects::{JObject, JString, JValue};
-use jni::{AttachGuard, JNIEnv, JavaVM};
+use jni::{jni_sig, jni_str, Env, JavaVM};
 
 use crate::bridge::ffi::{
     MAP_ERROR_ACCESS_DENIED, MAP_ERROR_FILE_NOT_FOUND, MAP_ERROR_GENERIC, MAP_ERROR_INVALID_ARGS,
@@ -38,9 +38,8 @@ pub unsafe extern "system" fn JNI_OnLoad(
     _reserved: *mut c_void,
 ) -> jni::sys::jint {
     if !vm.is_null() {
-        if let Ok(jvm) = unsafe { JavaVM::from_raw(vm) } {
-            let _ = CACHED_JVM.set(jvm);
-        }
+        let jvm = unsafe { JavaVM::from_raw(vm) };
+        let _ = CACHED_JVM.set(jvm);
     }
     jni::sys::JNI_VERSION_1_6
 }
@@ -99,12 +98,7 @@ pub fn get_jvm() -> Result<&'static JavaVM, (i32, String)> {
         ));
     }
 
-    let jvm = unsafe { JavaVM::from_raw(raw_vm) }.map_err(|e| {
-        (
-            MAP_ERROR_GENERIC,
-            format!("JavaVM::from_raw failed: {e}"),
-        )
-    })?;
+    let jvm = unsafe { JavaVM::from_raw(raw_vm) };
     let _ = CACHED_JVM.set(jvm);
     CACHED_JVM.get().ok_or_else(|| {
         (
@@ -114,37 +108,44 @@ pub fn get_jvm() -> Result<&'static JavaVM, (i32, String)> {
     })
 }
 
-/// Attaches the current native thread (or reuses an existing JNI attachment) via RAII guard.
-pub fn attach_env() -> Result<AttachGuard<'static>, (i32, String)> {
+/// Attaches the current native thread (or reuses an existing JNI attachment) and invokes `f`
+/// with a scoped [`Env`] inside a fresh JNI local reference frame.
+pub fn with_env<T, F>(f: F) -> Result<T, (i32, String)>
+where
+    F: FnOnce(&mut Env<'_>) -> Result<T, (i32, String)>,
+{
     let jvm = get_jvm()?;
-    jvm.attach_current_thread().map_err(|e| {
-        crate::map_log!(1, "[JNI] attach_current_thread failed: {e}");
-        (
-            MAP_ERROR_GENERIC,
-            format!("Failed attaching thread to Android JavaVM: {e}"),
-        )
-    })
+    match jvm.attach_current_thread(|env| Ok::<_, jni::errors::Error>(f(env))) {
+        Ok(inner) => inner,
+        Err(e) => {
+            crate::map_log!(1, "[JNI] attach_current_thread failed: {e}");
+            Err((
+                MAP_ERROR_GENERIC,
+                format!("Failed attaching thread to Android JavaVM: {e}"),
+            ))
+        }
+    }
 }
 
 /// Clears any pending JNI exception silently and returns whether one was active.
-pub fn clear_exception_if_any(env: &mut JNIEnv<'_>) -> bool {
-    let has = env.exception_check().unwrap_or(false);
+pub fn clear_exception_if_any(env: &Env<'_>) -> bool {
+    let has = env.exception_check();
     if has {
-        let _ = env.exception_clear();
+        env.exception_clear();
     }
     has
 }
 
 /// Inspects the pending Java exception (without clearing before capture), clears it cleanly,
 /// and classifies it into a canonical `MAP_ERROR_*` code + human-readable message.
-pub fn classify_and_clear_exception(env: &mut JNIEnv<'_>, fallback_context: &str) -> (i32, String) {
-    if !env.exception_check().unwrap_or(false) {
+pub fn classify_and_clear_exception(env: &mut Env<'_>, fallback_context: &str) -> (i32, String) {
+    if !env.exception_check() {
         return (MAP_ERROR_GENERIC, fallback_context.to_string());
     }
-    let exc_res = env.exception_occurred();
-    let _ = env.exception_clear();
+    let exc_opt = env.exception_occurred();
+    env.exception_clear();
 
-    let Ok(exc) = exc_res else {
+    let Some(exc) = exc_opt else {
         return (MAP_ERROR_GENERIC, fallback_context.to_string());
     };
     if exc.is_null() {
@@ -153,11 +154,17 @@ pub fn classify_and_clear_exception(env: &mut JNIEnv<'_>, fallback_context: &str
 
     let mut cls_name = String::new();
     if let Ok(cls) = env.get_object_class(&exc) {
-        if let Ok(name_val) = env.call_method(&cls, "getName", "()Ljava/lang/String;", &[]) {
+        if let Ok(name_val) = env.call_method(
+            &cls,
+            jni_str!("getName"),
+            jni_sig!("()Ljava/lang/String;"),
+            &[],
+        ) {
             if let Ok(name_obj) = name_val.l() {
-                let s = JString::from(name_obj);
-                if let Some(trimmed) = jstring_to_trimmed(env, &s) {
-                    cls_name = trimmed;
+                if let Ok(s) = env.cast_local::<JString>(name_obj) {
+                    if let Some(trimmed) = jstring_to_trimmed(env, &s) {
+                        cls_name = trimmed;
+                    }
                 }
             }
         }
@@ -165,11 +172,17 @@ pub fn classify_and_clear_exception(env: &mut JNIEnv<'_>, fallback_context: &str
     clear_exception_if_any(env);
 
     let mut msg = String::new();
-    if let Ok(msg_val) = env.call_method(&exc, "getMessage", "()Ljava/lang/String;", &[]) {
+    if let Ok(msg_val) = env.call_method(
+        &exc,
+        jni_str!("getMessage"),
+        jni_sig!("()Ljava/lang/String;"),
+        &[],
+    ) {
         if let Ok(msg_obj) = msg_val.l() {
-            let s = JString::from(msg_obj);
-            if let Some(trimmed) = jstring_to_trimmed(env, &s) {
-                msg = trimmed;
+            if let Ok(s) = env.cast_local::<JString>(msg_obj) {
+                if let Some(trimmed) = jstring_to_trimmed(env, &s) {
+                    msg = trimmed;
+                }
             }
         }
     }
@@ -197,14 +210,13 @@ pub fn classify_and_clear_exception(env: &mut JNIEnv<'_>, fallback_context: &str
 }
 
 /// Converts a non-null Java `String` into a trimmed non-empty Rust `String`.
-pub fn jstring_to_trimmed(env: &mut JNIEnv<'_>, s: &JString<'_>) -> Option<String> {
+pub fn jstring_to_trimmed(env: &Env<'_>, s: &JString<'_>) -> Option<String> {
     if s.is_null() {
         return None;
     }
-    let res = env.get_string(s);
-    match res {
+    match s.try_to_string(env) {
         Ok(js) => {
-            let trimmed = js.to_string_lossy().trim().to_string();
+            let trimmed = js.trim().to_string();
             if trimmed.is_empty() {
                 None
             } else {
@@ -219,21 +231,25 @@ pub fn jstring_to_trimmed(env: &mut JNIEnv<'_>, s: &JString<'_>) -> Option<Strin
 }
 
 /// Calls `close()` on a Java `Closeable` (or `AssetFileDescriptor`/`Cursor`) quietly.
-pub fn close_closeable_quiet(env: &mut JNIEnv<'_>, obj: &JObject<'_>) {
+pub fn close_closeable_quiet(env: &mut Env<'_>, obj: &JObject<'_>) {
     if obj.is_null() {
         return;
     }
-    let _ = env.call_method(obj, "close", "()V", &[]);
+    let _ = env.call_method(obj, jni_str!("close"), jni_sig!("()V"), &[]);
     clear_exception_if_any(env);
 }
 
 /// Returns the Android `Build.VERSION.SDK_INT` (cached after first non-zero read).
-pub fn sdk_version(env: &mut JNIEnv<'_>) -> i32 {
+pub fn sdk_version(env: &mut Env<'_>) -> i32 {
     if let Some(&sdk) = SDK_INT_CACHE.get() {
         return sdk;
     }
     let val = env
-        .get_static_field("android/os/Build$VERSION", "SDK_INT", "I")
+        .get_static_field(
+            jni_str!("android/os/Build$VERSION"),
+            jni_str!("SDK_INT"),
+            jni_sig!("I"),
+        )
         .and_then(|v| v.i());
     match val {
         Ok(sdk) if sdk > 0 => {
@@ -250,12 +266,12 @@ pub fn sdk_version(env: &mut JNIEnv<'_>) -> i32 {
 /// Resolves the Android application `Context` via `ActivityThread.currentApplication()`
 /// with fallback to `AppGlobals.getInitialApplication()`.
 pub fn get_application_context<'local>(
-    env: &mut JNIEnv<'local>,
+    env: &mut Env<'local>,
 ) -> Result<JObject<'local>, (i32, String)> {
     let primary = env.call_static_method(
-        "android/app/ActivityThread",
-        "currentApplication",
-        "()Landroid/app/Application;",
+        jni_str!("android/app/ActivityThread"),
+        jni_str!("currentApplication"),
+        jni_sig!("()Landroid/app/Application;"),
         &[],
     );
     if let Ok(val) = primary {
@@ -271,9 +287,9 @@ pub fn get_application_context<'local>(
     }
 
     let fallback = env.call_static_method(
-        "android/app/AppGlobals",
-        "getInitialApplication",
-        "()Landroid/app/Application;",
+        jni_str!("android/app/AppGlobals"),
+        jni_str!("getInitialApplication"),
+        jni_sig!("()Landroid/app/Application;"),
         &[],
     );
     if let Ok(val) = fallback {
@@ -296,7 +312,7 @@ pub fn get_application_context<'local>(
 
 /// Helper invoking `Context.getSystemService(serviceName)` safely.
 pub fn get_system_service<'local>(
-    env: &mut JNIEnv<'local>,
+    env: &mut Env<'local>,
     context: &JObject<'local>,
     service_name: &str,
 ) -> Result<JObject<'local>, (i32, String)> {
@@ -306,12 +322,12 @@ pub fn get_system_service<'local>(
     })?;
     let val = env.call_method(
         context,
-        "getSystemService",
-        "(Ljava/lang/String;)Ljava/lang/Object;",
+        jni_str!("getSystemService"),
+        jni_sig!("(Ljava/lang/String;)Ljava/lang/Object;"),
         &[JValue::Object(&name_str)],
     );
     match val {
-        Ok(v) if !env.exception_check().unwrap_or(false) => {
+        Ok(v) if !env.exception_check() => {
             let obj = v.l().map_err(|e| (MAP_ERROR_GENERIC, format!("getSystemService unwrap failed: {e}")))?;
             if obj.is_null() {
                 Err((MAP_ERROR_GENERIC, format!("getSystemService('{service_name}') returned null")))

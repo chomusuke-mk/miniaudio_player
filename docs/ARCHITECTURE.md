@@ -39,20 +39,22 @@ This document describes the internal architecture of `miniaudio_player` **v4.0.0
 |               v                  |  AudioUrgent (MMCSS / QoS / nice)       |  |
 |  +------------------------+      |                                         |  |
 |  |     StreamSession      |----->|  1. DualSource (Deck A / B)             |  |
-|  |  - Head: Linear        |      |     map-decoder -> Sonic -> Resampler   |  |
-|  |  - Body: Circular      |      |     -> SilenceDetector                  |  |
-|  |    (RingStorage mmap)  |      |  2. DspProcessor: EQ -> SpatialPanner   |  |
-|  |  - Metadata: Sparse    |      |     (+ Orbit) -> Freeverb -> Vol        |  |
-|  +------------------------+      |  3. Crossfade + BS2B + Widener +        |  |
-|                                  |     SimdMixer + SoftLimiter             |  |
-|  Offline Analyzer Pool           |  4. 64-Voice RAM SFX + 3D Doppler       |  |
-|  ma-analysis-w* (Background)     |  5. InputManager (Mic + Auto-Ducking)   |  |
-|  - BS.1770-4 / Chromaprint       |  6. OutputManager / LiveRecorder / Taps |  |
-|                                  +----+-------------------+----------------+  |
-|  Background Telemetry & Cleanup       | rtrb SPSC         | atomic snapshots  |
-|  - map-telemetry / monitor (Normal)   |                   v                   |
-|  - map-reaper (Low)                   |      EngineUiSnapshots (seqlock-style)|
-|  - map-device-watcher (Low)           |                                       |
+|  |  - Head: Linear        |      |     map-decoder: SilenceDetector ->     |  |
+|  |  - Body: Circular      |      |     ChannelMatrix -> Rubato -> rtrb     |  |
+|  |    (RingStorage mmap)  |      |  2. AudioRenderer: Sonic -> Anti-Pop -> |  |
+|  |  - Metadata: Sparse    |      |     Per-Deck ReplayGain -> Crossfade    |  |
+|  +------------------------+      |  3. DspProcessor: Preamp -> EQ ->       |  |
+|                                  |     Widener -> SpatialPanner (+Orbit) ->|  |
+|  Offline Analyzer Pool           |     Freeverb -> BS2B -> Mono -> Balance |  |
+|  ma-analysis-w* (Background)     |     -> Master Music Volume              |  |
+|  - BS.1770-4 / Chromaprint       |  4. InputManager (Mic + Auto/ManualDuck)|  |
+|                                  |  5. 64-Voice RAM SFX (3D / Doppler)     |  |
+|  Background Telemetry & Cleanup  |     + SimdMixer + master SoftLimiter    |  |
+|  - map-telemetry/monitor (Normal)|  6. OutputManager / LiveRecorder / Taps |  |
+|  - map-reaper (Low)              +----+-------------------+----------------+  |
+|  - map-device-watcher (Low)           | rtrb SPSC         | atomic snapshots  |
+|                                       |                   v                   |
+|                                       |      EngineUiSnapshots (seqlock-style)|
 +---------------------------------------+---------------------------------------+
                                         | C ABI (PcmRendererHeader trampolines)
                                         v
@@ -93,8 +95,8 @@ miniaudio_player/
 │       │                              # io_pool, dual_source, dsp_processor, output_manager,
 │       │                              # input_manager, effects_manager, voice_pool, simd_mixer,
 │       │                              # recording, tap, renderer, miniaudio_player
-│       ├── decoder/                   # symphonia_engine, aac_decoder, ape, dsf, extended_pcm,
-│       │                              # wavpack, classifier
+│       ├── decoder/                   # symphonia_engine, aac_decoder, ape, dsf, dff,
+│       │                              # extended_pcm, wavpack, classifier
 │       ├── dsp/                       # spatial_panner, equalizer, reverb, crossfeed, spatial,
 │       │                              # limiter, sonic, resampler, silence, visualizer,
 │       │                              # analysis, chromaprint_fast, ducking, replaygain, chain
@@ -155,7 +157,7 @@ Every native worker thread registers its name and requests an OS scheduling tier
 | :-------------------------- | :--------------------------------------------------- | :------------ | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | OS Audio Callbacks          | `miniaudio.h` (`miniaudio_device_bridge.c`)          | OS Real-Time  | WASAPI / CoreAudio / AAudio / ALSA / PulseAudio / PipeWire hardware pull/push callbacks reading/writing `rtrb` SPSC rings via `PcmRendererHeader` trampolines.                                                                           |
 | `map-engine-clock`          | `EngineActor` (`core/engine_actor.rs`)               | `AudioUrgent` | Single owner of `MiniaudioPlayer`. Drains WakeQueue commands, mixes active/standby decks, processes DSP + 64-voice SFX + capture, paces `rtrb` hardware cushions, and publishes `EngineUiSnapshots`.                                     |
-| `map-decoder`               | `DecoderWorker` (`core/dual_source.rs`)              | `AudioDecode` | Demuxes/decodes active & pre-warmed tracks via Symphonia / Opus / AAC / APE / WavPack / DSF into lock-free deck PCM ring buffers.                                                                                                        |
+| `map-decoder`               | `DecoderWorker` (`core/dual_source.rs`)              | `AudioDecode` | Demuxes/decodes active & pre-warmed tracks via Symphonia / Opus / AAC / APE / WavPack / DSF / DFF into lock-free deck PCM ring buffers.                                                                                                  |
 | `map-ctrl-coord`            | `ControlCoordinator` (`core/control_coordinator.rs`) | `Normal`      | Serializes lifecycle transitions (`play`, `next`, `previous`), pre-warms next tracks, cancels superseded opens via `CancelToken`.                                                                                                        |
 | `map-io-local`              | `IoWorkerPool` (`core/io_pool.rs`)                   | `Normal`      | `1` dedicated low-latency worker for local files, `RAM`, APK `asset://`, and `custom://` providers (`0 ms` wait).                                                                                                                        |
 | `map-io-net-{0..3}`         | `IoWorkerPool` (`core/io_pool.rs`)                   | `Normal`      | `4` native (`2` on `wasm32`) async I/O workers for HTTP/HTTPS `Range`, ICY, and HLS source opens.                                                                                                                                        |
@@ -204,16 +206,17 @@ Every native worker thread registers its name and requests an OS scheduling tier
 ### 7.2 Pure-Rust Codecs & Streaming Demuxers (`rust/src/decoder/`, `rust/src/hls/`)
 
 - **Core containers & codecs:** `symphonia 0.6` (`opt-simd`, `all-codecs`, `all-formats`, `all-meta`) + `symphonia-opus` + `rusty_aac` (ADTS/AAC).
-- **Specialized & lossless formats:** `ape-decoder` (Monkey's Audio `.ape`), `wavicle` (WavPack `.wv` decode/encode), custom `ExtendedPcmReader` (`RF64`, `W64`, `CAF`, `BWF`, `AIFF-C`), and custom `DsfReader` (DSD64+ `.dsf` bit-to-PCM decimation).
+- **Specialized & lossless formats:** `ape-decoder` (Monkey's Audio `.ape`), `wavicle` (WavPack `.wv` decode/encode), custom `ExtendedPcmReader` (`RF64`, `W64`, `CAF`, `BWF`, `AIFF-C`), and custom `DsfReader` / `DffReader` (DSD64+ `.dsf` and uncompressed Philips DSDIFF `.dff` 1-bit PDM-to-PCM decimation).
 - **Streaming:** Custom `M3u8Parser` (`m3u8-rs` + VOD byte-range tracker + live sequence tracker), pure-Rust `AES-128-CBC` segment decryptor, custom MPEG-TS PES/PAT/PMT demuxer (`hls/mpegts.rs`), and ICY metadata frame splitter.
 
-### 7.3 Rate, Pitch, Resampling & Silence Skipping
+### 7.3 Silence Skipping, Channel Matrix, Resampling & Rate/Pitch Pipeline
 
 Decoded frames inside each deck flow through:
 
-1. `SonicStream` (`dsp/sonic.rs`): Independent playback `rate` (`0.25x..4.0x`) and `pitch` (`0.25x..4.0x`) via PICOLA/WSOLA time-scale and resampling modification without chipmunk artifacts.
-2. `Rubato` high-order asynchronous resampler (`dsp/resampler.rs` + `audioadapter-buffers`): Aligns arbitrary source sample rates (`8 kHz..384 kHz`) to the active hardware clock rate cleanly.
-3. `SilenceDetector` (`dsp/silence.rs`): Real-time RMS envelope FSM that trims leading, continuous internal, or trailing silence with configurable dBFS threshold, minimum silence duration, keep-padding, and a 5 ms crossfade splice while accumulating `silenceSavedDuration`.
+1. **`SilenceDetector` (`dsp/silence.rs`, on `map-decoder`):** Real-time RMS envelope FSM that trims leading, continuous internal, or trailing silence with configurable dBFS threshold, minimum silence duration, keep-padding, and a 5 ms crossfade splice while accumulating `silenceSavedDuration`.
+2. **`ChannelMatrix` (`dsp/channel_matrix.rs`, on `map-decoder`):** Maps source channel layouts cleanly to the output device channel count.
+3. **`Rubato` high-order asynchronous resampler (`dsp/resampler.rs` + `audioadapter-buffers`, on `map-decoder`):** Aligns arbitrary source sample rates (`8 kHz..384 kHz`) to the active hardware clock rate cleanly before pushing into the deck `rtrb` SPSC ring.
+4. **`SonicStream` (`dsp/sonic.rs`, in `AudioRenderer::pull_audio_frames` on `map-engine-clock`):** Independent playback `rate` (`0.25x..4.0x`) and `pitch` (`0.25x..4.0x`) via PICOLA/WSOLA time-scale and resampling modification without chipmunk artifacts, followed by Anti-Pop fade and per-deck `ReplayGain` prior to crossfade mixing.
 
 ---
 
@@ -221,26 +224,32 @@ Decoded frames inside each deck flow through:
 
 ### 8.1 Music Bus Processing Order (`core/dsp_processor.rs`)
 
-Before deck mixing onto output buses, `DspProcessor::process` processes each music deck strictly in the following order:
+After per-deck `ReplayGain` normalization and dual-deck crossfade mixing into `scratch_music`, `DspProcessor::process` processes the fused pure music bus strictly in the following 9-stage order:
 
-1. **`Equalizer` (`dsp/equalizer.rs`):** Preamp (`dB`) followed by a 10-band ISO 266 biquad Direct Form II Transposed (`BiquadDf2t`, `dsp/biquad.rs`) cascade (`31 Hz .. 16 kHz`).
-2. **`SpatialPanner` (`dsp/spatial_panner.rs`):** Dedicated 2D circular music spatial stage placing the audio source at normalized planar coordinates `(x, y)` inside the unit disk ($\sqrt{x^2 + y^2} \le 1.0$, listener centered at `(0, 0)` facing `+Y`):
+1. **Preamp (`dsp/equalizer.rs`):** Pre-EQ master stage gain (`dB`).
+2. **10-Band EQ (`dsp/equalizer.rs`):** ISO 266 biquad Direct Form II Transposed (`BiquadDf2t`, `dsp/biquad.rs`) cascade (`31 Hz .. 16 kHz`).
+3. **Mid/Side Stereo Widener (`StereoImagingStage::process_spatializer`, `dsp/equalizer.rs`):** Stereo image expansion/narrowing (bypassed when `mono` is enabled).
+4. **`SpatialPanner` (`dsp/spatial_panner.rs`):** Dedicated 2D circular music spatial stage placing the audio source at normalized planar coordinates `(x, y)` inside the unit disk ($\sqrt{x^2 + y^2} \le 1.0$, listener centered at `(0, 0)` facing `+Y`):
    - Smooths target coordinates (`SMOOTH_TIME_SEC = 0.015 s`), computes azimuth & radial distance.
    - Applies subtle radial attenuation, **inter-level difference (ILD)** stereo balance, **fractional interaural time difference (ITD)** delay (`MAX_DELAY_LEN = 256`, `MAX_ITD_SEC = 0.00065 s` $\approx 650\,\mu\text{s}$ across the head), and rear-hemisphere (`y < 0`) gentle low-pass darkening so behind-listener placement sounds natural without touching global output volume.
    - **Zero-cost dormant bypass & flush tail:** When disabled and centered after `DORMANCY_TAIL_MARGIN = 64` silent tail samples, switches to a bit-exact bypass.
    - **Autonomous Orbit:** When `orbit = true`, `SpatialPanner` advances the source angle inside `map-engine-clock` at constant angular velocity `orbitSpeed` (default `DEFAULT_ORBIT_SPEED_RAD_PER_SEC = pi / 4` rad/s = 1 full loop every 8 s), updating every `ORBIT_UPDATE_STRIDE = 32` frames during audio rendering—and via `advance_orbit_idle` even while dormant, paused, or stopped. Sources inside `ORBIT_CENTER_THRESHOLD = 0.20` launch cleanly onto `ORBIT_DEFAULT_RADIUS = 0.66`; sources outside keep their live radius. `EngineUiSnapshots` publishes quantized/live `(x, y)` atomically to `map-telemetry-monitor`, streaming `player.stream.spatialPanner` & updating `player.state.spatialPanner` without Dart timers.
-3. **`Freeverb` (`dsp/reverb.rs`):** Stereo algorithmic Schroeder/Jezzar Freeverb (8 parallel comb filters + 4 allpass diffusers per channel, stereo width, room size, damping, wet/dry mix).
-4. **Deck local gain / balance / mono fold (`dsp/channel_matrix.rs`)** & ReplayGain normalization (`dsp/replaygain.rs`).
+5. **`Freeverb` (`dsp/reverb.rs`):** Stereo algorithmic Schroeder/Jezzar Freeverb (8 parallel comb filters + 4 allpass diffusers per channel, stereo width, room size, damping, wet/dry mix).
+6. **`Bs2bCrossfeed` (`dsp/crossfeed.rs`):** Bauer stereophonic-to-binaural headphone crossfeed (`bs2bDefault`, `cmoy`, `jmeier`, `moffatBauer`), skipped automatically when `mono` is enabled and cleared on disable.
+7. **Mono Downmix (`StereoImagingStage::process_mono`, `dsp/equalizer.rs`):** Sums `L` and `R` evenly _after_ spatial, reverb, and crossfeed processing so tails collapse strictly to `L == R`.
+8. **Stereo Balance (`StereoImagingStage::process_balance`, `dsp/equalizer.rs`):** Smoothed L/R balance (`-1.0` hard left to `+1.0` hard right) applied after reverb and mono for true hard panning and accessibility.
+9. **Master Music Volume (`self.volume`):** Final pure-music bus gain scaling before copying into `super_flow`.
 
-### 8.2 Master Bus DSP & SIMD Mixing (`core/simd_mixer.rs`, `dsp/`)
+Per-deck `Equalizer`, `Bs2bCrossfeed`, and `SoftLimiter` remain disabled inside `MiniaudioPlayer` so EQ is never applied twice and only `master_limiter` clamps the final mix.
 
-After mixing decks with optional crossfade:
+### 8.2 Master Bus Mixing, Ducking, Master Limiter & Visualizer (`core/miniaudio_player.rs`, `core/simd_mixer.rs`, `dsp/`)
 
-- **`Bs2bCrossfeed` (`dsp/crossfeed.rs`):** Bauer stereophonic-to-binaural filter withpresets (`bs2bDefault`, `cmoy`, `jmeier`, `moffatBauer`) reducing headphone listening fatigue.
-- **`Spatializer` (`dsp/spatial.rs`):** Mid/Side stereo image widener.
-- **`SimdMixer` (`core/simd_mixer.rs`):** Vectorized multiply-add mixing paths using x86 AVX2/FMA and ARM NEON intrinsics where available, with safe scalar fallback.
-- **`SoftLimiter` (`dsp/limiter.rs`):** Lookahead/soft-clipping brickwall ceiling preventing digital inter-sample clipping.
-- **`Visualizer` (`dsp/visualizer.rs`):** Windowed FFT via `rustfft` published lock-free over `CachePaddedSeqlock` (`sync/seqlock.rs`).
+After copying `scratch_music` into `super_flow`:
+
+- **`InputManager` & `ManualDucker` (`core/input_manager.rs`, `dsp/ducking.rs`):** Arbitrated microphone sidechain auto-ducking and manual ducking attenuate music in `super_flow` while keeping `scratch_music` untouched, and inject direct-monitored microphone input.
+- **`EffectsManager` & `SimdMixer` (`core/effects_manager.rs`, `core/simd_mixer.rs`):** Routes 64-voice SFX across `Bypass`, `Isolate` (`isolate_dsp`), and `Inherit` (`inherit_dsp`), accumulating via vectorized AVX2/FMA and ARM NEON intrinsics (with safe scalar fallback).
+- **`SoftLimiter` (`dsp/limiter.rs`):** Single master soft-knee brickwall ceiling (`master_limiter`) on `super_flow` preventing digital inter-sample clipping.
+- **`Visualizer` (`dsp/visualizer.rs`):** 10-band ISO 266 DF2T bandpass filter bank (`BiquadDf2t::bandpass`) computing real-time band magnitudes and stereo VU levels, published lock-free over `CachePaddedSeqlock` (`sync/seqlock.rs`).
 
 ### 8.3 64-Voice Polyphonic RAM SFX & 3D Doppler (`core/voice_pool.rs`, `dsp/spatial.rs`)
 
@@ -273,7 +282,7 @@ Runs on `AnalysisWorkerPool` (`ma-analysis-w*`, `ThreadPriority::Background` wit
 
 - **`Bs1770LoudnessAnalyzer`:** Dual-stage K-weighting cascade (`1681.97 Hz` acoustic head high-shelf + RLB high-pass) feeding 100 ms blocks into an ITU-R BS.1770-4 400 ms dual-gated (`-70 LKFS` absolute, `-10 LU` relative) LUFS integrator, computing exact ReplayGain dB (`-18.0 LUFS` target) and linear peak in a single pass.
 - **`AdaptiveWaveformAccumulator`:** Bounded-memory dynamic peak decimation generating fixed-resolution waveform envelopes (`AudioAnalysisResult.waveform`) regardless of track length.
-- **Tags & Fingerprint:** Extracts ID3/Vorbis/MP4/FLAC/APE/WAV tags + cover art (`lofty`, `rust/src/metadata/`) and computes 120-second AcoustID fingerprints (`chromaprint-next`, `dsp/chromaprint_fast.rs`) in pure Rust.
+- **Tags & Fingerprint:** Extracts ID3/Vorbis/MP4/FLAC/APE/WAV/AIFF (`COMT`)/DSF/DFF (`DIIN`/`COMT`/`ID3`)/Lyrics3 v1/v2 tags + cover art (`lofty 0.26`, `rust/src/metadata/`) and computes 120-second AcoustID fingerprints (`chromaprint-next`, `dsp/chromaprint_fast.rs`) in pure Rust.
 
 ---
 

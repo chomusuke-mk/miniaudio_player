@@ -51,6 +51,7 @@ MIME_TYPES = {
     '.wv': 'audio/wavpack',
     '.ape': 'audio/x-ape',
     '.dsf': 'audio/x-dsf',
+    '.dff': 'audio/x-dff',
     '.m3u8': 'application/vnd.apple.mpegurl',
     '.ts': 'video/mp2t',
     '.key': 'application/octet-stream',

@@ -112,6 +112,7 @@ const List<String> miniAudioPlayerSupportedExtensions = [
   'wv',
   'ape',
   'dsf',
+  'dff',
   'm3u8',
 ];
 
