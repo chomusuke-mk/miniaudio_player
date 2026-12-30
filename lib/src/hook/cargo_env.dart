@@ -211,9 +211,10 @@ void _configureAndroidNdkEnv({
   env['CC_$tripleUnder'] = clangPath;
   env['AR_$tripleUnder'] = arPath;
   env['CC_SHELL_ESCAPED_FLAGS'] = '1';
+  // `--target=<triple><api>` already predefines `__ANDROID_API__` in NDK Clang;
+  // passing `-D__ANDROID_API__` explicitly triggers `-Werror,-Wmacro-redefined` in C probes (e.g. aws-lc-sys).
   env['CFLAGS_$tripleUnder'] =
-      '$targetFlag ${_quotePosixShellArg('--sysroot=$sysrootDir')} '
-      '-D__ANDROID_API__=$api -fPIC';
+      '$targetFlag ${_quotePosixShellArg('--sysroot=$sysrootDir')} -fPIC';
 
   final ranlibName = Platform.isWindows ? 'llvm-ranlib.exe' : 'llvm-ranlib';
   final ranlibFile = File(p.join(binDir, ranlibName));
