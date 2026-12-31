@@ -24,36 +24,36 @@ const _crateHashMarker = '.crate-hash';
 /// the hook verifies the downloaded `.gz` against this immutable compile-time
 /// hash; otherwise it fetches and verifies `checksums.sha256` from the release.
 const Map<String, String> _embeddedReleaseHashes = <String, String>{
-  'miniaudio_player-v4.0.0-aarch64-apple-darwin.dylib.gz':
-      '4b7aed56c50a0e656d247b456bf9212295704936cb210375f1a126e853922a21',
-  'miniaudio_player-v4.0.0-aarch64-apple-ios-sim.dylib.gz':
-      'c00a18155742aedf6a410321758ee16ff582848bd7ee11487814c243f27a38a5',
-  'miniaudio_player-v4.0.0-aarch64-apple-ios.dylib.gz':
-      'df17d53882650a82f0f9a60c2050f737ea8b2a7df30c8d3fcdf82628651ed436',
-  'miniaudio_player-v4.0.0-aarch64-linux-android.so.gz':
-      '6f419d19fffcaef7d51c898ad79a4abae185d052e99e31592624d6af6779078b',
-  'miniaudio_player-v4.0.0-aarch64-pc-windows-msvc.dll.gz':
-      '587ef677d21f6db544b29831e7dc7e3c614a236ce409e1c941ec08ab8ca861af',
-  'miniaudio_player-v4.0.0-aarch64-unknown-linux-gnu.so.gz':
-      'aa0c2fa14c9ef43e30724e0a4c53e311a985367fb0c80535d7c1692a3c8231ec',
-  'miniaudio_player-v4.0.0-armv7-linux-androideabi.so.gz':
-      '9a50f6be54d4d16c658948f07302f77eafc418a918a835134d6be7bf3c02818f',
-  'miniaudio_player-v4.0.0-i686-linux-android.so.gz':
-      '8b9e064d4f20e7ab9e69006b00d91e9e1c79ad4ffbc90e379737a809c051ef02',
-  'miniaudio_player-v4.0.0-i686-pc-windows-msvc.dll.gz':
-      '270095860f9fba4ad36e947b570247eb50424eae71b0c0aa97a5498d615fe986',
-  'miniaudio_player-v4.0.0-i686-unknown-linux-gnu.so.gz':
-      '99a5ab20f5a1183d16b0400fc9f100c91fefd066e559e2812bd4041f6a4d3cf6',
-  'miniaudio_player-v4.0.0-x86_64-apple-darwin.dylib.gz':
-      '736570f093afedb72810bee8043bdf3d0529d1057d153ddc4a6ffbe6eb6bed24',
-  'miniaudio_player-v4.0.0-x86_64-apple-ios.dylib.gz':
-      '625e11bd60974cccba5f5a4e82e99de1ab5f364bb003a56c417c697953c95e48',
-  'miniaudio_player-v4.0.0-x86_64-linux-android.so.gz':
-      'c841a2633b0e58c996e13f0c7950c7c110f040c3a540d81a4ab1adcae598f468',
-  'miniaudio_player-v4.0.0-x86_64-pc-windows-msvc.dll.gz':
-      'aa950701ab34fc725fbde546d4679c77260e72c55e2bf8da71835d498e2e8bef',
-  'miniaudio_player-v4.0.0-x86_64-unknown-linux-gnu.so.gz':
-      '4cdda37e0a491bc1b9e6afd90e8804d61d4ef02ed3e1664f30c4bc90293eca40',
+  'miniaudio_player-v4.0.1-aarch64-apple-darwin.dylib.gz':
+      '1bfdccbbf271282c9a507e841cab267998a01ab4d798aa9684fdd8458846e11e',
+  'miniaudio_player-v4.0.1-aarch64-apple-ios-sim.dylib.gz':
+      '8d6bbc29fac822cd5f7090e44426b5d34962255ea9fbee71b1ab60f9fce7bdbd',
+  'miniaudio_player-v4.0.1-aarch64-apple-ios.dylib.gz':
+      '8fbb60b9b22f5a1fc21321786356514eee18bea81c79d5c4c4afd1ef1b81866a',
+  'miniaudio_player-v4.0.1-aarch64-linux-android.so.gz':
+      '1196ff24ea1464bd64224b9bcf069c43bc9a30fe14c87a526bed75593b22e377',
+  'miniaudio_player-v4.0.1-aarch64-pc-windows-msvc.dll.gz':
+      'ffe04110fa820cab786e7f91a4b175301df78de7f5eaea1e75e30f821abc0a00',
+  'miniaudio_player-v4.0.1-aarch64-unknown-linux-gnu.so.gz':
+      '738455e4e7e883890b1791a2711289d302047a7b273b3b524f060f03ce59604f',
+  'miniaudio_player-v4.0.1-armv7-linux-androideabi.so.gz':
+      'e7201bbb387511f206333b34ea0b83feebca86058082f4d0f210beef610e329c',
+  'miniaudio_player-v4.0.1-i686-linux-android.so.gz':
+      'c2aac7fef9541367da5b3bbfc822d3cc21ad9e2ef2983deceeb605b361367789',
+  'miniaudio_player-v4.0.1-i686-pc-windows-msvc.dll.gz':
+      'e759ebadfb03866264642365242f3ca244bc203d05ff45c1b0d12e8ee90931f1',
+  'miniaudio_player-v4.0.1-i686-unknown-linux-gnu.so.gz':
+      'f4ab65d7988855082e8317725aeeb3d28e6d30dd95f37971658d8d2971da41e4',
+  'miniaudio_player-v4.0.1-x86_64-apple-darwin.dylib.gz':
+      '7d557d10bd749ab1efd36cdb7db29cee105f3404f6ae357e6e47fc8785d6af80',
+  'miniaudio_player-v4.0.1-x86_64-apple-ios.dylib.gz':
+      'f8babdf248a24dd13838514cffaccb22c674f922ce5312e2afefd2def138c860',
+  'miniaudio_player-v4.0.1-x86_64-linux-android.so.gz':
+      '6c34bb39cb2aaef275ed2757bf090f74bace8b0848078f355306fc211aaba969',
+  'miniaudio_player-v4.0.1-x86_64-pc-windows-msvc.dll.gz':
+      '224d06bc5b2943270042a0ee6eb0c3b4a5d2040a3c08a517b191b9a1b1f87e5c',
+  'miniaudio_player-v4.0.1-x86_64-unknown-linux-gnu.so.gz':
+      'f82a66c7bb95a15cb6a42ca8cfc2c989709661be0dde084900203879be068f4c',
 };
 
 const _retryDelays = <Duration>[
